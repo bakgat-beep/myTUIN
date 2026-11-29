@@ -20,10 +20,13 @@ import kotlinx.coroutines.flow.Flow
  * plant-to-problem relationships, and plant-to-source links. No
  * write path in this step (P41D-9).
  */
+@Suppress("TooManyFunctions")
 interface PlantRepository {
     fun observePlants(): Flow<List<Plant>>
 
     suspend fun getPlant(id: String): Plant?
+
+    suspend fun getCultivar(id: String): Cultivar?
 
     fun observeAliasesForPlant(plantId: String): Flow<List<PlantAlias>>
 
@@ -47,4 +50,20 @@ interface PlantRepository {
     fun observeProblemRelationshipsForPlant(plantId: String): Flow<List<PlantProblemRelationship>>
 
     fun observeSourcesForPlant(plantId: String): Flow<List<PlantSource>>
+
+    fun observeAllAliases(): Flow<List<PlantAlias>>
+
+    fun observeAllCultivars(): Flow<List<Cultivar>>
+
+    suspend fun getAllCultivars(): List<Cultivar>
+
+    suspend fun getAllMultiValues(): List<PlantMultiValue>
+
+    suspend fun getAllNumericFacts(): List<PlantNumericFact>
+
+    suspend fun getAllTemporalFacts(): List<PlantTemporalFact>
+
+    suspend fun getAllRelationships(): List<PlantRelationship>
+
+    suspend fun getAllProblemRelationships(): List<PlantProblemRelationship>
 }

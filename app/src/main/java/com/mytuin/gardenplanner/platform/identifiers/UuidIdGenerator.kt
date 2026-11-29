@@ -52,4 +52,10 @@ class UuidIdGenerator
         override fun newExperimentId(): String = "experiment_${UUID.randomUUID()}"
 
         override fun newInboxItemId(): String = "inboxitem_${UUID.randomUUID()}"
+
+        override fun newPlantId(): String = "plant_${UUID.randomUUID()}"
+
+        override fun newPlantAliasId(): String = "plantalias_${UUID.randomUUID()}"
+
+        override fun newCultivarId(): String = "cultivar_${UUID.randomUUID()}"
     }

@@ -1,0 +1,383 @@
+package com.mytuin.gardenplanner.ui.problem
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.Problem
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
+import com.mytuin.gardenplanner.ui.components.labels.problemCategoryLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.problemStatusLabelRes
+import com.mytuin.gardenplanner.ui.theme.Spacing
+
+private val COMMON_PROBLEM_CATEGORIES =
+    listOf(
+        ProblemCategory.PEST,
+        ProblemCategory.DISEASE,
+        ProblemCategory.NUTRIENT_ISSUE,
+        ProblemCategory.WATER_STRESS,
+        ProblemCategory.SOIL_PROBLEM,
+        ProblemCategory.WEATHER_DAMAGE,
+        ProblemCategory.WEED,
+        ProblemCategory.OTHER,
+    )
+
+private val INITIAL_PROBLEM_STATUSES =
+    listOf(
+        ProblemStatus.SUSPECTED,
+        ProblemStatus.CONFIRMED,
+        ProblemStatus.ACTIVE,
+    )
+
+private data class ReportProblemDraft(
+    val name: String = "",
+    val category: ProblemCategory = ProblemCategory.PEST,
+    val severity: ProblemSeverity = ProblemSeverity.MODERATE,
+    val status: ProblemStatus = ProblemStatus.SUSPECTED,
+    val notes: String = "",
+)
+
+@Suppress("LongParameterList")
+@Composable
+fun ProblemListSection(
+    gardenId: String,
+    growingSpaceId: String?,
+    plantInstanceId: String?,
+    emptyText: String,
+    onFeedbackMessage: (String) -> Unit = {},
+    onProblemClick: (problemId: String) -> Unit = {},
+    viewModel: GardenProblemsViewModel = hiltViewModel(),
+) {
+    LaunchedEffect(growingSpaceId, plantInstanceId) {
+        if (plantInstanceId != null) {
+            viewModel.setPlantScope(plantInstanceId)
+        } else if (growingSpaceId != null) {
+            viewModel.setSpaceScope(growingSpaceId)
+        }
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var showReportDialog by remember { mutableStateOf(false) }
+    val savedMsg = stringResource(R.string.problems_saved_message)
+    val resolvedMsg = stringResource(R.string.problems_resolved_message)
+    val archivedMsg = stringResource(R.string.problems_archived_message)
+
+    ProblemSectionHeader(onReportClick = { showReportDialog = true })
+    ProblemListBody(
+        problems = uiState.problems,
+        emptyText = emptyText,
+        onProblemClick = onProblemClick,
+        onUpdateStatus = { id, nextStatus ->
+            viewModel.updateStatus(id, nextStatus)
+            if (nextStatus == ProblemStatus.RESOLVED) onFeedbackMessage(resolvedMsg)
+        },
+        onArchive = { id ->
+            viewModel.archive(id)
+            onFeedbackMessage(archivedMsg)
+        },
+    )
+
+    if (showReportDialog) {
+        ReportProblemDialog(
+            isSaving = uiState.isSaving,
+            errorMessage = uiState.errorMessage,
+            onDismiss = {
+                viewModel.clearError()
+                showReportDialog = false
+            },
+            onSave = { draft ->
+                viewModel.reportProblem(
+                    request =
+                        ReportProblemRequest(
+                            gardenId = gardenId,
+                            growingSpaceId = growingSpaceId,
+                            plantInstanceId = plantInstanceId,
+                            name = draft.name,
+                            category = draft.category,
+                            severity = draft.severity,
+                            status = draft.status,
+                            notes = draft.notes.ifBlank { null },
+                        ),
+                    onSuccess = {
+                        showReportDialog = false
+                        onFeedbackMessage(savedMsg)
+                    },
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProblemListBody(
+    problems: List<Problem>,
+    emptyText: String,
+    onProblemClick: (String) -> Unit,
+    onUpdateStatus: (String, ProblemStatus) -> Unit,
+    onArchive: (String) -> Unit,
+) {
+    if (problems.isEmpty()) {
+        Text(
+            text = emptyText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            problems.forEach { problem ->
+                ProblemItemCard(
+                    problem = problem,
+                    onClick = { onProblemClick(problem.id) },
+                    onUpdateStatus = { nextStatus -> onUpdateStatus(problem.id, nextStatus) },
+                    onArchive = { onArchive(problem.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProblemSectionHeader(onReportClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.problems_section_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        TextButton(
+            onClick = onReportClick,
+            modifier = Modifier.testTag("report_problem_button"),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Spacer(modifier = Modifier.padding(2.dp))
+            Text(stringResource(R.string.problems_report_action))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProblemItemCard(
+    problem: Problem,
+    onClick: () -> Unit,
+    onUpdateStatus: (ProblemStatus) -> Unit,
+    onArchive: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("problem_card_${problem.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BugReport,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Text(text = problem.name, style = MaterialTheme.typography.titleSmall)
+                }
+                SuggestionChip(
+                    onClick = {},
+                    label = { Text(stringResource(problemStatusLabelRes(problem.status))) },
+                )
+            }
+            val meta =
+                listOfNotNull(
+                    stringResource(problemCategoryLabelRes(problem.problemType)),
+                    problem.severity?.let { stringResource(problemSeverityLabelRes(it)) },
+                ).joinToString(" · ")
+            Text(text = meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            problem.notes?.let { notes ->
+                Text(text = notes, style = MaterialTheme.typography.bodySmall)
+            }
+            ProblemItemActions(status = problem.status, onUpdateStatus = onUpdateStatus, onArchive = onArchive)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProblemItemActions(
+    status: ProblemStatus,
+    onUpdateStatus: (ProblemStatus) -> Unit,
+    onArchive: () -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        if (status == ProblemStatus.SUSPECTED) {
+            AssistChip(
+                onClick = { onUpdateStatus(ProblemStatus.CONFIRMED) },
+                label = { Text(stringResource(R.string.problems_confirm_action)) },
+            )
+        }
+        if (status != ProblemStatus.IMPROVING && status != ProblemStatus.RESOLVED) {
+            AssistChip(
+                onClick = { onUpdateStatus(ProblemStatus.IMPROVING) },
+                label = { Text(stringResource(R.string.problems_mark_improving)) },
+            )
+        }
+        if (status != ProblemStatus.RESOLVED) {
+            AssistChip(
+                onClick = { onUpdateStatus(ProblemStatus.RESOLVED) },
+                label = { Text(stringResource(R.string.problems_mark_resolved)) },
+            )
+        }
+        TextButton(onClick = onArchive) {
+            Text(stringResource(R.string.problems_archive_action))
+        }
+    }
+}
+
+@Composable
+private fun ReportProblemDialog(
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (ReportProblemDraft) -> Unit,
+) {
+    var draft by remember { mutableStateOf(ReportProblemDraft()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.problems_dialog_title)) },
+        text = {
+            ReportProblemBody(
+                draft = draft,
+                onDraftChange = { draft = it },
+                errorMessage = errorMessage,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(draft) },
+                enabled = !isSaving,
+                modifier = Modifier.testTag("report_problem_save_button"),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(Spacing.m))
+                } else {
+                    Text(stringResource(R.string.form_action_save))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.form_action_cancel))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReportProblemBody(
+    draft: ReportProblemDraft,
+    onDraftChange: (ReportProblemDraft) -> Unit,
+    errorMessage: String?,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
+        OutlinedTextField(
+            value = draft.name,
+            onValueChange = { onDraftChange(draft.copy(name = it)) },
+            label = { Text(stringResource(R.string.problems_name_label)) },
+            placeholder = { Text(stringResource(R.string.problems_name_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("report_problem_name_input"),
+        )
+        Text(text = stringResource(R.string.problems_category_label), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            COMMON_PROBLEM_CATEGORIES.forEach { cat ->
+                FilterChip(
+                    selected = draft.category == cat,
+                    onClick = { onDraftChange(draft.copy(category = cat)) },
+                    label = { Text(stringResource(problemCategoryLabelRes(cat))) },
+                )
+            }
+        }
+        Text(text = stringResource(R.string.problems_severity_label), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            listOf(ProblemSeverity.MINOR, ProblemSeverity.MODERATE, ProblemSeverity.MAJOR, ProblemSeverity.CRITICAL).forEach { sev ->
+                FilterChip(
+                    selected = draft.severity == sev,
+                    onClick = { onDraftChange(draft.copy(severity = sev)) },
+                    label = { Text(stringResource(problemSeverityLabelRes(sev))) },
+                )
+            }
+        }
+        Text(text = stringResource(R.string.problems_status_label), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            INITIAL_PROBLEM_STATUSES.forEach { st ->
+                FilterChip(
+                    selected = draft.status == st,
+                    onClick = { onDraftChange(draft.copy(status = st)) },
+                    label = { Text(stringResource(problemStatusLabelRes(st))) },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = draft.notes,
+            onValueChange = { onDraftChange(draft.copy(notes = it)) },
+            label = { Text(stringResource(R.string.problems_notes_label)) },
+            minLines = 2,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth().testTag("report_problem_notes_input"),
+        )
+        errorMessage?.let { err ->
+            Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

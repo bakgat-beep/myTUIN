@@ -44,6 +44,8 @@ class PlantRepositoryImpl
 
         override suspend fun getPlant(id: String): Plant? = plantDao.getById(id)?.toDomain()
 
+        override suspend fun getCultivar(id: String): Cultivar? = cultivarDao.getById(id)?.toDomain()
+
         override fun observeAliasesForPlant(plantId: String): Flow<List<PlantAlias>> =
             plantAliasDao
                 .observeForPlant(plantId)
@@ -96,4 +98,27 @@ class PlantRepositoryImpl
             plantSourceDao
                 .observeForPlant(plantId)
                 .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllAliases(): Flow<List<PlantAlias>> =
+            plantAliasDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllCultivars(): Flow<List<Cultivar>> =
+            cultivarDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override suspend fun getAllCultivars(): List<Cultivar> = cultivarDao.getAll().map { it.toDomain() }
+
+        override suspend fun getAllMultiValues(): List<PlantMultiValue> = plantMultiValueDao.getAll().map { it.toDomain() }
+
+        override suspend fun getAllNumericFacts(): List<PlantNumericFact> = plantNumericFactDao.getAll().map { it.toDomain() }
+
+        override suspend fun getAllTemporalFacts(): List<PlantTemporalFact> = plantTemporalFactDao.getAll().map { it.toDomain() }
+
+        override suspend fun getAllRelationships(): List<PlantRelationship> = plantRelationshipDao.getAll().map { it.toDomain() }
+
+        override suspend fun getAllProblemRelationships(): List<PlantProblemRelationship> =
+            plantProblemRelationshipDao.getAll().map { it.toDomain() }
     }

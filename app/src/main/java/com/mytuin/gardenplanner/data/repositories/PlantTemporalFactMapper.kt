@@ -57,3 +57,17 @@ fun PlantTemporalFactEntity.toDomain(): PlantTemporalFact {
         notes = notes,
     )
 }
+
+fun PlantTemporalFact.toEntity(): PlantTemporalFactEntity =
+    PlantTemporalFactEntity(
+        plant_id = plantId,
+        fact_kind = factKind,
+        start_month = startMonth,
+        start_day = startDay,
+        end_month = endMonth,
+        end_day = endDay,
+        season = season,
+        hemisphere = hemisphere,
+        geographic_scope = geographicScope,
+        notes = notes,
+    )

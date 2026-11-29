@@ -1,17 +1,7 @@
 package com.mytuin.gardenplanner.ui.garden
 
 /**
- * State for the Garden history screen (Step 9i).
- *
- * Six states. The three "nothing to show" states are distinct
- * because the fix in each case differs materially:
- *   NoGarden  → create a garden
- *   NoShapes  → add a shape to the map
- *   NoHistory → edit an existing shape to record history
- *
- * Ready carries the whole timeline plus the current scrub position
- * and the shapes reconstructed at that instant. The screen does no
- * reconstruction of its own — it renders shapes as given.
+ * State for the Garden history screen (Step 9i + V1 planting history).
  */
 sealed interface GardenMapHistoryUiState {
     data object Loading : GardenMapHistoryUiState
@@ -31,5 +21,8 @@ sealed interface GardenMapHistoryUiState {
         val currentTime: Long,
         val shapes: List<MapShape>,
         val viewport: MapViewport,
+        val plantingsAtTime: List<HistoricalPlantingEntry> = emptyList(),
+        val spaceFilterOptions: List<Pair<String, String>> = emptyList(),
+        val selectedSpaceFilterId: String? = null,
     ) : GardenMapHistoryUiState
 }

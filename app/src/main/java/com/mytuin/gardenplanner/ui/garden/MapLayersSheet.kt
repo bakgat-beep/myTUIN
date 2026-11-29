@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +21,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
@@ -27,18 +29,10 @@ import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 /**
- * Bottom sheet containing the layer toggles and per-type filters
- * (Step 9h).
- *
- * Reads `filterState` from the caller; every action goes through
- * `callbacks`. The sheet itself holds no state beyond the sheet's
- * animation state — no local copy of the filter state to drift from
- * the ViewModel's.
- *
- * The "Reset all" button is enabled when any filter is non-default.
- * Reset only clears filters; it does not close the sheet (Q6).
+ * Bottom sheet containing thematic overlays, layer toggles, plant
+ * lifecycle switches, and per-type filters.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapLayersSheet(
     filterState: MapFilterState,
@@ -66,7 +60,11 @@ fun MapLayersSheet(
                 text = stringResource(R.string.map_layers_title),
                 style = MaterialTheme.typography.titleLarge,
             )
+            ThematicOverlaySection(filterState = filterState, callbacks = callbacks)
             LayersSection(filterState = filterState, callbacks = callbacks)
+            if (filterState.showPlants) {
+                PlantLifecycleSection(filterState = filterState, callbacks = callbacks)
+            }
             GrowingSpaceTypesSection(filterState = filterState, callbacks = callbacks)
             InfrastructureTypesSection(filterState = filterState, callbacks = callbacks)
             ResetRow(filterState = filterState, callbacks = callbacks)
@@ -79,10 +77,52 @@ data class MapLayersCallbacks(
     val onShowAreasChange: (Boolean) -> Unit,
     val onShowGrowingSpacesChange: (Boolean) -> Unit,
     val onShowSpatialObjectsChange: (Boolean) -> Unit,
+    val onShowPlantsChange: (Boolean) -> Unit,
     val onToggleGrowingSpaceType: (GrowingSpaceType) -> Unit,
     val onToggleInfrastructureType: (InfrastructureType) -> Unit,
     val onReset: () -> Unit,
+    val onShowPlannedPlantsChange: (Boolean) -> Unit = {},
+    val onShowActivePlantsChange: (Boolean) -> Unit = {},
+    val onShowHistoricalPlantsChange: (Boolean) -> Unit = {},
+    val onSelectOverlay: (MapThematicOverlay) -> Unit = {},
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThematicOverlaySection(
+    filterState: MapFilterState,
+    callbacks: MapLayersCallbacks,
+) {
+    Text(
+        text = stringResource(R.string.map_layers_overlays_header),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        MapThematicOverlay.entries.forEach { overlay ->
+            FilterChip(
+                selected = filterState.activeOverlay == overlay,
+                onClick = { callbacks.onSelectOverlay(overlay) },
+                label = { Text(stringResource(overlayLabelRes(overlay))) },
+                modifier = Modifier.testTag("map_overlay_chip_${overlay.name.lowercase()}"),
+            )
+        }
+    }
+}
+
+@StringRes
+internal fun overlayLabelRes(overlay: MapThematicOverlay): Int =
+    when (overlay) {
+        MapThematicOverlay.NONE -> R.string.map_overlay_none
+        MapThematicOverlay.SOIL -> R.string.map_overlay_soil
+        MapThematicOverlay.LIGHT -> R.string.map_overlay_light
+        MapThematicOverlay.WATER -> R.string.map_overlay_water
+        MapThematicOverlay.ROTATION -> R.string.map_overlay_rotation
+        MapThematicOverlay.PROBLEMS -> R.string.map_overlay_problems
+        MapThematicOverlay.EXPERIMENTS -> R.string.map_overlay_experiments
+    }
 
 @Composable
 private fun LayersSection(
@@ -108,6 +148,40 @@ private fun LayersSection(
         checked = filterState.showSpatialObjects,
         onCheckedChange = callbacks.onShowSpatialObjectsChange,
     )
+    LayerSwitch(
+        label = stringResource(R.string.map_layers_kind_plants),
+        checked = filterState.showPlants,
+        onCheckedChange = callbacks.onShowPlantsChange,
+    )
+}
+
+@Composable
+private fun PlantLifecycleSection(
+    filterState: MapFilterState,
+    callbacks: MapLayersCallbacks,
+) {
+    Text(
+        text = stringResource(R.string.map_layers_plant_lifecycle_header),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    LayerSwitch(
+        label = stringResource(R.string.map_layers_plants_planned),
+        checked = filterState.showPlannedPlants,
+        onCheckedChange = callbacks.onShowPlannedPlantsChange,
+        switchModifier = Modifier.testTag("map_switch_planned_plants"),
+    )
+    LayerSwitch(
+        label = stringResource(R.string.map_layers_plants_active),
+        checked = filterState.showActivePlants,
+        onCheckedChange = callbacks.onShowActivePlantsChange,
+        switchModifier = Modifier.testTag("map_switch_active_plants"),
+    )
+    LayerSwitch(
+        label = stringResource(R.string.map_layers_plants_historical),
+        checked = filterState.showHistoricalPlants,
+        onCheckedChange = callbacks.onShowHistoricalPlantsChange,
+        switchModifier = Modifier.testTag("map_switch_historical_plants"),
+    )
 }
 
 @Composable
@@ -115,6 +189,7 @@ private fun LayerSwitch(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -122,7 +197,11 @@ private fun LayerSwitch(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier,
+        )
     }
 }
 

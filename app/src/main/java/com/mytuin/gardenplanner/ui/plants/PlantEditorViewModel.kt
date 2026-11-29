@@ -1,0 +1,551 @@
+package com.mytuin.gardenplanner.ui.plants
+
+import android.util.Log
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantAlias
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
+import com.mytuin.gardenplanner.domain.model.plant.PlantNote
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantSource
+import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.ProblemRepository
+import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
+import com.mytuin.gardenplanner.domain.repository.SourceRepository
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.NumericRangeDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantProblemLinkDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantRelationshipDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantSourceDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
+import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.domain.vocabulary.SupportRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
+import com.mytuin.gardenplanner.domain.vocabulary.ToxicPart
+import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
+import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.ui.navigation.Routes
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Suppress("LongParameterList", "TooManyFunctions")
+@HiltViewModel
+class PlantEditorViewModel
+    @Inject
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        private val plantRepository: PlantRepository,
+        private val rotationGroupRepository: RotationGroupRepository,
+        private val problemRepository: ProblemRepository,
+        private val sourceRepository: SourceRepository,
+        private val observeActiveGarden: ObserveActiveGarden,
+        private val saveCustomPlant: SaveCustomPlant,
+    ) : ViewModel() {
+        private val initialPlantId: String? =
+            savedStateHandle.get<String>(Routes.PLANT_EDITOR_ARG_PLANT_ID)?.takeIf { it.isNotBlank() }
+
+        private val _uiState = MutableStateFlow(PlantEditorUiState(isLoading = initialPlantId != null, plantId = initialPlantId))
+        val uiState: StateFlow<PlantEditorUiState> = _uiState.asStateFlow()
+
+        init {
+            loadInitialData()
+        }
+
+        private fun loadInitialData() {
+            viewModelScope.launch {
+                val activeGarden = observeActiveGarden().first()
+                val groups =
+                    if (activeGarden == null) {
+                        rotationGroupRepository.observeSystemGroups().first()
+                    } else {
+                        rotationGroupRepository.observeAvailableGroupsForGarden(activeGarden.id).first()
+                    }.sortedBy { it.name }
+                val catalogPlants =
+                    plantRepository
+                        .observePlants()
+                        .first()
+                        .filter { it.status == RecordStatus.ACTIVE && it.id != initialPlantId }
+                        .sortedBy { it.canonicalName.lowercase() }
+                _uiState.update {
+                    it.copy(
+                        activeGardenId = activeGarden?.id,
+                        availableRotationGroups = groups,
+                        availableRelatedPlants = catalogPlants,
+                    )
+                }
+                initialPlantId?.let { loadExistingPlant(it, catalogPlants) }
+            }
+        }
+
+        private suspend fun loadExistingPlant(
+            plantId: String,
+            catalogPlants: List<Plant>,
+        ) {
+            val plant = plantRepository.getPlant(plantId)
+            if (plant == null) {
+                _uiState.update { it.copy(isLoading = false, errorMessage = "Plant not found.") }
+                return
+            }
+            val aliases = plantRepository.observeAliasesForPlant(plantId).first()
+            val multiValues = plantRepository.observeAllMultiValuesForPlant(plantId).first()
+            val numericFacts = plantRepository.observeNumericFactsForPlant(plantId).first().associateBy { it.factKind }
+            val temporalFacts = plantRepository.observeTemporalFactsForPlant(plantId).first().associateBy { it.factKind }
+            val notes = plantRepository.observeNotesForPlant(plantId).first().associateBy { it.noteKind }
+            val relationships = plantRepository.observeRelationshipsForPlant(plantId).first()
+            val problemLinks = plantRepository.observeProblemRelationshipsForPlant(plantId).first()
+            val sources = plantRepository.observeSourcesForPlant(plantId).first()
+            val plantsById = catalogPlants.associateBy { it.id }
+
+            val resolvedRelationships =
+                relationships.map { rel ->
+                    val name = plantsById[rel.relatedPlantId]?.canonicalName ?: plantRepository.getPlant(rel.relatedPlantId)?.canonicalName
+                    EditableRelationshipItem(
+                        relatedPlantId = rel.relatedPlantId,
+                        relatedPlantName = name ?: rel.relatedPlantId,
+                        relationshipType = rel.relationshipType,
+                        reason = rel.reason.orEmpty(),
+                    )
+                }
+            val resolvedProblems = resolveEditableProblems(problemLinks)
+            val resolvedSources = resolveEditableSources(sources)
+
+            _uiState.update {
+                mapLoadedState(
+                    base = it,
+                    plant = plant,
+                    aliases = aliases,
+                    multiValues = multiValues,
+                    numericFacts = numericFacts,
+                    temporalFacts = temporalFacts,
+                    notes = notes,
+                    relationships = resolvedRelationships,
+                    problemLinks = resolvedProblems,
+                    sources = resolvedSources,
+                )
+            }
+        }
+
+        private suspend fun resolveEditableProblems(problemLinks: List<PlantProblemRelationship>): List<EditableProblemItem> =
+            problemLinks.mapNotNull { link ->
+                val problem = problemRepository.getProblem(link.problemId) ?: return@mapNotNull null
+                EditableProblemItem(
+                    existingProblemId = problem.id,
+                    title = problem.name,
+                    category = problem.problemType,
+                    relationshipType = link.relationshipType,
+                    severity = link.severity ?: problem.severity ?: ProblemSeverity.MODERATE,
+                    preventionNotes = link.notes ?: problem.notes.orEmpty(),
+                )
+            }
+
+        private suspend fun resolveEditableSources(sources: List<PlantSource>): List<EditableSourceItem> =
+            sources.mapNotNull { link ->
+                val src = sourceRepository.getSource(link.sourceId) ?: return@mapNotNull null
+                EditableSourceItem(
+                    existingSourceId = src.id,
+                    title = src.title.orEmpty(),
+                    authorOrOrganisation = src.authorOrOrganisation.orEmpty(),
+                    sourceType = src.sourceType,
+                    sourceRelationship = link.sourceRelationship ?: SourceRelationship.DIRECT,
+                    url = src.url.orEmpty(),
+                )
+            }
+
+        @Suppress("LongParameterList")
+        private fun mapLoadedState(
+            base: PlantEditorUiState,
+            plant: Plant,
+            aliases: List<PlantAlias>,
+            multiValues: List<PlantMultiValue>,
+            numericFacts: Map<PlantNumericFactKind, PlantNumericFact>,
+            temporalFacts: Map<PlantTemporalFactKind, PlantTemporalFact>,
+            notes: Map<PlantNoteKind, PlantNote>,
+            relationships: List<EditableRelationshipItem>,
+            problemLinks: List<EditableProblemItem>,
+            sources: List<EditableSourceItem>,
+        ): PlantEditorUiState {
+            val dtm = numericFacts[PlantNumericFactKind.DAYS_TO_MATURITY]
+            val ph = numericFacts[PlantNumericFactKind.PREFERRED_PH]
+            val minTemp = numericFacts[PlantNumericFactKind.MINIMUM_TEMPERATURE]
+            val maxTemp = numericFacts[PlantNumericFactKind.MAXIMUM_TEMPERATURE]
+            val sow = temporalFacts[PlantTemporalFactKind.SOWING_PERIOD]
+            val harvest = temporalFacts[PlantTemporalFactKind.HARVEST_PERIOD]
+            return base.copy(
+                isLoading = false,
+                isBuiltInCopy = plant.dataOrigin == DataOrigin.BUILT_IN,
+                builtInSaveMode = BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+                isEditingExisting = true,
+                plantId = plant.id,
+                canonicalName = plant.canonicalName,
+                scientificName = plant.scientificName.orEmpty(),
+                family = plant.family.orEmpty(),
+                aliasesText = aliases.joinToString(", ") { a -> a.alias },
+                description = plant.description.orEmpty(),
+                lightRequirement = plant.lightRequirement,
+                lifecycle = plant.lifecycle,
+                temperatureClass = plant.temperatureClass,
+                frostSensitivity = plant.frostSensitivity,
+                containerSuitable = plant.containerSuitable,
+                growthRate = plant.growthRate,
+                supportRequirement = plant.supportRequirement,
+                waterRequirement = multiValues.filterIsInstance<PlantMultiValue.WaterRequirementLevel>().firstOrNull()?.requirement,
+                toxicity = plant.toxicity,
+                selectedToxicParts = multiValues.filterIsInstance<PlantMultiValue.Toxic>().map { t -> t.part }.toSet(),
+                selectedHabits = multiValues.filterIsInstance<PlantMultiValue.Habit>().map { h -> h.habit }.toSet(),
+                selectedRotationGroupId = multiValues.filterIsInstance<PlantMultiValue.Rotation>().firstOrNull()?.rotationGroupId,
+                spacingCm = formatFactInput(numericFacts[PlantNumericFactKind.SPACING]),
+                matureHeightCm = formatFactInput(numericFacts[PlantNumericFactKind.MATURE_HEIGHT]),
+                daysToMaturityMin = formatIntFact(dtm?.minValue),
+                daysToMaturityMax = formatIntFact(dtm?.maxValue),
+                preferredPhMin = formatRawNumber(ph?.minValue),
+                preferredPhMax = formatRawNumber(ph?.maxValue),
+                temperatureMinC = formatRawNumber(minTemp?.minValue ?: minTemp?.typicalValue),
+                temperatureMaxC = formatRawNumber(maxTemp?.maxValue ?: maxTemp?.typicalValue),
+                sowingStartMonth = sow?.startMonth?.toString().orEmpty(),
+                sowingEndMonth = sow?.endMonth?.toString().orEmpty(),
+                harvestStartMonth = harvest?.startMonth?.toString().orEmpty(),
+                harvestEndMonth = harvest?.endMonth?.toString().orEmpty(),
+                safetyNotes = notes[PlantNoteKind.SAFETY_NOTES]?.text.orEmpty(),
+                careNotes = notes[PlantNoteKind.OTHER_MAINTENANCE]?.text.orEmpty(),
+                culinaryNotes = notes[PlantNoteKind.CULINARY_USES]?.text.orEmpty(),
+                relationships = relationships,
+                problemLinks = problemLinks,
+                sourceAttributions = sources,
+                hasUnsavedChanges = false,
+            )
+        }
+
+        private fun formatFactInput(fact: PlantNumericFact?): String =
+            formatRawNumber(fact?.typicalValue ?: fact?.maxValue ?: fact?.minValue)
+
+        private fun formatIntFact(value: Double?): String = value?.toInt()?.toString().orEmpty()
+
+        private fun formatRawNumber(value: Double?): String {
+            val raw = value ?: return ""
+            return if (raw % 1.0 == 0.0) raw.toInt().toString() else raw.toString()
+        }
+
+        fun updateTextFields(transform: (PlantEditorUiState) -> PlantEditorUiState) {
+            _uiState.update { transform(it).copy(hasUnsavedChanges = true, errorMessage = null) }
+        }
+
+        fun setBuiltInSaveMode(mode: BuiltInSaveMode) {
+            updateTextFields { it.copy(builtInSaveMode = mode) }
+        }
+
+        fun toggleLight(value: LightRequirement) {
+            updateTextFields { it.copy(lightRequirement = if (it.lightRequirement == value) null else value) }
+        }
+
+        fun toggleLifecycle(value: PlantLifecycle) {
+            updateTextFields { it.copy(lifecycle = if (it.lifecycle == value) null else value) }
+        }
+
+        fun toggleTemperature(value: TemperatureClass) {
+            updateTextFields { it.copy(temperatureClass = if (it.temperatureClass == value) null else value) }
+        }
+
+        fun toggleFrost(value: FrostSensitivity) {
+            updateTextFields { it.copy(frostSensitivity = if (it.frostSensitivity == value) null else value) }
+        }
+
+        fun toggleContainer(value: Boolean?) {
+            updateTextFields { it.copy(containerSuitable = if (it.containerSuitable == value) null else value) }
+        }
+
+        fun toggleGrowthRate(value: GrowthRate) {
+            updateTextFields { it.copy(growthRate = if (it.growthRate == value) null else value) }
+        }
+
+        fun toggleSupport(value: SupportRequirement) {
+            updateTextFields { it.copy(supportRequirement = if (it.supportRequirement == value) null else value) }
+        }
+
+        fun toggleWater(value: WaterRequirement) {
+            updateTextFields { it.copy(waterRequirement = if (it.waterRequirement == value) null else value) }
+        }
+
+        fun toggleToxicity(value: Toxicity) {
+            updateTextFields { it.copy(toxicity = if (it.toxicity == value) null else value) }
+        }
+
+        fun toggleToxicPart(part: ToxicPart) {
+            updateTextFields { state ->
+                val next = if (part in state.selectedToxicParts) state.selectedToxicParts - part else state.selectedToxicParts + part
+                state.copy(selectedToxicParts = next)
+            }
+        }
+
+        fun toggleHabit(habit: GrowthHabit) {
+            updateTextFields { state ->
+                val next = if (habit in state.selectedHabits) state.selectedHabits - habit else state.selectedHabits + habit
+                state.copy(selectedHabits = next)
+            }
+        }
+
+        fun toggleRotationGroup(groupId: String) {
+            updateTextFields { it.copy(selectedRotationGroupId = if (it.selectedRotationGroupId == groupId) null else groupId) }
+        }
+
+        fun addRelationship(
+            target: Plant,
+            type: PlantRelationshipType,
+            reason: String,
+        ) {
+            updateTextFields { state ->
+                val item =
+                    EditableRelationshipItem(
+                        relatedPlantId = target.id,
+                        relatedPlantName = target.canonicalName,
+                        relationshipType = type,
+                        reason = reason.trim(),
+                    )
+                val filtered = state.relationships.filterNot { it.relatedPlantId == target.id && it.relationshipType == type }
+                state.copy(relationships = filtered + item)
+            }
+        }
+
+        fun removeRelationship(index: Int) {
+            updateTextFields { state ->
+                state.copy(relationships = state.relationships.filterIndexed { i, _ -> i != index })
+            }
+        }
+
+        fun addProblemLink(
+            title: String,
+            category: ProblemCategory,
+            relationshipType: PlantProblemRelationshipType,
+            severity: ProblemSeverity,
+            preventionNotes: String,
+        ) {
+            val cleaned = title.trim()
+            if (cleaned.isEmpty()) return
+            updateTextFields { state ->
+                val item =
+                    EditableProblemItem(
+                        title = cleaned,
+                        category = category,
+                        relationshipType = relationshipType,
+                        severity = severity,
+                        preventionNotes = preventionNotes.trim(),
+                    )
+                state.copy(problemLinks = state.problemLinks + item)
+            }
+        }
+
+        fun removeProblemLink(index: Int) {
+            updateTextFields { state ->
+                state.copy(problemLinks = state.problemLinks.filterIndexed { i, _ -> i != index })
+            }
+        }
+
+        fun addSourceAttribution(
+            title: String,
+            authorOrOrganisation: String,
+            sourceType: SourceType,
+            sourceRelationship: SourceRelationship,
+            url: String,
+        ) {
+            if (title.isBlank() && authorOrOrganisation.isBlank()) return
+            updateTextFields { state ->
+                val item =
+                    EditableSourceItem(
+                        title = title.trim(),
+                        authorOrOrganisation = authorOrOrganisation.trim(),
+                        sourceType = sourceType,
+                        sourceRelationship = sourceRelationship,
+                        url = url.trim(),
+                    )
+                state.copy(sourceAttributions = state.sourceAttributions + item)
+            }
+        }
+
+        fun removeSourceAttribution(index: Int) {
+            updateTextFields { state ->
+                state.copy(sourceAttributions = state.sourceAttributions.filterIndexed { i, _ -> i != index })
+            }
+        }
+
+        fun save(onSaved: (Plant) -> Unit) {
+            val state = _uiState.value
+            val draft = buildDraftOrError(state) ?: return
+            viewModelScope.launch {
+                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                saveCustomPlant(draft).fold(
+                    onSuccess = { saved ->
+                        _uiState.update { it.copy(isSaving = false, hasUnsavedChanges = false) }
+                        onSaved(saved)
+                    },
+                    onFailure = { error ->
+                        Log.w(TAG, "Failed to save custom plant", error)
+                        _uiState.update {
+                            it.copy(isSaving = false, errorMessage = error.message ?: "Failed to save plant.")
+                        }
+                    },
+                )
+            }
+        }
+
+        private fun buildDraftOrError(state: PlantEditorUiState): PlantDraft? {
+            val metrics = parseEditorMetrics(state) ?: return null
+            return PlantDraft(
+                plantId = state.plantId,
+                builtInSaveMode = state.builtInSaveMode,
+                canonicalName = state.canonicalName,
+                scientificName = state.scientificName,
+                family = state.family,
+                lifecycle = state.lifecycle,
+                description = state.description,
+                aliases =
+                    state.aliasesText
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() },
+                lightRequirement = state.lightRequirement,
+                temperatureClass = state.temperatureClass,
+                frostSensitivity = state.frostSensitivity,
+                containerSuitable = state.containerSuitable,
+                growthRate = state.growthRate,
+                supportRequirement = state.supportRequirement,
+                waterRequirement = state.waterRequirement,
+                toxicity = state.toxicity,
+                toxicParts = state.selectedToxicParts.toList(),
+                growthHabits = state.selectedHabits.toList(),
+                rotationGroupId = state.selectedRotationGroupId,
+                spacingCm = metrics.spacing?.let { NumericRangeDraft(typicalValue = it) },
+                matureHeightCm = metrics.height?.let { NumericRangeDraft(typicalValue = it) },
+                daysToMaturity = metrics.dtmRange,
+                preferredPh = metrics.phRange,
+                temperatureRangeC = metrics.tempRange,
+                sowingWindow = metrics.sowWindow,
+                harvestWindow = metrics.harvestWindow,
+                notes = buildNotesMap(state),
+                relationships = state.relationships.map { PlantRelationshipDraft(it.relatedPlantId, it.relationshipType, it.reason) },
+                problemLinks = state.problemLinks.map { it.toDraft() },
+                sourceAttributions = state.sourceAttributions.map { it.toDraft() },
+                activeGardenId = state.activeGardenId,
+            )
+        }
+
+        private fun buildNotesMap(state: PlantEditorUiState): Map<PlantNoteKind, String> =
+            linkedMapOf(
+                PlantNoteKind.SAFETY_NOTES to state.safetyNotes,
+                PlantNoteKind.OTHER_MAINTENANCE to state.careNotes,
+                PlantNoteKind.CULINARY_USES to state.culinaryNotes,
+            )
+
+        private fun EditableProblemItem.toDraft(): PlantProblemLinkDraft =
+            PlantProblemLinkDraft(
+                existingProblemId = existingProblemId,
+                title = title,
+                category = category,
+                relationshipType = relationshipType,
+                severity = severity,
+                preventionNotes = preventionNotes,
+            )
+
+        private fun EditableSourceItem.toDraft(): PlantSourceDraft =
+            PlantSourceDraft(
+                existingSourceId = existingSourceId,
+                title = title,
+                authorOrOrganisation = authorOrOrganisation,
+                sourceType = sourceType,
+                sourceRelationship = sourceRelationship,
+                url = url,
+            )
+
+        private class ParsedEditorMetrics(
+            val spacing: Double?,
+            val height: Double?,
+            val dtmRange: NumericRangeDraft?,
+            val phRange: NumericRangeDraft?,
+            val tempRange: NumericRangeDraft?,
+            val sowWindow: TemporalWindowDraft?,
+            val harvestWindow: TemporalWindowDraft?,
+        )
+
+        private fun parseEditorMetrics(state: PlantEditorUiState): ParsedEditorMetrics? {
+            val errors = mutableListOf<String>()
+            val spacing = collectDouble(state.spacingCm, "Spacing (cm)", errors)
+            val height = collectDouble(state.matureHeightCm, "Mature height (cm)", errors)
+            val dtmMin = collectInt(state.daysToMaturityMin, "Min days to maturity", errors)
+            val dtmMax = collectInt(state.daysToMaturityMax, "Max days to maturity", errors)
+            val phMin = collectDouble(state.preferredPhMin, "Preferred pH min", errors)
+            val phMax = collectDouble(state.preferredPhMax, "Preferred pH max", errors)
+            val tempMin = collectDouble(state.temperatureMinC, "Min temperature (°C)", errors)
+            val tempMax = collectDouble(state.temperatureMaxC, "Max temperature (°C)", errors)
+            val sowStart = collectInt(state.sowingStartMonth, "Sow start month", errors)
+            val sowEnd = collectInt(state.sowingEndMonth, "Sow end month", errors)
+            val harvStart = collectInt(state.harvestStartMonth, "Harvest start month", errors)
+            val harvEnd = collectInt(state.harvestEndMonth, "Harvest end month", errors)
+            if (errors.isNotEmpty()) {
+                _uiState.update { it.copy(errorMessage = errors.first()) }
+                return null
+            }
+            return ParsedEditorMetrics(
+                spacing = spacing,
+                height = height,
+                dtmRange = if (dtmMin != null || dtmMax != null) NumericRangeDraft(dtmMin?.toDouble(), dtmMax?.toDouble()) else null,
+                phRange = if (phMin != null || phMax != null) NumericRangeDraft(minValue = phMin, maxValue = phMax) else null,
+                tempRange = if (tempMin != null || tempMax != null) NumericRangeDraft(minValue = tempMin, maxValue = tempMax) else null,
+                sowWindow = if (sowStart != null || sowEnd != null) TemporalWindowDraft(sowStart, sowEnd) else null,
+                harvestWindow = if (harvStart != null || harvEnd != null) TemporalWindowDraft(harvStart, harvEnd) else null,
+            )
+        }
+
+        private fun collectDouble(
+            raw: String,
+            label: String,
+            errors: MutableList<String>,
+        ): Double? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            return trimmed.toDoubleOrNull().also {
+                if (it == null) errors += "$label must be a valid number."
+            }
+        }
+
+        private fun collectInt(
+            raw: String,
+            label: String,
+            errors: MutableList<String>,
+        ): Int? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            return trimmed.toIntOrNull().also {
+                if (it == null) errors += "$label must be a whole number."
+            }
+        }
+
+        private companion object {
+            const val TAG = "PlantEditorVM"
+        }
+    }

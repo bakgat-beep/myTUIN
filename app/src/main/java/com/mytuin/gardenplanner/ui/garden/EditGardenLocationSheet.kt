@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
@@ -43,6 +44,7 @@ import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private val LATITUDE_RANGE = -90.0..90.0
 private val LONGITUDE_RANGE = -180.0..180.0
+private val PICKER_LIST_MAX_HEIGHT = 400.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +94,7 @@ fun EditGardenLocationContent(
         CountryPickerDialog(
             countries = countries,
             onSelect = { code ->
-                formState.countryCode = code
+                formState.selectCountry(code)
                 formState.pickerOpen = false
             },
             onDismiss = { formState.pickerOpen = false },
@@ -101,6 +103,7 @@ fun EditGardenLocationContent(
 
     LocationFormColumn(
         formState = formState,
+        countries = countries,
         isSaving = isSaving,
         saveError = saveError,
         onSubmit = onSubmit,
@@ -111,6 +114,7 @@ fun EditGardenLocationContent(
 @Composable
 private fun LocationFormColumn(
     formState: LocationFormState,
+    countries: List<Country>,
     isSaving: Boolean,
     saveError: Boolean,
     onSubmit: () -> Unit,
@@ -130,6 +134,7 @@ private fun LocationFormColumn(
         )
         LocationFields(
             formState = formState,
+            countries = countries,
             enabled = !isSaving,
         )
         if (saveError) {
@@ -150,72 +155,128 @@ private fun LocationFormColumn(
 @Composable
 private fun LocationFields(
     formState: LocationFormState,
+    countries: List<Country>,
     enabled: Boolean,
 ) {
-    CountryField(
-        value = formState.countryCode,
-        onChange = { formState.countryCode = it },
-        isError = formState.errors.countryError,
-        enabled = enabled,
-        onPickCountry = { formState.pickerOpen = true },
-    )
-    StandardField(
-        value = formState.region,
-        onChange = { formState.region = it },
-        labelRes = R.string.garden_detail_region_label,
+    CountryFieldGroup(
+        formState = formState,
+        countries = countries,
         enabled = enabled,
     )
-    StandardField(
+    RegionDropdownField(
+        region = formState.region,
+        countryCode = formState.countryCode,
+        onRegionChange = { formState.region = it },
+        enabled = enabled,
+    )
+    LocalityField(
         value = formState.locality,
         onChange = { formState.locality = it },
-        labelRes = R.string.garden_detail_locality_label,
         enabled = enabled,
     )
-    CoordinateField(
-        value = formState.latitudeText,
-        onChange = { formState.latitudeText = it },
-        labelRes = R.string.garden_detail_latitude_label,
-        isError = formState.errors.latitudeError,
-        errorRes = R.string.edit_location_latitude_error,
+    TimezoneDropdownField(
+        timezone = formState.timezone,
+        countryCode = formState.countryCode,
+        onTimezoneChange = { formState.timezone = it },
         enabled = enabled,
     )
-    CoordinateField(
-        value = formState.longitudeText,
-        onChange = { formState.longitudeText = it },
-        labelRes = R.string.garden_detail_longitude_label,
-        isError = formState.errors.longitudeError,
-        errorRes = R.string.edit_location_longitude_error,
-        enabled = enabled,
-    )
-    StandardField(
-        value = formState.timezone,
-        onChange = { formState.timezone = it },
-        labelRes = R.string.garden_detail_timezone_label,
-        enabled = enabled,
-    )
-    HemisphereSection(
+    HemisphereDropdownField(
         selected = formState.hemisphere,
-        enabled = enabled,
         onSelect = { formState.hemisphere = it },
+        enabled = enabled,
     )
+    CoordinatesSection(formState = formState, enabled = enabled)
 }
 
 @Composable
-private fun StandardField(
+private fun CountryFieldGroup(
+    formState: LocationFormState,
+    countries: List<Country>,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        CountryDropdownField(
+            countryCode = formState.countryCode,
+            countries = countries,
+            onCountrySelected = formState::selectCountry,
+            onRawCodeChange = { formState.countryCode = it },
+            isError = formState.errors.countryError,
+            errorText =
+                if (formState.errors.countryError) {
+                    stringResource(R.string.edit_location_country_error)
+                } else {
+                    null
+                },
+            enabled = enabled,
+        )
+        TextButton(
+            onClick = { formState.pickerOpen = true },
+            enabled = enabled,
+        ) {
+            Text(stringResource(R.string.edit_location_pick_country_action))
+        }
+    }
+}
+
+@Composable
+private fun LocalityField(
     value: String,
     onChange: (String) -> Unit,
-    @StringRes labelRes: Int,
     enabled: Boolean,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(stringResource(labelRes)) },
+        label = { Text(stringResource(R.string.garden_detail_locality_label)) },
+        placeholder = { Text(stringResource(R.string.location_locality_placeholder)) },
         singleLine = true,
         enabled = enabled,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        keyboardOptions =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                imeAction = ImeAction.Next,
+            ),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@Composable
+private fun CoordinatesSection(
+    formState: LocationFormState,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Text(
+            text = stringResource(R.string.edit_location_coordinates_toggle),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        ) {
+            CoordinateField(
+                value = formState.latitudeText,
+                onChange = { formState.latitudeText = it },
+                labelRes = R.string.garden_detail_latitude_label,
+                placeholderRes = R.string.location_latitude_placeholder,
+                isError = formState.errors.latitudeError,
+                errorRes = R.string.edit_location_latitude_error,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            )
+            CoordinateField(
+                value = formState.longitudeText,
+                onChange = { formState.longitudeText = it },
+                labelRes = R.string.garden_detail_longitude_label,
+                placeholderRes = R.string.location_longitude_placeholder,
+                isError = formState.errors.longitudeError,
+                errorRes = R.string.edit_location_longitude_error,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
 }
 
 @Composable
@@ -223,14 +284,17 @@ private fun CoordinateField(
     value: String,
     onChange: (String) -> Unit,
     @StringRes labelRes: Int,
+    @StringRes placeholderRes: Int,
     isError: Boolean,
     @StringRes errorRes: Int,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(stringResource(labelRes)) },
+        placeholder = { Text(stringResource(placeholderRes)) },
         isError = isError,
         supportingText =
             if (isError) {
@@ -245,65 +309,8 @@ private fun CoordinateField(
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Next,
             ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
     )
-}
-
-@Composable
-private fun CountryField(
-    value: String,
-    onChange: (String) -> Unit,
-    isError: Boolean,
-    enabled: Boolean,
-    onPickCountry: () -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(stringResource(R.string.garden_detail_country_label)) },
-        isError = isError,
-        supportingText =
-            if (isError) {
-                { Text(stringResource(R.string.edit_location_country_error)) }
-            } else {
-                null
-            },
-        singleLine = true,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    TextButton(
-        onClick = onPickCountry,
-        enabled = enabled,
-    ) {
-        Text(stringResource(R.string.edit_location_pick_country_action))
-    }
-}
-
-@Composable
-private fun HemisphereSection(
-    selected: Hemisphere,
-    enabled: Boolean,
-    onSelect: (Hemisphere) -> Unit,
-) {
-    Text(
-        text = stringResource(R.string.garden_detail_hemisphere_label),
-        style = MaterialTheme.typography.labelLarge,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Hemisphere.entries.forEach { option ->
-            TextButton(
-                onClick = { onSelect(option) },
-                enabled = enabled && option != selected,
-            ) {
-                Text(
-                    text =
-                        stringResource(hemisphereLabelRes(option)) +
-                            if (option == selected) " ✓" else "",
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -354,7 +361,7 @@ private fun CountryPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = PICKER_LIST_MAX_HEIGHT)) {
                     items(filtered, key = { it.code }) { country ->
                         TextButton(
                             onClick = { onSelect(country.code) },
@@ -399,6 +406,20 @@ private class LocationFormState(
                 LocationErrors.NONE
             }
 
+    fun selectCountry(code: String) {
+        val normalized = code.trim().uppercase()
+        countryCode = normalized
+        if (normalized.isNotEmpty()) {
+            val inferred = GardenLocationReference.hemisphereForCountry(normalized)
+            if (hemisphere == Hemisphere.UNKNOWN && inferred != Hemisphere.UNKNOWN) {
+                hemisphere = inferred
+            }
+            if (timezone.isBlank()) {
+                GardenLocationReference.defaultTimezoneForCountry(normalized)?.let { timezone = it }
+            }
+        }
+    }
+
     fun toNewGardenLocation(): NewGardenLocation =
         NewGardenLocation(
             countryCode = countryCode.trim().ifBlank { null },
@@ -427,10 +448,6 @@ private val LocationFormStateSaver =
             )
         },
         restore = {
-            // Saved values are the form field strings (empty when
-            // unset). Passing them through NewGardenLocation preserves
-            // the empty-versus-null distinction that toNewGardenLocation
-            // normalises on save.
             LocationFormState(
                 initialLocation =
                     NewGardenLocation(
@@ -490,15 +507,6 @@ private fun isValidCountryCode(code: String): Boolean {
     if (trimmed.isEmpty()) return true
     return trimmed.length == 2 && trimmed.all { it in 'A'..'Z' || it in 'a'..'z' }
 }
-
-private fun hemisphereLabelRes(hemisphere: Hemisphere): Int =
-    when (hemisphere) {
-        Hemisphere.NORTHERN -> R.string.hemisphere_northern
-        Hemisphere.SOUTHERN -> R.string.hemisphere_southern
-        Hemisphere.EQUATORIAL -> R.string.hemisphere_equatorial
-        Hemisphere.GLOBAL -> R.string.hemisphere_global
-        Hemisphere.UNKNOWN -> R.string.hemisphere_unknown
-    }
 
 private fun Garden.toNewGardenLocation(): NewGardenLocation =
     NewGardenLocation(

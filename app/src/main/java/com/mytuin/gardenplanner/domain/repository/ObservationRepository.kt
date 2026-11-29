@@ -37,6 +37,8 @@ interface ObservationRepository {
 
     suspend fun insert(observation: Observation)
 
+    suspend fun update(observation: Observation)
+
     suspend fun archive(
         id: String,
         archivedAt: Long,

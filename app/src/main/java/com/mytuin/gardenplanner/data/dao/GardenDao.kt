@@ -49,6 +49,22 @@ interface GardenDao {
     @Query(
         """
         UPDATE garden
+        SET name = :name,
+            description = :description,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateDetails(
+        id: String,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE garden
         SET country_code = :countryCode,
             region = :region,
             locality = :locality,

@@ -38,6 +38,8 @@ interface ProblemRepository {
 
     suspend fun insert(problem: Problem)
 
+    suspend fun update(problem: Problem)
+
     suspend fun updateStatus(
         id: String,
         status: ProblemStatus,

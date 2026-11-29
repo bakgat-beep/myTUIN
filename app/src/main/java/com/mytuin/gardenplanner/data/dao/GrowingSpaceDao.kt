@@ -66,7 +66,31 @@ interface GrowingSpaceDao {
         geometryType: GeometryType?,
         geometryData: String?,
         updatedAt: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE growing_space
+        SET geometry_type = :geometryType,
+            geometry_data = :geometryData,
+            length = :length,
+            width = :width,
+            area = :area,
+            volume = :volume,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
     )
+    suspend fun updateGeometryAndDimensions(
+        id: String,
+        geometryType: GeometryType?,
+        geometryData: String?,
+        length: Double?,
+        width: Double?,
+        area: Double?,
+        volume: Double?,
+        updatedAt: Long,
+    ): Int
 
     /**
      * Updates the mutable scalar fields only (Step 9d, D6 (a)).

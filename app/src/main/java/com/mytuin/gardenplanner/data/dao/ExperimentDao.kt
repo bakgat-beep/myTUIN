@@ -40,4 +40,18 @@ interface ExperimentDao {
         status: ExperimentStatus,
         updatedAt: Long,
     ): Int
+
+    @Query(
+        """
+        UPDATE experiment
+        SET notes = :notes,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateNotes(
+        id: String,
+        notes: String?,
+        updatedAt: Long,
+    ): Int
 }

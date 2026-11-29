@@ -20,6 +20,7 @@ enum class RecommendationEvidenceSourceType(
     HARVEST("harvest"),
     GARDEN_PREFERENCE("garden_preference"),
     SOURCE("source"),
+    EXPERIMENT("experiment"),
     ;
 
     companion object {

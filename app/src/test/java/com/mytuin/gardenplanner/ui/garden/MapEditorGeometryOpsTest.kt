@@ -2,9 +2,13 @@ package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class MapEditorGeometryOpsTest {
@@ -114,5 +118,62 @@ class MapEditorGeometryOpsTest {
     fun `insertVertexAtEdgeMidpoint returns null for out-of-range index`() {
         assertNull(MapEditorGeometryOps.insertVertexAtEdgeMidpoint(samplePolygon(), 99))
         assertNull(MapEditorGeometryOps.insertVertexAtEdgeMidpoint(samplePolygon(), -1))
+    }
+
+    @Test
+    fun `containsPoint detects interior boundary and exterior points`() {
+        val polygon = samplePolygon()
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, Coordinate(2.0, 2.0)))
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, Coordinate(0.0, 2.0)))
+        assertFalse(MapEditorGeometryOps.containsPoint(polygon, Coordinate(6.0, 2.0)))
+    }
+
+    @Test
+    fun `findSpaceAtPoint returns containing growing space shape`() {
+        val bed1 =
+            MapShape(
+                id = "bed_1",
+                kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = "North Bed"),
+                geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0),
+            )
+        val bed2 =
+            MapShape(
+                id = "bed_2",
+                kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = "South Bed"),
+                geometry = MapEditorGeometryOps.rectangle(4.0, 0.0, 6.0, 2.0),
+            )
+        val match = MapEditorGeometryOps.findSpaceAtPoint(Coordinate(5.0, 1.0), listOf(bed1, bed2))
+        assertEquals("bed_2", match?.id)
+        assertNull(MapEditorGeometryOps.findSpaceAtPoint(Coordinate(20.0, 20.0), listOf(bed1, bed2)))
+    }
+
+    @Test
+    fun `nextNonOverlappingRect skips occupied area`() {
+        val existing = listOf(MapEditorGeometryOps.rectangle(0.0, 0.0, 1.5, 2.0))
+        val next = MapEditorGeometryOps.nextNonOverlappingRect(existing, width = 1.5, length = 2.0)
+        val existingBox = MapEditorGeometryOps.boundingBoxOf(existing.first())!!
+        val nextBox = MapEditorGeometryOps.boundingBoxOf(next)!!
+        val overlaps =
+            existingBox.minX < nextBox.maxX &&
+                existingBox.maxX > nextBox.minX &&
+                existingBox.minY < nextBox.maxY &&
+                existingBox.maxY > nextBox.minY
+        assertFalse(overlaps)
+    }
+
+    @Test
+    fun `distributedPointInGeometry spreads multiple plants inside polygon`() {
+        val polygon = samplePolygon()
+        val p0 = MapEditorGeometryOps.distributedPointInGeometry(polygon, 0, 4)!!
+        val p1 = MapEditorGeometryOps.distributedPointInGeometry(polygon, 1, 4)!!
+        val p2 = MapEditorGeometryOps.distributedPointInGeometry(polygon, 2, 4)!!
+        val p3 = MapEditorGeometryOps.distributedPointInGeometry(polygon, 3, 4)!!
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, p0))
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, p1))
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, p2))
+        assertTrue(MapEditorGeometryOps.containsPoint(polygon, p3))
+        assertNotEquals(p0, p1)
+        assertNotEquals(p0, p2)
+        assertNotEquals(p1, p3)
     }
 }

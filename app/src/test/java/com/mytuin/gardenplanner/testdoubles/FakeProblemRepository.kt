@@ -85,6 +85,13 @@ class FakeProblemRepository : ProblemRepository {
         store.value = store.value + problem
     }
 
+    override suspend fun update(problem: Problem) {
+        if (store.value.none { it.id == problem.id }) {
+            throw NotFoundError("Problem", problem.id)
+        }
+        store.value = store.value.map { if (it.id == problem.id) problem else it }
+    }
+
     override suspend fun updateStatus(
         id: String,
         status: ProblemStatus,

@@ -11,6 +11,9 @@ interface SpatialObjectHistoryDao {
     @Insert
     suspend fun insert(history: SpatialObjectHistoryEntity)
 
+    @Query("SELECT * FROM spatial_object_history WHERE id = :id")
+    suspend fun getById(id: String): SpatialObjectHistoryEntity?
+
     @Query(
         """
         SELECT * FROM spatial_object_history
@@ -52,4 +55,7 @@ interface SpatialObjectHistoryDao {
         spatialObjectId: String,
         atMillis: Long,
     ): SpatialObjectHistoryEntity?
+
+    @Query("DELETE FROM spatial_object_history WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

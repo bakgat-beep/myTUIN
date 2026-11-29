@@ -2,6 +2,8 @@ package com.mytuin.gardenplanner.domain.model.garden
 
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Garden — domain model.
@@ -28,3 +30,8 @@ data class Garden(
     val createdAt: Long,
     val updatedAt: Long,
 )
+
+fun Garden?.resolvedZoneId(): ZoneId {
+    val raw = this?.timezone?.trim()?.takeIf { it.isNotEmpty() } ?: return ZoneOffset.UTC
+    return runCatching { ZoneId.of(raw) }.getOrDefault(ZoneOffset.UTC)
+}

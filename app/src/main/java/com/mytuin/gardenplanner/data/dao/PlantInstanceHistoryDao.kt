@@ -11,6 +11,9 @@ interface PlantInstanceHistoryDao {
     @Insert
     suspend fun insert(history: PlantInstanceHistoryEntity)
 
+    @Query("SELECT * FROM plant_instance_history WHERE id = :id")
+    suspend fun getById(id: String): PlantInstanceHistoryEntity?
+
     @Query(
         """
         SELECT * FROM plant_instance_history
@@ -52,4 +55,13 @@ interface PlantInstanceHistoryDao {
         plantInstanceId: String,
         atMillis: Long,
     ): PlantInstanceHistoryEntity?
+
+    @Query(
+        """
+        SELECT * FROM plant_instance_history
+        WHERE growing_space_id = :growingSpaceId
+        ORDER BY valid_from DESC
+        """,
+    )
+    suspend fun getForSpace(growingSpaceId: String): List<PlantInstanceHistoryEntity>
 }

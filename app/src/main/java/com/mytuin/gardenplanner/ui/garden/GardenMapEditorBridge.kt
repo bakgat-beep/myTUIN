@@ -11,17 +11,15 @@ import org.maplibre.android.maps.MapView
  * Bridges MapLibre touch and gesture events to the editor state
  * (Step 9g).
  *
- * The four state suppliers (state / draw state / shapes / origin)
- * are bundled into EditorStateBundle rather than passed individually
- * so the handler signatures stay under LongParameterList and so that
- * 9h has a single place to add layer-visibility or filter suppliers
- * without touching every call site.
+ * The state suppliers are bundled into EditorStateBundle so handlers
+ * read fresh state safely and tolerate layout/disposal transitions.
  */
 object GardenMapEditorBridge {
     data class TapHandlers(
         val onSelect: (String) -> Unit,
         val onClearSelection: () -> Unit,
         val onAddDrawVertex: (Coordinate) -> Unit,
+        val onMultiShapeHit: ((List<String>) -> Unit)? = null,
     )
 
     data class EditorStateBundle(
@@ -29,6 +27,7 @@ object GardenMapEditorBridge {
         val drawStateSupplier: () -> MapDrawState,
         val shapesSupplier: () -> List<MapShape>,
         val originSupplier: () -> Wgs84,
+        val customTapHandlerSupplier: () -> ((Coordinate) -> Boolean)? = { null },
     )
 
     fun installTapHandler(
@@ -37,18 +36,28 @@ object GardenMapEditorBridge {
         tapHandlers: TapHandlers,
     ) {
         map.addOnMapClickListener { latLng ->
+            val tappedCoordinate =
+                MetresToWgs84.toCoordinate(
+                    bundle.originSupplier(),
+                    Wgs84(latLng.latitude, latLng.longitude),
+                )
+            if (!tappedCoordinate.x.isFinite() || !tappedCoordinate.y.isFinite()) {
+                return@addOnMapClickListener false
+            }
+            val customHandler = bundle.customTapHandlerSupplier()
+            if (customHandler != null && customHandler(tappedCoordinate)) {
+                return@addOnMapClickListener true
+            }
             val state = bundle.stateSupplier()
             val drawState = bundle.drawStateSupplier()
             if (drawState.mode == MapEditMode.DRAW && state.selectedShapeId != null) {
-                tapHandlers.onAddDrawVertex(
-                    MetresToWgs84.toCoordinate(bundle.originSupplier(), Wgs84(latLng.latitude, latLng.longitude)),
-                )
+                tapHandlers.onAddDrawVertex(tappedCoordinate)
             } else {
-                val hitId = hitTest(map, latLng)
-                if (hitId != null) {
-                    tapHandlers.onSelect(hitId)
-                } else if (state.selectedShapeId != null) {
-                    tapHandlers.onClearSelection()
+                val hits = hitTestAll(map, latLng)
+                when {
+                    hits.size > 1 && tapHandlers.onMultiShapeHit != null -> tapHandlers.onMultiShapeHit.invoke(hits)
+                    hits.isNotEmpty() -> tapHandlers.onSelect(hits.first())
+                    state.selectedShapeId != null -> tapHandlers.onClearSelection()
                 }
             }
             true
@@ -64,6 +73,9 @@ object GardenMapEditorBridge {
     ) {
         mapView.setOnTouchListener { _, event ->
             if (bundle.drawStateSupplier().mode == MapEditMode.DRAW) {
+                return@setOnTouchListener false
+            }
+            if (bundle.customTapHandlerSupplier() != null) {
                 return@setOnTouchListener false
             }
             val state = bundle.stateSupplier()
@@ -103,7 +115,7 @@ object GardenMapEditorBridge {
             val shape = bundle.shapesSupplier().firstOrNull { it.id == selectedId } ?: return@addOnMapLongClickListener false
             val polygon = shape.geometry as? Geometry.Polygon ?: return@addOnMapLongClickListener false
             val origin = bundle.originSupplier()
-            val pixel = map.projection.toScreenLocation(latLng)
+            val pixel = safeToScreenLocation(map, latLng) ?: return@addOnMapLongClickListener false
             val deleteIndex = findVertexNearPixels(map, polygon, origin, pixel.x, pixel.y)
             if (deleteIndex != null) {
                 val deleted = MapEditorGeometryOps.deleteVertex(polygon, deleteIndex)
@@ -124,19 +136,59 @@ object GardenMapEditorBridge {
         }
     }
 
-    private fun hitTest(
+    private const val TAP_BOX_HALF_PX = 20f
+    private const val POINT_HIT_MULTIPLIER = 1.5f
+
+    private fun hitTestAll(
         map: MapLibreMap,
         latLng: LatLng,
-    ): String? {
-        val pixel = map.projection.toScreenLocation(latLng)
-        val hits =
-            map.queryRenderedFeatures(
-                pixel,
-                MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
-                MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_FILL,
-            )
-        return hits.firstOrNull()?.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID)
+    ): List<String> {
+        val pixel = safeToScreenLocation(map, latLng) ?: return emptyList()
+        val touchBox = touchBoxAround(pixel.x, pixel.y)
+        val plantHits =
+            runCatching {
+                map.queryRenderedFeatures(
+                    touchBox,
+                    MapLibreStyleConstants.LAYER_PLANTS_SYMBOL,
+                    MapLibreStyleConstants.LAYER_PLANTS_CIRCLE,
+                    MapLibreStyleConstants.LAYER_PLANTS_FILL,
+                )
+            }.getOrDefault(emptyList())
+        val fillHits =
+            runCatching {
+                map.queryRenderedFeatures(
+                    pixel,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_FILL,
+                )
+            }.getOrDefault(emptyList())
+        val edgeOrLineHits =
+            runCatching {
+                map.queryRenderedFeatures(
+                    touchBox,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_LINE,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_CIRCLE,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_FILL,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_LINE,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_CIRCLE,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
+                )
+            }.getOrDefault(emptyList())
+        return (plantHits + fillHits + edgeOrLineHits)
+            .mapNotNull { it.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) }
+            .distinct()
     }
+
+    private fun touchBoxAround(
+        x: Float,
+        y: Float,
+    ): android.graphics.RectF =
+        android.graphics.RectF(
+            x - TAP_BOX_HALF_PX,
+            y - TAP_BOX_HALF_PX,
+            x + TAP_BOX_HALF_PX,
+            y + TAP_BOX_HALF_PX,
+        )
 
     private fun handlePotentialDragStart(
         event: MotionEvent,
@@ -158,18 +210,35 @@ object GardenMapEditorBridge {
         controller: MapEditorController,
         origin: Wgs84,
     ): Boolean {
-        val downPoint = map.projection.fromScreenLocation(android.graphics.PointF(event.x, event.y))
+        val downPoint = safeFromScreenLocation(map, event.x, event.y) ?: return false
         val downMeters = MetresToWgs84.toCoordinate(origin, Wgs84(downPoint.latitude, downPoint.longitude))
+        if (!downMeters.x.isFinite() || !downMeters.y.isFinite()) return false
+
         val vertexIndex = findVertexNearPixels(map, selected.geometry as? Geometry.Polygon, origin, event.x, event.y)
-        if (vertexIndex != null) {
-            controller.beginVertexDrag(vertexIndex, downMeters, selected.geometry)
-            return true
-        }
-        if (isShapeBodyHit(map, selected, event)) {
-            controller.beginShapeDrag(downMeters, selected.geometry)
-            return true
-        }
-        return false
+        val started =
+            when {
+                vertexIndex != null -> {
+                    controller.beginVertexDrag(vertexIndex, downMeters, selected.geometry)
+                    true
+                }
+                isPointShapeHit(map, selected.geometry as? Geometry.Point, origin, event) || isShapeBodyHit(map, selected, event) -> {
+                    controller.beginShapeDrag(downMeters, selected.geometry)
+                    true
+                }
+                else -> false
+            }
+        return started
+    }
+
+    private fun isPointShapeHit(
+        map: MapLibreMap,
+        pointGeom: Geometry.Point?,
+        origin: Wgs84,
+        event: MotionEvent,
+    ): Boolean {
+        val ptScreen = pointGeom?.let { screenPoint(map, it.at, origin) } ?: return false
+        val distPx = kotlin.math.hypot(ptScreen.x - event.x, ptScreen.y - event.y)
+        return distPx <= TAP_BOX_HALF_PX * POINT_HIT_MULTIPLIER
     }
 
     private fun isShapeBodyHit(
@@ -177,14 +246,23 @@ object GardenMapEditorBridge {
         selected: MapShape,
         event: MotionEvent,
     ): Boolean {
-        val pixel = android.graphics.PointF(event.x, event.y)
+        val touchBox = touchBoxAround(event.x, event.y)
         val hits =
-            map.queryRenderedFeatures(
-                pixel,
-                MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
-                MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_FILL,
-            )
-        return hits.firstOrNull()?.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) == selected.id
+            runCatching {
+                map.queryRenderedFeatures(
+                    touchBox,
+                    MapLibreStyleConstants.LAYER_PLANTS_SYMBOL,
+                    MapLibreStyleConstants.LAYER_PLANTS_CIRCLE,
+                    MapLibreStyleConstants.LAYER_PLANTS_FILL,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_FILL,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_LINE,
+                    MapLibreStyleConstants.LAYER_SPATIAL_OBJECTS_CIRCLE,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_LINE,
+                    MapLibreStyleConstants.LAYER_GROWING_SPACES_CIRCLE,
+                )
+            }.getOrDefault(emptyList())
+        return hits.any { it.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) == selected.id }
     }
 
     private fun handleActiveDrag(
@@ -221,8 +299,11 @@ object GardenMapEditorBridge {
         origin: Wgs84,
         controller: MapEditorController,
     ) {
-        val point = map.projection.fromScreenLocation(android.graphics.PointF(event.x, event.y))
-        controller.updateDrag(MetresToWgs84.toCoordinate(origin, Wgs84(point.latitude, point.longitude)))
+        val point = safeFromScreenLocation(map, event.x, event.y) ?: return
+        val coord = MetresToWgs84.toCoordinate(origin, Wgs84(point.latitude, point.longitude))
+        if (coord.x.isFinite() && coord.y.isFinite()) {
+            controller.updateDrag(coord)
+        }
     }
 
     private fun findVertexNearPixels(
@@ -237,8 +318,7 @@ object GardenMapEditorBridge {
         var bestDistance = MapEditorLayers.VERTEX_HIT_RADIUS_PX
         polygon.ring.forEachIndexed { index, coord ->
             if (index == polygon.ring.lastIndex) return@forEachIndexed
-            val wgs = MetresToWgs84.toWgs84(origin, coord)
-            val vertexPixel = map.projection.toScreenLocation(LatLng(wgs.latitude, wgs.longitude))
+            val vertexPixel = screenPoint(map, coord, origin) ?: return@forEachIndexed
             val dx = vertexPixel.x - downX
             val dy = vertexPixel.y - downY
             val dist = kotlin.math.sqrt(dx * dx + dy * dy)
@@ -262,10 +342,12 @@ object GardenMapEditorBridge {
         for (i in 0 until polygon.ring.lastIndex) {
             val a = screenPoint(map, polygon.ring[i], origin)
             val b = screenPoint(map, polygon.ring[i + 1], origin)
-            val distance = distanceToSegment(downX, downY, a.x, a.y, b.x, b.y)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestIndex = i
+            if (a != null && b != null) {
+                val distance = distanceToSegment(downX, downY, a.x, a.y, b.x, b.y)
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    bestIndex = i
+                }
             }
         }
         return bestIndex
@@ -275,10 +357,29 @@ object GardenMapEditorBridge {
         map: MapLibreMap,
         coordinate: Coordinate,
         origin: Wgs84,
-    ): android.graphics.PointF {
+    ): android.graphics.PointF? {
         val wgs = MetresToWgs84.toWgs84(origin, coordinate)
-        return map.projection.toScreenLocation(LatLng(wgs.latitude, wgs.longitude))
+        return safeToScreenLocation(map, LatLng(wgs.latitude, wgs.longitude))
     }
+
+    private fun safeToScreenLocation(
+        map: MapLibreMap,
+        latLng: LatLng,
+    ): android.graphics.PointF? =
+        runCatching {
+            map.projection.toScreenLocation(latLng).takeIf { it.x.isFinite() && it.y.isFinite() }
+        }.getOrNull()
+
+    private fun safeFromScreenLocation(
+        map: MapLibreMap,
+        x: Float,
+        y: Float,
+    ): LatLng? =
+        runCatching {
+            map.projection.fromScreenLocation(android.graphics.PointF(x, y)).takeIf {
+                it.latitude.isFinite() && it.longitude.isFinite()
+            }
+        }.getOrNull()
 
     private fun distanceToSegment(
         px: Float,

@@ -4,6 +4,7 @@ import android.content.Context
 import com.mytuin.gardenplanner.data.dao.ActivityDao
 import com.mytuin.gardenplanner.data.dao.AreaDao
 import com.mytuin.gardenplanner.data.dao.CultivarDao
+import com.mytuin.gardenplanner.data.dao.CultivarOverrideDao
 import com.mytuin.gardenplanner.data.dao.ExperimentDao
 import com.mytuin.gardenplanner.data.dao.ExperimentLinkDao
 import com.mytuin.gardenplanner.data.dao.GardenDao
@@ -39,6 +40,7 @@ import com.mytuin.gardenplanner.data.dao.SourceDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectHistoryDao
 import com.mytuin.gardenplanner.data.dao.UserDecisionDao
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -54,6 +56,9 @@ object DatabaseModule {
     fun provideGardenDatabase(
         @ApplicationContext context: Context,
     ): GardenDatabase = GardenDatabaseFactory.create(context)
+
+    @Provides
+    fun provideTransactionRunner(db: GardenDatabase): TransactionRunner = RoomTransactionRunner(db)
 
     @Provides
     fun provideGardenDao(db: GardenDatabase): GardenDao = db.gardenDao()
@@ -117,6 +122,9 @@ object DatabaseModule {
 
     @Provides
     fun provideCultivarDao(db: GardenDatabase): CultivarDao = db.cultivarDao()
+
+    @Provides
+    fun provideCultivarOverrideDao(db: GardenDatabase): CultivarOverrideDao = db.cultivarOverrideDao()
 
     @Provides
     fun provideActivityDao(db: GardenDatabase): ActivityDao = db.activityDao()

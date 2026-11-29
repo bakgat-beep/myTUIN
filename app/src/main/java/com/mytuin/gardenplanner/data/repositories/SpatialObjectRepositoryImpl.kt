@@ -110,6 +110,23 @@ class SpatialObjectRepositoryImpl
             }
         }
 
+        override suspend fun revertGeometryWithoutHistory(
+            id: String,
+            geometry: Geometry,
+            updatedAt: Long,
+        ) {
+            val rows =
+                spatialObjectDao.updateGeometry(
+                    id = id,
+                    geometryType = geometry.geometryType,
+                    geometryData = GeometryGeoJson.encode(geometry),
+                    updatedAt = updatedAt,
+                )
+            if (rows == 0) {
+                throw NotFoundError("SpatialObject", id)
+            }
+        }
+
         override suspend fun archive(
             id: String,
             archivedAt: Long,

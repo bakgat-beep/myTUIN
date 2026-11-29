@@ -15,7 +15,7 @@ class FakeSpatialObjectHistoryRepository : SpatialObjectHistoryRepository {
         }
 
     override suspend fun getHistoryForObject(spatialObjectId: String): List<SpatialObjectHistory> =
-        store.value.filter { it.spatialObjectId == spatialObjectId }
+        store.value.filter { it.spatialObjectId == spatialObjectId }.sortedByDescending { it.validFrom }
 
     override suspend fun getHistoryAsOf(
         spatialObjectId: String,
@@ -26,6 +26,16 @@ class FakeSpatialObjectHistoryRepository : SpatialObjectHistoryRepository {
                 it.validFrom <= atMillis &&
                 it.validTo > atMillis
         }
+
+    override suspend fun getHistoryById(id: String): SpatialObjectHistory? = store.value.firstOrNull { it.id == id }
+
+    override suspend fun insert(history: SpatialObjectHistory) {
+        store.value = store.value + history
+    }
+
+    override suspend fun deleteById(id: String) {
+        store.value = store.value.filterNot { it.id == id }
+    }
 
     /** Visible-for-tests seeding hook. */
     fun seed(rows: List<SpatialObjectHistory>) {

@@ -8,21 +8,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
  * Tests for the seed-data mechanism.
- *
- * A137=a: file-backed database, because only real first creation
- * triggers RoomDatabase.Callback.onCreate. An in-memory database
- * would exercise the callback too, but the point of this test is
- * the wiring — that SeedCallback is registered on the production
- * factory path.
- *
- * PHASE_0_PROJECT_FOUNDATION §11, §30 item 12.
  */
 @RunWith(AndroidJUnit4::class)
 class SeedDataTest {
@@ -45,49 +37,46 @@ class SeedDataTest {
     }
 
     @Test
-    fun first_database_creation_seeds_two_plants() =
+    fun first_database_creation_seeds_plants() =
         runBlocking {
             val plants = db.plantDao().observeAll().first()
-            assertEquals(2, plants.size)
+            assertTrue(plants.size >= 2)
         }
 
     @Test
     fun seed_rows_have_the_expected_ids_and_names() =
         runBlocking {
             val plants = db.plantDao().observeAll().first()
-
-            assertEquals(
-                setOf("plant_example_0001", "plant_example_0002"),
-                plants.map { it.id }.toSet(),
-            )
-            assertEquals(
-                setOf("Example Plant A", "Example Plant B"),
-                plants.map { it.canonical_name }.toSet(),
-            )
+            val plantIds = plants.map { it.id }.toSet()
+            assertTrue(plantIds.contains("plant_tomato"))
+            assertTrue(plantIds.contains("plant_carrot"))
+            assertTrue(plantIds.none { it.startsWith("plant_example_") })
         }
 
     @Test
-    fun seed_rows_are_active_and_have_null_lifecycle() =
+    fun seed_rows_are_active() =
         runBlocking {
             val plants = db.plantDao().observeAll().first()
             plants.forEach { plant ->
                 assertEquals(RecordStatus.ACTIVE, plant.status)
-                assertNull(plant.lifecycle)
-                assertNull(plant.scientific_name)
             }
         }
 
     @Test
     fun seeding_runs_only_once_per_database_file() =
         runBlocking {
-            // Force first access so onCreate fires.
-            db.plantDao().observeAll().first()
+            val initialCount =
+                db
+                    .plantDao()
+                    .observeAll()
+                    .first()
+                    .size
 
-            // Close and reopen the same file. onCreate must not fire again.
+            // Close and reopen the same file.
             db.close()
             db = GardenDatabaseFactory.create(context, dbName)
 
             val plants = db.plantDao().observeAll().first()
-            assertEquals("seeding must not double-apply", 2, plants.size)
+            assertEquals("seeding must not double-apply", initialCount, plants.size)
         }
 }

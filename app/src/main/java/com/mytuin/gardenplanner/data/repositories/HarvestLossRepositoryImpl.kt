@@ -6,6 +6,7 @@ import com.mytuin.gardenplanner.data.dao.GardenDao
 import com.mytuin.gardenplanner.data.dao.GrowingSpaceDao
 import com.mytuin.gardenplanner.data.dao.HarvestLossDao
 import com.mytuin.gardenplanner.data.dao.PlantInstanceDao
+import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
 import com.mytuin.gardenplanner.domain.repository.HarvestLossRepository
@@ -67,6 +68,29 @@ class HarvestLossRepositoryImpl
                     cause = e,
                 )
             }
+        }
+
+        override suspend fun update(harvestLoss: HarvestLoss) {
+            requireGardenExists(harvestLoss.gardenId)
+            harvestLoss.activityId?.let { requireActivityExists(it) }
+            harvestLoss.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            harvestLoss.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+            try {
+                val rows = harvestLossDao.update(harvestLoss.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("HarvestLoss", harvestLoss.id)
+                }
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "harvest_loss",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
+        override suspend fun delete(id: String) {
+            harvestLossDao.deleteById(id)
         }
 
         private suspend fun requireGardenExists(gardenId: String) {

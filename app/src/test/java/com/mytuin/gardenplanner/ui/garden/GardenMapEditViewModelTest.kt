@@ -1,22 +1,44 @@
 package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
+import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceHistory
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory
+import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveSpatialObject
+import com.mytuin.gardenplanner.domain.usecases.garden.CreateGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.CreateGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.RestoreGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.RestoreSpatialObject
+import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.UndoGrowingSpaceGeometry
+import com.mytuin.gardenplanner.domain.usecases.garden.UndoSpatialObjectGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateSpatialObjectGeometry
+import com.mytuin.gardenplanner.domain.usecases.plant.ArchivePlantInstance
+import com.mytuin.gardenplanner.domain.usecases.plant.RestorePlantInstance
+import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceLocation
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceHistoryRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
+import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
+import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectHistoryRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
+import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -26,6 +48,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -48,56 +71,91 @@ class GardenMapEditViewModelTest {
     private fun newViewModel(
         gsRepo: FakeGrowingSpaceRepository = FakeGrowingSpaceRepository(),
         soRepo: FakeSpatialObjectRepository = FakeSpatialObjectRepository(),
+        piRepo: FakePlantInstanceRepository = FakePlantInstanceRepository(),
+        gardenRepo: FakeGardenRepository = FakeGardenRepository(),
         gsHistory: FakeGrowingSpaceHistoryRepository = FakeGrowingSpaceHistoryRepository(),
         soHistory: FakeSpatialObjectHistoryRepository = FakeSpatialObjectHistoryRepository(),
+        idGen: FakeIdGenerator = FakeIdGenerator(),
     ): Triple<GardenMapEditViewModel, FakeGrowingSpaceRepository, FakeSpatialObjectRepository> {
         val clock = FakeClock()
+        val activeRepo = FakeActiveGardenRepository()
+        val tx = FakeTransactionRunner()
         val vm =
             GardenMapEditViewModel(
                 updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(gsRepo, clock),
                 updateSpatialObjectGeometry = UpdateSpatialObjectGeometry(soRepo, clock),
+                updatePlantInstanceLocation = UpdatePlantInstanceLocation(piRepo, clock),
+                createGrowingSpace = CreateGrowingSpace(gsRepo, idGen, clock),
+                createGarden = CreateGarden(gardenRepo, idGen, clock),
+                observeActiveGarden = ObserveActiveGarden(gardenRepo, activeRepo),
+                setActiveGarden = SetActiveGarden(activeRepo),
                 archiveGrowingSpace = ArchiveGrowingSpace(gsRepo, clock),
                 archiveSpatialObject = ArchiveSpatialObject(soRepo, clock),
-                growingSpaceHistoryRepository = gsHistory,
-                spatialObjectHistoryRepository = soHistory,
+                archivePlantInstance = ArchivePlantInstance(piRepo, clock),
+                restoreGrowingSpace = RestoreGrowingSpace(gsRepo, clock),
+                restoreSpatialObject = RestoreSpatialObject(soRepo, clock),
+                restorePlantInstance = RestorePlantInstance(piRepo, clock),
+                undoGrowingSpaceGeometry = UndoGrowingSpaceGeometry(gsRepo, gsHistory, tx, clock),
+                undoSpatialObjectGeometry = UndoSpatialObjectGeometry(soRepo, soHistory, tx, clock),
             )
         return Triple(vm, gsRepo, soRepo)
     }
 
     private fun shapeFromGrowingSpace(space: GrowingSpace) =
-        MapShape(space.id, MapShapeKind.GrowingSpace(space.spaceType), space.geometry!!)
+        MapShape(space.id, MapShapeKind.GrowingSpace(space.spaceType, name = space.name), space.geometry!!)
 
-    private fun shapeFromSpatialObject(obj: SpatialObject) = MapShape(obj.id, MapShapeKind.SpatialObject(obj.objectType), obj.geometry)
+    private fun shapeFromSpatialObject(obj: SpatialObject) =
+        MapShape(obj.id, MapShapeKind.SpatialObject(obj.objectType, obj.name.orEmpty()), obj.geometry)
 
-    private fun sampleSpace() =
-        GrowingSpace(
-            id = "gs_1",
-            gardenId = "g_1",
-            name = "Bed",
-            spaceType = GrowingSpaceType.RAISED_BED,
-            status = RecordStatus.ACTIVE,
-            geometry =
-                Geometry.Polygon(
-                    listOf(
-                        Coordinate(0.0, 0.0),
-                        Coordinate(1.0, 0.0),
-                        Coordinate(1.0, 1.0),
-                        Coordinate(0.0, 1.0),
-                        Coordinate(0.0, 0.0),
-                    ),
-                ),
-            lengthMetres = null,
-            widthMetres = null,
-            heightMetres = null,
-            diameterMetres = null,
-            areaSquareMetres = null,
-            volumeCubicMetres = null,
+    private fun sampleGarden() =
+        Garden(
+            id = "g_1",
+            name = "Back Garden",
             description = null,
-            areaId = null,
-            notes = null,
+            countryCode = "NZ",
+            region = null,
+            locality = null,
+            latitude = -43.5321,
+            longitude = 172.6362,
+            timezone = null,
+            hemisphere = Hemisphere.SOUTHERN,
+            status = RecordStatus.ACTIVE,
             createdAt = 1L,
             updatedAt = 1L,
         )
+
+    private fun sampleSpace(
+        id: String = "gs_1",
+        name: String = "Bed",
+        geometry: Geometry? =
+            Geometry.Polygon(
+                listOf(
+                    Coordinate(0.0, 0.0),
+                    Coordinate(1.0, 0.0),
+                    Coordinate(1.0, 1.0),
+                    Coordinate(0.0, 1.0),
+                    Coordinate(0.0, 0.0),
+                ),
+            ),
+    ) = GrowingSpace(
+        id = id,
+        gardenId = "g_1",
+        name = name,
+        spaceType = GrowingSpaceType.RAISED_BED,
+        status = RecordStatus.ACTIVE,
+        geometry = geometry,
+        lengthMetres = null,
+        widthMetres = null,
+        heightMetres = null,
+        diameterMetres = null,
+        areaSquareMetres = null,
+        volumeCubicMetres = null,
+        description = null,
+        areaId = null,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 
     private fun sampleObject() =
         SpatialObject(
@@ -122,6 +180,32 @@ class GardenMapEditViewModelTest {
             createdAt = 1L,
             updatedAt = 1L,
         )
+
+    private fun samplePlantInstance(
+        id: String = "pi_1",
+        growingSpaceId: String? = "gs_1",
+        geometry: Geometry? = Geometry.Point(Coordinate(0.5, 0.5)),
+    ) = PlantInstance(
+        id = id,
+        gardenId = "g_1",
+        plantId = "plant_1",
+        status = RecordStatus.ACTIVE,
+        cultivarId = null,
+        growingSpaceId = growingSpaceId,
+        spatialObjectId = null,
+        name = "Tomato",
+        quantity = 1,
+        plannedDate = null,
+        plantedDate = null,
+        expectedEndDate = null,
+        removedDate = null,
+        plantingStock = null,
+        lifecycle = PlantInstanceLifecycle.PLANTED,
+        geometry = geometry,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 
     @Test
     fun `selectShape updates selectedShapeId`() =
@@ -161,6 +245,113 @@ class GardenMapEditViewModelTest {
             assertEquals(newGeom, gsRepo.snapshot().first().geometry)
             assertFalse(vm.uiState.value.isSaving)
         }
+
+    @Test
+    fun `saveGeometry on plant updates PlantInstance location and resolves new growingSpaceId`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1")
+            val bed2 =
+                sampleSpace(
+                    id = "gs_2",
+                    name = "Bed 2",
+                    geometry = MapEditorGeometryOps.rectangle(5.0, 0.0, 7.0, 2.0),
+                )
+            val instance = samplePlantInstance(id = "pi_1", growingSpaceId = "gs_1")
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val movedGeom = Geometry.Point(Coordinate(6.0, 1.0))
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = "gs_1"),
+                    geometry = instance.geometry!!,
+                )
+            vm.saveGeometry(shape, movedGeom, growingSpaces = listOf(bed1, bed2))
+            testScheduler.advanceUntilIdle()
+
+            val updated = piRepo.snapshot().first()
+            assertEquals("gs_2", updated.growingSpaceId)
+            assertEquals(movedGeom, updated.geometry)
+            assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `placeExistingSpace sets geometry and selects space`() =
+        runTest {
+            val space = sampleSpace(id = "gs_unplaced", geometry = null)
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(space)
+
+            val geom = MapEditorGeometryOps.centeredRectangle(2.0, 3.0, width = 2.0, length = 1.0)
+            vm.placeExistingSpace(space.id, geom)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(geom, gsRepo.snapshot().first().geometry)
+            assertEquals(space.id, vm.uiState.value.selectedShapeId)
+            assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `createSpaceOnMap creates growing space with geometry and selects it`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val (vm, gsRepo, _) = newViewModel(gardenRepo = gardenRepo)
+
+            val geom = MapEditorGeometryOps.centeredRectangle(1.0, 1.0, width = 2.0, length = 1.2)
+            vm.createSpaceOnMap(
+                gardenId = "g_1",
+                name = "Herb Spiral",
+                spaceType = GrowingSpaceType.RAISED_BED,
+                geometry = geom,
+                widthMetres = 2.0,
+                lengthMetres = 1.2,
+            )
+            testScheduler.advanceUntilIdle()
+
+            val created = gsRepo.snapshot().single()
+            assertEquals("Herb Spiral", created.name)
+            assertEquals(geom, created.geometry)
+            assertEquals(2.0, created.widthMetres)
+            assertEquals(1.2, created.lengthMetres)
+            assertEquals(created.id, vm.uiState.value.selectedShapeId)
+        }
+
+    @Test
+    fun `autoPlaceUnplacedSpaces assigns non-overlapping geometries`() =
+        runTest {
+            val placed = sampleSpace(id = "gs_placed", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 1.5, 2.0))
+            val unplaced1 = sampleSpace(id = "gs_u1", name = "Bed A", geometry = null)
+            val unplaced2 = sampleSpace(id = "gs_u2", name = "Bed B", geometry = null)
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(placed)
+            gsRepo.insert(unplaced1)
+            gsRepo.insert(unplaced2)
+
+            vm.autoPlaceUnplacedSpaces(
+                unplacedSpaces = listOf(unplaced1, unplaced2),
+                existingShapes = listOf(shapeFromGrowingSpace(placed)),
+            )
+            testScheduler.advanceUntilIdle()
+
+            val all = gsRepo.snapshot()
+            val geom1 = all.first { it.id == "gs_u1" }.geometry
+            val geom2 = all.first { it.id == "gs_u2" }.geometry
+            assertNotNull(geom1)
+            assertNotNull(geom2)
+            val boxPlaced = MapEditorGeometryOps.boundingBoxOf(placed.geometry!!)!!
+            val box1 = MapEditorGeometryOps.boundingBoxOf(geom1!!)!!
+            val box2 = MapEditorGeometryOps.boundingBoxOf(geom2!!)!!
+            assertFalse(boxesOverlap(boxPlaced, box1))
+            assertFalse(boxesOverlap(boxPlaced, box2))
+            assertFalse(boxesOverlap(box1, box2))
+        }
+
+    private fun boxesOverlap(
+        a: BoundingBox,
+        b: BoundingBox,
+    ): Boolean = a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY
 
     @Test
     fun `saveGeometry on spatial object delegates to UpdateSpatialObjectGeometry`() =
@@ -210,6 +401,105 @@ class GardenMapEditViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(RecordStatus.ARCHIVED, soRepo.snapshot().first().status)
             assertNull(vm.uiState.value.selectedShapeId)
+            assertEquals(
+                obj.id,
+                vm.uiState.value.lastArchived
+                    ?.shapeId,
+            )
+        }
+
+    @Test
+    fun `archiveSelected and undoArchive restores growing space`() =
+        runTest {
+            val space = sampleSpace(id = "gs_arch", name = "Herb Bed")
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(space)
+            vm.selectShape(space.id)
+
+            vm.archiveSelected(shapeFromGrowingSpace(space))
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ARCHIVED, gsRepo.snapshot().first().status)
+            assertNull(vm.uiState.value.selectedShapeId)
+            val notice = vm.uiState.value.lastArchived
+            assertNotNull(notice)
+            assertEquals("Herb Bed", notice?.shapeName)
+
+            vm.undoArchive(notice!!)
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ACTIVE, gsRepo.snapshot().first().status)
+            assertEquals(space.id, vm.uiState.value.selectedShapeId)
+            assertNull(vm.uiState.value.lastArchived)
+        }
+
+    @Test
+    fun `archiveSelected and undoArchive restores spatial object`() =
+        runTest {
+            val obj = sampleObject()
+            val (vm, _, soRepo) = newViewModel()
+            soRepo.insert(obj)
+
+            vm.archiveSelected(shapeFromSpatialObject(obj))
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ARCHIVED, soRepo.snapshot().first().status)
+            val notice = vm.uiState.value.lastArchived
+            assertNotNull(notice)
+
+            vm.undoArchive(notice!!)
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ACTIVE, soRepo.snapshot().first().status)
+            assertEquals(obj.id, vm.uiState.value.selectedShapeId)
+            assertNull(vm.uiState.value.lastArchived)
+        }
+
+    @Test
+    fun `archiveSelected and undoArchive restores plant instance`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val instance = samplePlantInstance(id = "pi_arch")
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = "gs_1"),
+                    geometry = instance.geometry!!,
+                )
+
+            vm.archiveSelected(shape)
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ARCHIVED, piRepo.snapshot().first().status)
+            val notice = vm.uiState.value.lastArchived
+            assertNotNull(notice)
+            assertEquals("Tomato", notice?.shapeName)
+
+            vm.undoArchive(notice!!)
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ACTIVE, piRepo.snapshot().first().status)
+            assertEquals(instance.id, vm.uiState.value.selectedShapeId)
+            assertNull(vm.uiState.value.lastArchived)
+        }
+
+    @Test
+    fun `archiveSelected on area is a no-op and dismissArchiveUndo clears notice`() =
+        runTest {
+            val space = sampleSpace()
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(space)
+            val areaShape =
+                MapShape(
+                    id = "area_1",
+                    kind = MapShapeKind.Area,
+                    geometry = Geometry.Point(Coordinate(0.0, 0.0)),
+                )
+            vm.archiveSelected(areaShape)
+            testScheduler.advanceUntilIdle()
+            assertNull(vm.uiState.value.lastArchived)
+
+            vm.archiveSelected(shapeFromGrowingSpace(space))
+            testScheduler.advanceUntilIdle()
+            assertNotNull(vm.uiState.value.lastArchived)
+            vm.dismissArchiveUndo()
+            assertNull(vm.uiState.value.lastArchived)
         }
 
     @Test
@@ -238,6 +528,37 @@ class GardenMapEditViewModelTest {
             vm.undoLastEdit(shapeFromSpatialObject(obj))
             testScheduler.advanceUntilIdle()
             assertEquals(priorGeom, soRepo.snapshot().first().geometry)
+            assertTrue(soHistory.snapshot().isEmpty())
+        }
+
+    @Test
+    fun `undoLastEdit steps backwards through multiple growing space edits without toggling`() =
+        runTest {
+            val geom0 = MapEditorGeometryOps.rectangle(0.0, 0.0, 1.0, 1.0)
+            val geom1 = MapEditorGeometryOps.rectangle(1.0, 1.0, 2.0, 2.0)
+            val geom2 = MapEditorGeometryOps.rectangle(2.0, 2.0, 3.0, 3.0)
+            val space = sampleSpace(geometry = geom2)
+            val gsHistory =
+                FakeGrowingSpaceHistoryRepository().apply {
+                    seed(
+                        listOf(
+                            GrowingSpaceHistory("h1", space.id, geom0, null, null, null, null, null, null, 0L, 100L, 100L, "Edit 1"),
+                            GrowingSpaceHistory("h2", space.id, geom1, null, null, null, null, null, null, 100L, 200L, 200L, "Edit 2"),
+                        ),
+                    )
+                }
+            val (vm, gsRepo, _) = newViewModel(gsHistory = gsHistory)
+            gsRepo.insert(space)
+
+            vm.undoLastEdit(shapeFromGrowingSpace(space))
+            testScheduler.advanceUntilIdle()
+            assertEquals(geom1, gsRepo.snapshot().first().geometry)
+            assertEquals(listOf("h1"), gsHistory.snapshot().map { it.id })
+
+            vm.undoLastEdit(shapeFromGrowingSpace(space.copy(geometry = geom1)))
+            testScheduler.advanceUntilIdle()
+            assertEquals(geom0, gsRepo.snapshot().first().geometry)
+            assertTrue(gsHistory.snapshot().isEmpty())
         }
 
     @Test
@@ -263,5 +584,62 @@ class GardenMapEditViewModelTest {
             assertTrue(vm.uiState.value.error)
             vm.onErrorHandled()
             assertFalse(vm.uiState.value.error)
+        }
+
+    @Test
+    fun `saveGeometry and placeExistingSpace handle IllegalArgumentException and IllegalStateException`() =
+        runTest {
+            val space = sampleSpace()
+            val delegate = FakeGrowingSpaceRepository().apply { insert(space) }
+            var exceptionToThrow: RuntimeException = IllegalArgumentException("Invalid geometry bounds")
+            val throwingSpaceRepo =
+                object : GrowingSpaceRepository by delegate {
+                    override suspend fun updateGeometry(
+                        id: String,
+                        newGeometry: Geometry?,
+                        effectiveAt: Long,
+                        reason: String?,
+                    ): Unit = throw exceptionToThrow
+                }
+            val clock = FakeClock()
+            val idGen = FakeIdGenerator()
+            val gardenRepo = FakeGardenRepository()
+            val activeRepo = FakeActiveGardenRepository()
+            val tx = FakeTransactionRunner()
+            val soRepo = FakeSpatialObjectRepository()
+            val piRepo = FakePlantInstanceRepository()
+            val vm =
+                GardenMapEditViewModel(
+                    updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(throwingSpaceRepo, clock),
+                    updateSpatialObjectGeometry = UpdateSpatialObjectGeometry(soRepo, clock),
+                    updatePlantInstanceLocation = UpdatePlantInstanceLocation(piRepo, clock),
+                    createGrowingSpace = CreateGrowingSpace(throwingSpaceRepo, idGen, clock),
+                    createGarden = CreateGarden(gardenRepo, idGen, clock),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, activeRepo),
+                    setActiveGarden = SetActiveGarden(activeRepo),
+                    archiveGrowingSpace = ArchiveGrowingSpace(throwingSpaceRepo, clock),
+                    archiveSpatialObject = ArchiveSpatialObject(soRepo, clock),
+                    archivePlantInstance = ArchivePlantInstance(piRepo, clock),
+                    restoreGrowingSpace = RestoreGrowingSpace(throwingSpaceRepo, clock),
+                    restoreSpatialObject = RestoreSpatialObject(soRepo, clock),
+                    restorePlantInstance = RestorePlantInstance(piRepo, clock),
+                    undoGrowingSpaceGeometry =
+                        UndoGrowingSpaceGeometry(throwingSpaceRepo, FakeGrowingSpaceHistoryRepository(), tx, clock),
+                    undoSpatialObjectGeometry =
+                        UndoSpatialObjectGeometry(soRepo, FakeSpatialObjectHistoryRepository(), tx, clock),
+                )
+
+            val newGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0)
+            vm.saveGeometry(shapeFromGrowingSpace(space), newGeom)
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.uiState.value.error)
+            assertFalse(vm.uiState.value.isSaving)
+
+            vm.onErrorHandled()
+            exceptionToThrow = IllegalStateException("Space state corrupted")
+            vm.placeExistingSpace(space.id, newGeom)
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.uiState.value.error)
+            assertFalse(vm.uiState.value.isSaving)
         }
 }

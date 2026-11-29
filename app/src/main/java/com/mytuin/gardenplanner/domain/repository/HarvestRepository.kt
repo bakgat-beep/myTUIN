@@ -34,6 +34,8 @@ interface HarvestRepository {
 
     suspend fun insert(harvest: Harvest)
 
+    suspend fun update(harvest: Harvest)
+
     suspend fun archive(
         id: String,
         archivedAt: Long,

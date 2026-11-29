@@ -41,10 +41,80 @@ data class ShapeStyle(
 object MapShapeStyle {
     fun forKind(kind: MapShapeKind): ShapeStyle =
         when (kind) {
-            is MapShapeKind.GrowingSpace -> forGrowingSpace(kind.type)
+            is MapShapeKind.GrowingSpace -> kind.thematicStyle ?: forGrowingSpace(kind.type)
             is MapShapeKind.SpatialObject -> forSpatialObject(kind.type)
             MapShapeKind.Area -> areaStyle
+            is MapShapeKind.Plant ->
+                when {
+                    kind.isHistorical -> plantHistoricalStyle
+                    kind.isPlanned -> plantPlannedStyle
+                    else -> plantActiveStyle
+                }
         }
+
+    val overlayGoodStyle =
+        ShapeStyle(
+            fillColor = "#4CAF50",
+            fillOpacity = FILL_OPACITY_STRONG,
+            strokeColor = "#2E7D32",
+            strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
+    val overlayModerateStyle =
+        ShapeStyle(
+            fillColor = "#E6A23C",
+            fillOpacity = FILL_OPACITY_STRONG,
+            strokeColor = "#9E6B1E",
+            strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
+    val overlayAlertStyle =
+        ShapeStyle(
+            fillColor = "#C7524A",
+            fillOpacity = FILL_OPACITY_HEAVY,
+            strokeColor = "#8A2C25",
+            strokeWidth = STROKE_WIDTH_THICK,
+        )
+
+    val overlayCoolStyle =
+        ShapeStyle(
+            fillColor = "#60788A",
+            fillOpacity = FILL_OPACITY_STRONG,
+            strokeColor = "#3A4954",
+            strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
+    val overlayUnknownStyle =
+        ShapeStyle(
+            fillColor = "#9A978D",
+            fillOpacity = FILL_OPACITY_VERY_LIGHT,
+            strokeColor = "#6E6B62",
+            strokeWidth = STROKE_WIDTH_THIN,
+        )
+
+    private val plantActiveStyle =
+        ShapeStyle(
+            fillColor = "#4CAF50",
+            fillOpacity = FILL_OPACITY_STRONG,
+            strokeColor = "#2E7D32",
+            strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
+    private val plantPlannedStyle =
+        ShapeStyle(
+            fillColor = "#81C784",
+            fillOpacity = FILL_OPACITY_LIGHT,
+            strokeColor = "#388E3C",
+            strokeWidth = STROKE_WIDTH_THIN,
+        )
+
+    private val plantHistoricalStyle =
+        ShapeStyle(
+            fillColor = "#8D948A",
+            fillOpacity = FILL_OPACITY_LIGHT,
+            strokeColor = "#5E635C",
+            strokeWidth = STROKE_WIDTH_THIN,
+        )
 
     private val areaStyle =
         ShapeStyle(

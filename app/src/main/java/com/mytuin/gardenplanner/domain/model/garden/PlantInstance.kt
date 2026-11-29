@@ -43,3 +43,13 @@ data class PlantInstance(
     val createdAt: Long,
     val updatedAt: Long,
 )
+
+data class PlantInstanceDetailsUpdate(
+    val name: String?,
+    val quantity: Int?,
+    val cultivarId: String?,
+    val plannedDate: KnownDate?,
+    val plantedDate: KnownDate?,
+    val plantingStock: PlantingStockType?,
+    val notes: String?,
+)

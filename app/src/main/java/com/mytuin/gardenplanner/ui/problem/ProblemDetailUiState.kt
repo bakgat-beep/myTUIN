@@ -1,0 +1,27 @@
+package com.mytuin.gardenplanner.ui.problem
+
+import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.Problem
+import com.mytuin.gardenplanner.domain.model.garden.ProblemObservation
+
+data class LinkedObservationUi(
+    val link: ProblemObservation,
+    val observation: Observation,
+)
+
+data class ProblemDetailUiState(
+    val isLoading: Boolean = true,
+    val notFound: Boolean = false,
+    val problem: Problem? = null,
+    val space: GrowingSpace? = null,
+    val plantInstance: PlantInstance? = null,
+    val linkedObservations: List<LinkedObservationUi> = emptyList(),
+    val availableObservations: List<Observation> = emptyList(),
+    val relatedActivities: List<Activity> = emptyList(),
+    val isSaving: Boolean = false,
+    val actionMessage: String? = null,
+    val errorMessage: String? = null,
+)

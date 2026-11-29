@@ -25,3 +25,15 @@ fun PlantRelationshipEntity.toDomain(): PlantRelationship {
         notes = notes,
     )
 }
+
+fun PlantRelationship.toEntity(): PlantRelationshipEntity =
+    PlantRelationshipEntity(
+        plant_id = plantId,
+        related_plant_id = relatedPlantId,
+        relationship_type = relationshipType,
+        strength = strength,
+        reason = reason,
+        source_id = sourceId,
+        confidence = confidence,
+        notes = notes,
+    )

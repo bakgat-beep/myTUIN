@@ -53,6 +53,13 @@ class FakePlanRepository : PlanRepository {
         store.value = store.value + plan
     }
 
+    override suspend fun update(plan: Plan) {
+        if (store.value.none { it.id == plan.id }) {
+            throw NotFoundError("Plan", plan.id)
+        }
+        store.value = store.value.map { if (it.id == plan.id) plan else it }
+    }
+
     override suspend fun updateStatus(
         id: String,
         status: PlanningStatus,
@@ -136,6 +143,21 @@ class FakePlanRepository : PlanRepository {
             throw NotFoundError("PlanTarget", "$planId/$targetType/$targetId")
         }
         targets.value = after
+    }
+
+    override suspend fun uncompleteTarget(
+        planId: String,
+        targetType: PlanTargetType,
+        targetId: String,
+    ) {
+        targets.value =
+            targets.value.map { target ->
+                if (target.planId == planId && target.targetType == targetType && target.targetId == targetId) {
+                    target.copy(completedAt = null)
+                } else {
+                    target
+                }
+            }
     }
 
     private fun applyRecordStatus(

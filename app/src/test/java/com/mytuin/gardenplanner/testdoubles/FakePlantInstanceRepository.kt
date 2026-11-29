@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.testdoubles
 import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.model.garden.NewPlantInstanceLocation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import kotlinx.coroutines.flow.Flow
@@ -67,6 +68,33 @@ class FakePlantInstanceRepository : PlantInstanceRepository {
         store.value = store.value + plantInstance
     }
 
+    override suspend fun updateDetails(
+        id: String,
+        details: PlantInstanceDetailsUpdate,
+        updatedAt: Long,
+    ) {
+        if (store.value.none { it.id == id }) {
+            throw NotFoundError("PlantInstance", id)
+        }
+        store.value =
+            store.value.map { instance ->
+                if (instance.id == id) {
+                    instance.copy(
+                        name = details.name,
+                        quantity = details.quantity,
+                        cultivarId = details.cultivarId,
+                        plannedDate = details.plannedDate,
+                        plantedDate = details.plantedDate,
+                        plantingStock = details.plantingStock,
+                        notes = details.notes,
+                        updatedAt = updatedAt,
+                    )
+                } else {
+                    instance
+                }
+            }
+    }
+
     override suspend fun updateLocation(
         id: String,
         location: NewPlantInstanceLocation,
@@ -88,6 +116,24 @@ class FakePlantInstanceRepository : PlantInstanceRepository {
                     )
                 } else {
                     instance
+                }
+            }
+    }
+
+    override suspend fun updateLifecycle(
+        id: String,
+        lifecycle: com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle,
+        updatedAt: Long,
+    ) {
+        if (store.value.none { it.id == id }) {
+            throw NotFoundError("PlantInstance", id)
+        }
+        store.value =
+            store.value.map { plantInstance ->
+                if (plantInstance.id == id) {
+                    plantInstance.copy(lifecycle = lifecycle, updatedAt = updatedAt)
+                } else {
+                    plantInstance
                 }
             }
     }

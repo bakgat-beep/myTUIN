@@ -7,6 +7,7 @@ import androidx.room.TypeConverters
 import com.mytuin.gardenplanner.data.dao.ActivityDao
 import com.mytuin.gardenplanner.data.dao.AreaDao
 import com.mytuin.gardenplanner.data.dao.CultivarDao
+import com.mytuin.gardenplanner.data.dao.CultivarOverrideDao
 import com.mytuin.gardenplanner.data.dao.ExperimentDao
 import com.mytuin.gardenplanner.data.dao.ExperimentLinkDao
 import com.mytuin.gardenplanner.data.dao.GardenDao
@@ -45,6 +46,7 @@ import com.mytuin.gardenplanner.data.dao.UserDecisionDao
 import com.mytuin.gardenplanner.data.entities.ActivityEntity
 import com.mytuin.gardenplanner.data.entities.AreaEntity
 import com.mytuin.gardenplanner.data.entities.CultivarEntity
+import com.mytuin.gardenplanner.data.entities.CultivarOverrideEntity
 import com.mytuin.gardenplanner.data.entities.ExperimentEntity
 import com.mytuin.gardenplanner.data.entities.ExperimentLinkEntity
 import com.mytuin.gardenplanner.data.entities.GardenEntity
@@ -82,7 +84,7 @@ import com.mytuin.gardenplanner.data.entities.SpatialObjectEntity
 import com.mytuin.gardenplanner.data.entities.SpatialObjectHistoryEntity
 import com.mytuin.gardenplanner.data.entities.UserDecisionEntity
 
-const val GARDEN_DATABASE_VERSION: Int = 28
+const val GARDEN_DATABASE_VERSION: Int = 30
 
 /**
  * The V1 Room database.
@@ -117,6 +119,8 @@ const val GARDEN_DATABASE_VERSION: Int = 28
  *   v27 — Plant §41 completion (fertility_requirement, toxicity scalars and three multi-value kinds),
  *         Measurement.source_id, Problem.priority (Phase 1 wrap-up step 8).
  *   v28 — adds spatial_object_history companion table (Phase 2 step 9g, DEC-051).
+ *   v29 — adds recurrence column to plan (structured recurring cadence).
+ *   v30 — adds plant/cultivar provenance columns and cultivar_override table.
  *
  * All migrations are @AutoMigration. Room derives the SQL from the
  * schema diff at compile time.
@@ -154,6 +158,7 @@ const val GARDEN_DATABASE_VERSION: Int = 28
         PlantInstanceHistoryEntity::class,
         PlantAliasEntity::class,
         CultivarEntity::class,
+        CultivarOverrideEntity::class,
         ActivityEntity::class,
         ObservationEntity::class,
         MeasurementEntity::class,
@@ -194,6 +199,8 @@ const val GARDEN_DATABASE_VERSION: Int = 28
         AutoMigration(from = 25, to = 26),
         AutoMigration(from = 26, to = 27),
         AutoMigration(from = 27, to = 28),
+        AutoMigration(from = 28, to = 29),
+        AutoMigration(from = 29, to = 30),
     ],
 )
 @TypeConverters(VocabularyConverters::class)
@@ -223,6 +230,8 @@ abstract class GardenDatabase : RoomDatabase() {
     abstract fun plantAliasDao(): PlantAliasDao
 
     abstract fun cultivarDao(): CultivarDao
+
+    abstract fun cultivarOverrideDao(): CultivarOverrideDao
 
     abstract fun activityDao(): ActivityDao
 

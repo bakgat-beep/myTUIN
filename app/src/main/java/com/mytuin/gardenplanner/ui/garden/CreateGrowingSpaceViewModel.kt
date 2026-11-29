@@ -5,42 +5,95 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.model.garden.NewGarden
 import com.mytuin.gardenplanner.domain.model.garden.NewGrowingSpace
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
+import com.mytuin.gardenplanner.domain.usecases.garden.CreateGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGardens
+import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 class CreateGrowingSpaceViewModel
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         savedStateHandle: SavedStateHandle,
         private val createGrowingSpace: CreateGrowingSpace,
+        private val createGarden: CreateGarden,
+        private val observeActiveGarden: ObserveActiveGarden,
+        private val observeGardens: ObserveGardens,
+        private val setActiveGarden: SetActiveGarden,
+        private val growingSpaceRepository: GrowingSpaceRepository,
+        private val displayPreferencesRepository: DisplayPreferencesRepository,
     ) : ViewModel() {
-        private val gardenId: String =
-            checkNotNull(savedStateHandle[Routes.CREATE_GROWING_SPACE_ARG_GARDEN_ID]) {
-                "CreateGrowingSpaceViewModel requires gardenId nav argument"
-            }
+        private val initialGardenId: String? = savedStateHandle[Routes.CREATE_GROWING_SPACE_ARG_GARDEN_ID]
+        private var resolvedGardenId: String? = initialGardenId
 
         private val _uiState = MutableStateFlow(CreateGrowingSpaceUiState())
         val uiState: StateFlow<CreateGrowingSpaceUiState> = _uiState.asStateFlow()
 
-        fun save(formData: GrowingSpaceFormData) {
+        init {
+            viewModelScope.launch {
+                resolvedGardenId = resolveTargetGardenId()
+            }
+            viewModelScope.launch {
+                displayPreferencesRepository.preferences.collect { prefs ->
+                    _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                }
+            }
+        }
+
+        private suspend fun resolveTargetGardenId(): String {
+            val raw = initialGardenId
+            if (!raw.isNullOrBlank() && raw !in PLACEHOLDER_IDS) {
+                return raw
+            }
+            val activeGarden = observeActiveGarden().firstOrNull()
+            if (activeGarden != null) {
+                return activeGarden.id
+            }
+            val anyGarden = observeGardens().firstOrNull()?.firstOrNull()
+            if (anyGarden != null) {
+                setActiveGarden(anyGarden.id)
+                return anyGarden.id
+            }
+            val newId = createGarden(NewGarden(name = "My Garden"))
+            setActiveGarden(newId)
+            return newId
+        }
+
+        fun save(
+            formData: GrowingSpaceFormData,
+            autoPlaceOnMap: Boolean = false,
+        ) {
             if (_uiState.value.isSaving) return
             _uiState.update { it.copy(isSaving = true, saveError = false) }
             viewModelScope.launch {
                 try {
-                    val geometry = (formData.geometryEdit as? GeometryEdit.Replace)?.geometry
+                    val targetGardenId = resolvedGardenId ?: resolveTargetGardenId()
+                    val explicitGeometry = (formData.geometryEdit as? GeometryEdit.Replace)?.geometry
+                    val geometry =
+                        explicitGeometry ?: if (autoPlaceOnMap) {
+                            computeAutoPlacementGeometry(targetGardenId, formData)
+                        } else {
+                            null
+                        }
                     val id =
                         createGrowingSpace(
                             NewGrowingSpace(
-                                gardenId = gardenId,
+                                gardenId = targetGardenId,
                                 name = formData.fields.name,
                                 spaceType = formData.fields.spaceType,
                                 geometry = geometry,
@@ -56,10 +109,29 @@ class CreateGrowingSpaceViewModel
                         )
                     _uiState.update { it.copy(isSaving = false, savedSpaceId = id) }
                 } catch (e: DomainError) {
-                    Log.w(TAG, "Failed to create growing space", e)
+                    Log.e(TAG, "Failed to create growing space", e)
+                    _uiState.update { it.copy(isSaving = false, saveError = true) }
+                } catch (e: IllegalArgumentException) {
+                    Log.e(TAG, "Failed to create growing space", e)
                     _uiState.update { it.copy(isSaving = false, saveError = true) }
                 }
             }
+        }
+
+        private suspend fun computeAutoPlacementGeometry(
+            gardenId: String,
+            formData: GrowingSpaceFormData,
+        ): com.mytuin.gardenplanner.domain.model.garden.Geometry {
+            val occupied =
+                growingSpaceRepository
+                    .observeGrowingSpacesInGarden(gardenId)
+                    .firstOrNull()
+                    .orEmpty()
+                    .mapNotNull { it.geometry }
+            val fallbackSize = formData.fields.diameterMetres?.takeIf { it > MIN_AUTO_DIM_M }
+            val width = formData.fields.widthMetres?.takeIf { it > MIN_AUTO_DIM_M } ?: fallbackSize ?: DEFAULT_AUTO_WIDTH_M
+            val length = formData.fields.lengthMetres?.takeIf { it > MIN_AUTO_DIM_M } ?: fallbackSize ?: DEFAULT_AUTO_LENGTH_M
+            return MapEditorGeometryOps.nextNonOverlappingRect(occupied, width, length)
         }
 
         fun onSavedHandled() {
@@ -68,5 +140,9 @@ class CreateGrowingSpaceViewModel
 
         private companion object {
             const val TAG = "CreateGrowingSpaceVM"
+            const val MIN_AUTO_DIM_M = 0.2
+            const val DEFAULT_AUTO_WIDTH_M = 1.5
+            const val DEFAULT_AUTO_LENGTH_M = 2.0
+            val PLACEHOLDER_IDS = setOf("active", "{gardenId}", "null")
         }
     }

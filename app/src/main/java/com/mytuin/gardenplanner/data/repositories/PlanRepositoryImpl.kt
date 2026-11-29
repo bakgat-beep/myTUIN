@@ -76,6 +76,22 @@ class PlanRepositoryImpl
             }
         }
 
+        override suspend fun update(plan: Plan) {
+            requireGardenExists(plan.gardenId)
+            try {
+                val rows = planDao.update(plan.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Plan", plan.id)
+                }
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "plan",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
         override suspend fun updateStatus(
             id: String,
             status: PlanningStatus,
@@ -154,6 +170,14 @@ class PlanRepositoryImpl
                     "$planId/$targetType/$targetId",
                 )
             }
+        }
+
+        override suspend fun uncompleteTarget(
+            planId: String,
+            targetType: PlanTargetType,
+            targetId: String,
+        ) {
+            planTargetDao.clearCompleted(planId, targetType, targetId)
         }
 
         private suspend fun requireGardenExists(gardenId: String) {

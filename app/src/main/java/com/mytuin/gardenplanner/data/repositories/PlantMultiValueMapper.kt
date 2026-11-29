@@ -200,3 +200,29 @@ private fun <T> decodeOrThrow(
 ): T =
     decoder(valueId)
         ?: error("Unknown $vocabularyName id stored in plant_multi_value: '$valueId'")
+
+fun PlantMultiValue.toEntity(): PlantMultiValueEntity {
+    val (kind, valueId) =
+        when (this) {
+            is PlantMultiValue.Role -> PlantMultiValueKind.PLANT_ROLE to role.id
+            is PlantMultiValue.FoodProduction -> PlantMultiValueKind.FOOD_PRODUCTION_CATEGORY to category.id
+            is PlantMultiValue.Habit -> PlantMultiValueKind.GROWTH_HABIT to habit.id
+            is PlantMultiValue.Root -> PlantMultiValueKind.ROOT_BEHAVIOUR to behaviour.id
+            is PlantMultiValue.Growing -> PlantMultiValueKind.GROWING_METHOD to method.id
+            is PlantMultiValue.Propagation -> PlantMultiValueKind.PROPAGATION_METHOD to method.id
+            is PlantMultiValue.Stock -> PlantMultiValueKind.PLANTING_STOCK to stock.id
+            is PlantMultiValue.WaterRequirementLevel -> PlantMultiValueKind.WATER_REQUIREMENT to requirement.id
+            is PlantMultiValue.PreferredSoil -> PlantMultiValueKind.PREFERRED_SOIL to texture.id
+            is PlantMultiValue.SoilDrainagePreference -> PlantMultiValueKind.SOIL_DRAINAGE to drainage.id
+            is PlantMultiValue.Rotation -> PlantMultiValueKind.ROTATION_GROUP to rotationGroupId
+            is PlantMultiValue.Toxic -> PlantMultiValueKind.TOXIC_PART to part.id
+            is PlantMultiValue.Preservation -> PlantMultiValueKind.PRESERVATION_METHOD to method.id
+            is PlantMultiValue.Support -> PlantMultiValueKind.SUPPORT_TYPE to supportType.id
+        }
+    return PlantMultiValueEntity(
+        plant_id = plantId,
+        kind = kind,
+        value_id = valueId,
+        notes = notes,
+    )
+}

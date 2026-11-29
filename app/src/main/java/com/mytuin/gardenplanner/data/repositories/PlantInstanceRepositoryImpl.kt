@@ -16,6 +16,7 @@ import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.NewPlantInstanceLocation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import javax.inject.Inject
@@ -93,6 +94,50 @@ class PlantInstanceRepositoryImpl
             }
         }
 
+        override suspend fun updateDetails(
+            id: String,
+            details: PlantInstanceDetailsUpdate,
+            updatedAt: Long,
+        ) {
+            details.cultivarId?.let { requireCultivarExists(it) }
+            if (details.quantity != null && details.quantity <= 0) {
+                throw ValidationError(field = "quantity", reason = "Quantity must be positive")
+            }
+            val rows =
+                plantInstanceDao.updateDetails(
+                    id = id,
+                    name = details.name,
+                    quantity = details.quantity,
+                    cultivarId = details.cultivarId,
+                    plannedEpochDay =
+                        details.plannedDate
+                            ?.date
+                            ?.toEpochDay()
+                            ?.toInt(),
+                    plannedTimeOfDayMillis =
+                        details.plannedDate
+                            ?.time
+                            ?.toNanoOfDay()
+                            ?.let { (it / NANOS_PER_MILLI).toInt() },
+                    plantedEpochDay =
+                        details.plantedDate
+                            ?.date
+                            ?.toEpochDay()
+                            ?.toInt(),
+                    plantedTimeOfDayMillis =
+                        details.plantedDate
+                            ?.time
+                            ?.toNanoOfDay()
+                            ?.let { (it / NANOS_PER_MILLI).toInt() },
+                    plantingStock = details.plantingStock,
+                    notes = details.notes,
+                    updatedAt = updatedAt,
+                )
+            if (rows == 0) {
+                throw NotFoundError("PlantInstance", id)
+            }
+        }
+
         override suspend fun updateLocation(
             id: String,
             location: NewPlantInstanceLocation,
@@ -133,6 +178,17 @@ class PlantInstanceRepositoryImpl
                     geometryData = location.geometry?.let { GeometryGeoJson.encode(it) },
                     updatedAt = effectiveAt,
                 )
+            }
+        }
+
+        override suspend fun updateLifecycle(
+            id: String,
+            lifecycle: com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle,
+            updatedAt: Long,
+        ) {
+            val rows = plantInstanceDao.updateLifecycle(id, lifecycle, updatedAt)
+            if (rows == 0) {
+                throw NotFoundError("PlantInstance", id)
             }
         }
 
@@ -194,5 +250,9 @@ class PlantInstanceRepositoryImpl
                     field = "spatial_object_id",
                     reason = "SpatialObject does not exist: $spatialObjectId",
                 )
+        }
+
+        private companion object {
+            const val NANOS_PER_MILLI = 1_000_000L
         }
     }

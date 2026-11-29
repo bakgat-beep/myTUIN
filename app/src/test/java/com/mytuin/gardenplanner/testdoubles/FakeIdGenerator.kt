@@ -26,7 +26,14 @@ class FakeIdGenerator(
     private val nextUserDecisionIdValue: String = "userdecision_test_id_0001",
     private val nextExperimentIdValue: String = "experiment_test_id_0001",
     private val nextInboxItemIdValue: String = "inboxitem_test_id_0001",
+    private val nextPlantIdValue: String = "plant_test_id_0001",
+    private val nextPlantAliasIdValue: String = "plantalias_test_id_0001",
+    private val nextCultivarIdValue: String = "cultivar_test_id_0001",
 ) : IdGenerator {
+    private var plantSeq = 0
+    private var aliasSeq = 0
+    private var cultivarSeq = 0
+
     override fun newGardenId(): String = nextGardenIdValue
 
     override fun newGrowingSpaceId(): String = nextGrowingSpaceIdValue
@@ -72,4 +79,19 @@ class FakeIdGenerator(
     override fun newExperimentId(): String = nextExperimentIdValue
 
     override fun newInboxItemId(): String = nextInboxItemIdValue
+
+    override fun newPlantId(): String {
+        plantSeq += 1
+        return if (plantSeq == 1) nextPlantIdValue else "${nextPlantIdValue}_$plantSeq"
+    }
+
+    override fun newPlantAliasId(): String {
+        aliasSeq += 1
+        return if (aliasSeq == 1) nextPlantAliasIdValue else "${nextPlantAliasIdValue}_$aliasSeq"
+    }
+
+    override fun newCultivarId(): String {
+        cultivarSeq += 1
+        return if (cultivarSeq == 1) nextCultivarIdValue else "${nextCultivarIdValue}_$cultivarSeq"
+    }
 }

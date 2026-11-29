@@ -28,6 +28,8 @@ interface PlanRepository {
 
     suspend fun insert(plan: Plan)
 
+    suspend fun update(plan: Plan)
+
     suspend fun updateStatus(
         id: String,
         status: PlanningStatus,
@@ -64,5 +66,11 @@ interface PlanRepository {
         targetType: PlanTargetType,
         targetId: String,
         completedAt: Long,
+    )
+
+    suspend fun uncompleteTarget(
+        planId: String,
+        targetType: PlanTargetType,
+        targetId: String,
     )
 }

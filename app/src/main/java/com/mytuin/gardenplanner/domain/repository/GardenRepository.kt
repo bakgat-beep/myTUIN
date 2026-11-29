@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.domain.repository
 
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -25,6 +26,19 @@ interface GardenRepository {
     suspend fun updateLocation(
         id: String,
         location: NewGardenLocation,
+        updatedAt: Long,
+    )
+
+    suspend fun updateDetails(
+        id: String,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    )
+
+    suspend fun updateStatus(
+        id: String,
+        status: RecordStatus,
         updatedAt: Long,
     )
 

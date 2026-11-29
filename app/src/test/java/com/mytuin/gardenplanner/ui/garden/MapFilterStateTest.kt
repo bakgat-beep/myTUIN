@@ -60,27 +60,65 @@ class MapFilterStateTest {
 
     @Test
     fun `visibleKindCount reflects layer switches`() {
-        assertEquals(3, MapFilterState().visibleKindCount)
-        assertEquals(2, MapFilterState(showAreas = false).visibleKindCount)
+        assertEquals(4, MapFilterState().visibleKindCount)
+        assertEquals(3, MapFilterState(showAreas = false).visibleKindCount)
         assertEquals(
             0,
             MapFilterState(
                 showAreas = false,
                 showGrowingSpaces = false,
                 showSpatialObjects = false,
+                showPlants = false,
             ).visibleKindCount,
         )
+    }
+
+    @Test
+    fun `hiding plants kind hides plant shapes`() {
+        val state = MapFilterState(showPlants = false)
+        val plantShape = MapShape("p1", MapShapeKind.Plant("Tomato", false), Geometry.Point(Coordinate(0.0, 0.0)))
+        assertFalse(state.isShapeVisible(plantShape))
+        assertTrue(MapFilterState().isShapeVisible(plantShape))
     }
 
     @Test
     fun `isDefault only true when no filters applied`() {
         assertTrue(MapFilterState().isDefault)
         assertFalse(MapFilterState(showAreas = false).isDefault)
+        assertFalse(MapFilterState(showPlannedPlants = false).isDefault)
+        assertFalse(MapFilterState(showActivePlants = false).isDefault)
+        assertFalse(MapFilterState(showHistoricalPlants = true).isDefault)
+        assertFalse(MapFilterState(activeOverlay = MapThematicOverlay.SOIL).isDefault)
         assertFalse(
             MapFilterState(hiddenGrowingSpaceTypes = setOf(GrowingSpaceType.POT)).isDefault,
         )
         assertFalse(
             MapFilterState(hiddenInfrastructureTypes = setOf(InfrastructureType.FENCE)).isDefault,
         )
+    }
+
+    @Test
+    fun `plant lifecycle filters control planned, active, and historical plants independently`() {
+        val active =
+            MapShape("p_act", MapShapeKind.Plant("Tomato", isPlanned = false, isHistorical = false), Geometry.Point(Coordinate(0.0, 0.0)))
+        val planned =
+            MapShape("p_plan", MapShapeKind.Plant("Pea", isPlanned = true, isHistorical = false), Geometry.Point(Coordinate(0.0, 0.0)))
+        val past =
+            MapShape("p_past", MapShapeKind.Plant("Kale", isPlanned = false, isHistorical = true), Geometry.Point(Coordinate(0.0, 0.0)))
+
+        val defaultState = MapFilterState()
+        assertTrue(defaultState.isShapeVisible(active))
+        assertTrue(defaultState.isShapeVisible(planned))
+        assertFalse(defaultState.isShapeVisible(past))
+
+        val historicalOnly =
+            MapFilterState(
+                showPlannedPlants = false,
+                showActivePlants = false,
+                showHistoricalPlants = true,
+            )
+        assertFalse(historicalOnly.isShapeVisible(active))
+        assertFalse(historicalOnly.isShapeVisible(planned))
+        assertTrue(historicalOnly.isShapeVisible(past))
     }
 }

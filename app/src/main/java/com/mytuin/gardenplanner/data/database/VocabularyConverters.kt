@@ -36,6 +36,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
 import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
@@ -803,4 +804,12 @@ class VocabularyConverters {
     fun idToProblemPriority(id: String): ProblemPriority =
         ProblemPriority.fromId(id)
             ?: error("Unknown ProblemPriority id stored in database: '$id'")
+
+    @TypeConverter
+    fun planRecurrenceToId(value: PlanRecurrence): String = value.id
+
+    @TypeConverter
+    fun idToPlanRecurrence(id: String): PlanRecurrence =
+        PlanRecurrence.fromId(id)
+            ?: error("Unknown PlanRecurrence id stored in database: '$id'")
 }

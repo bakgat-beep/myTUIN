@@ -1,6 +1,8 @@
 package com.mytuin.gardenplanner.data.repositories
 
+import android.database.sqlite.SQLiteConstraintException
 import com.mytuin.gardenplanner.data.dao.SpatialObjectHistoryDao
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory
 import com.mytuin.gardenplanner.domain.repository.SpatialObjectHistoryRepository
 import javax.inject.Inject
@@ -24,4 +26,22 @@ class SpatialObjectHistoryRepositoryImpl
             spatialObjectId: String,
             atMillis: Long,
         ): SpatialObjectHistory? = spatialObjectHistoryDao.getAsOf(spatialObjectId, atMillis)?.toDomain()
+
+        override suspend fun getHistoryById(id: String): SpatialObjectHistory? = spatialObjectHistoryDao.getById(id)?.toDomain()
+
+        override suspend fun insert(history: SpatialObjectHistory) {
+            try {
+                spatialObjectHistoryDao.insert(history.toEntity())
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "spatial_object_history",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
+        override suspend fun deleteById(id: String) {
+            spatialObjectHistoryDao.deleteById(id)
+        }
     }

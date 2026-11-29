@@ -44,7 +44,7 @@ object Routes {
 
     const val CREATE_GROWING_SPACE_ARG_GARDEN_ID: String = "gardenId"
     const val CREATE_GROWING_SPACE_PATTERN: String =
-        "create_growing_space/{$CREATE_GROWING_SPACE_ARG_GARDEN_ID}"
+        "create_growing_space?gardenId={gardenId}"
 
     const val EDIT_GROWING_SPACE_ARG_ID: String = "growingSpaceId"
     const val EDIT_GROWING_SPACE_PATTERN: String =
@@ -52,11 +52,12 @@ object Routes {
 
     fun gardenDetail(gardenId: String): String = "garden_detail/$gardenId"
 
-    fun growingSpaces(gardenId: String): String = "growing_spaces/$gardenId"
+    fun growingSpaces(gardenId: String = "active"): String = "growing_spaces/$gardenId"
 
     fun growingSpaceDetail(growingSpaceId: String): String = "growing_space/$growingSpaceId"
 
-    fun createGrowingSpace(gardenId: String): String = "create_growing_space/$gardenId"
+    fun createGrowingSpace(gardenId: String? = null): String =
+        if (gardenId.isNullOrBlank()) "create_growing_space" else "create_growing_space?gardenId=$gardenId"
 
     fun editGrowingSpace(growingSpaceId: String): String = "edit_growing_space/$growingSpaceId"
 
@@ -83,4 +84,93 @@ object Routes {
     fun editSpatialObject(spatialObjectId: String): String = "edit_spatial_object/$spatialObjectId"
 
     const val GARDEN_HISTORY: String = "garden_history"
+
+    const val CREATE_PLANT_INSTANCE_ARG_PLANT_ID: String = "plantId"
+    const val CREATE_PLANT_INSTANCE_ARG_CULTIVAR_ID: String = "cultivarId"
+    const val CREATE_PLANT_INSTANCE_ARG_SPACE_ID: String = "growingSpaceId"
+    const val CREATE_PLANT_INSTANCE_ARG_COORD_X: String = "coordX"
+    const val CREATE_PLANT_INSTANCE_ARG_COORD_Y: String = "coordY"
+    const val CREATE_PLANT_INSTANCE_ARG_PLAN_ID: String = "planId"
+    const val CREATE_PLANT_INSTANCE_PATTERN: String =
+        "create_plant_instance?plantId={plantId}&cultivarId={cultivarId}" +
+            "&growingSpaceId={growingSpaceId}&coordX={coordX}&coordY={coordY}&planId={planId}"
+
+    @Suppress("LongParameterList")
+    fun createPlantInstance(
+        plantId: String? = null,
+        growingSpaceId: String? = null,
+        coordX: Double? = null,
+        coordY: Double? = null,
+        cultivarId: String? = null,
+        planId: String? = null,
+    ): String {
+        val params = mutableListOf<String>()
+        if (!plantId.isNullOrBlank()) params.add("plantId=$plantId")
+        if (!cultivarId.isNullOrBlank()) params.add("cultivarId=$cultivarId")
+        if (!growingSpaceId.isNullOrBlank()) params.add("growingSpaceId=$growingSpaceId")
+        if (coordX != null && coordY != null) {
+            params.add("coordX=$coordX")
+            params.add("coordY=$coordY")
+        }
+        if (!planId.isNullOrBlank()) params.add("planId=$planId")
+        return if (params.isEmpty()) {
+            "create_plant_instance"
+        } else {
+            "create_plant_instance?${params.joinToString("&")}"
+        }
+    }
+
+    const val PLANT_DETAIL_ARG_PLANT_ID: String = "plantId"
+    const val PLANT_DETAIL_ARG_CULTIVAR_ID: String = "cultivarId"
+    const val PLANT_DETAIL_PATTERN: String =
+        "plant_detail/{$PLANT_DETAIL_ARG_PLANT_ID}?cultivarId={$PLANT_DETAIL_ARG_CULTIVAR_ID}"
+
+    fun plantDetail(
+        plantId: String,
+        cultivarId: String? = null,
+    ): String =
+        if (cultivarId.isNullOrBlank()) {
+            "plant_detail/$plantId"
+        } else {
+            "plant_detail/$plantId?cultivarId=$cultivarId"
+        }
+
+    const val PLANT_EDITOR_ARG_PLANT_ID: String = "plantId"
+    const val PLANT_EDITOR_PATTERN: String = "plant_editor?plantId={$PLANT_EDITOR_ARG_PLANT_ID}"
+
+    fun plantEditor(plantId: String? = null): String =
+        if (plantId.isNullOrBlank()) {
+            "plant_editor"
+        } else {
+            "plant_editor?plantId=$plantId"
+        }
+
+    const val PLANT_IMPORT_EXPORT: String = "plant_import_export"
+
+    const val PLANT_INSTANCE_DETAIL_ARG_ID: String = "plantInstanceId"
+    const val PLANT_INSTANCE_DETAIL_PATTERN: String =
+        "plant_instance_detail/{$PLANT_INSTANCE_DETAIL_ARG_ID}"
+
+    fun plantInstanceDetail(plantInstanceId: String): String = "plant_instance_detail/$plantInstanceId"
+
+    const val PLANNER_ARG_SPACE_ID: String = "growingSpaceId"
+    const val PLANNER_FOR_SPACE_PATTERN: String = "planner/{$PLANNER_ARG_SPACE_ID}"
+
+    fun plannerForSpace(growingSpaceId: String): String = "planner/$growingSpaceId"
+
+    const val GARDEN_PREFERENCES: String = "garden_preferences"
+    const val IMPORT_EXPORT: String = "import_export"
+    const val EXPERIMENTS: String = "experiments"
+    const val SOIL_OVERVIEW: String = "soil_overview"
+    const val UNIFIED_HISTORY: String = "unified_history"
+
+    const val PLAN_DETAIL_ARG_ID: String = "planId"
+    const val PLAN_DETAIL_PATTERN: String = "plan_detail/{$PLAN_DETAIL_ARG_ID}"
+
+    fun planDetail(planId: String): String = "plan_detail/$planId"
+
+    const val PROBLEM_DETAIL_ARG_ID: String = "problemId"
+    const val PROBLEM_DETAIL_PATTERN: String = "problem_detail/{$PROBLEM_DETAIL_ARG_ID}"
+
+    fun problemDetail(problemId: String): String = "problem_detail/$problemId"
 }

@@ -1,0 +1,6 @@
+{
+  "name": "myTUIN",
+  "description": "Garden planner and management app for tracking plants, spaces, activities, and harvests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

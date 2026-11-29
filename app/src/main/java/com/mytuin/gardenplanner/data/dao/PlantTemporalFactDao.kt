@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.mytuin.gardenplanner.data.entities.PlantTemporalFactEntity
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -12,6 +13,15 @@ interface PlantTemporalFactDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(fact: PlantTemporalFactEntity)
 
+    @Query("DELETE FROM plant_temporal_fact WHERE plant_id = :plantId AND fact_kind = :factKind")
+    suspend fun deleteForPlantByKind(
+        plantId: String,
+        factKind: PlantTemporalFactKind,
+    )
+
     @Query("SELECT * FROM plant_temporal_fact WHERE plant_id = :plantId")
     fun observeForPlant(plantId: String): Flow<List<PlantTemporalFactEntity>>
+
+    @Query("SELECT * FROM plant_temporal_fact")
+    suspend fun getAll(): List<PlantTemporalFactEntity>
 }

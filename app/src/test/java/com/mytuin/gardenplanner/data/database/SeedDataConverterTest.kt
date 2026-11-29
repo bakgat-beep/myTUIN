@@ -1,0 +1,142 @@
+package com.mytuin.gardenplanner.data.database
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mytuin.gardenplanner.data.database.seed.SeedCallback
+import com.mytuin.gardenplanner.data.repositories.PlantRepositoryImpl
+import com.mytuin.gardenplanner.data.repositories.RotationGroupRepositoryImpl
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Verifies SeedData inserts, backfill updates, and legacy vocabulary repairs
+ * deserialize cleanly through VocabularyConverters on Room open/reopen.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30])
+class SeedDataConverterTest {
+    private lateinit var context: Context
+    private val dbName = "seed_data_converter_test.db"
+    private var db: GardenDatabase? = null
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase(dbName)
+    }
+
+    @After
+    fun tearDown() {
+        db?.close()
+        db = null
+        context.deleteDatabase(dbName)
+    }
+
+    private fun openSeededDatabase(): GardenDatabase =
+        Room
+            .databaseBuilder(context, GardenDatabase::class.java, dbName)
+            .addCallback(GardenDatabaseFactory.foreignKeysCallback)
+            .addCallback(SeedCallback)
+            .addMigrations(Migrations.MIGRATION_19_20)
+            .allowMainThreadQueries()
+            .build()
+
+    private fun createPlantRepository(database: GardenDatabase): PlantRepositoryImpl =
+        PlantRepositoryImpl(
+            plantDao = database.plantDao(),
+            plantAliasDao = database.plantAliasDao(),
+            cultivarDao = database.cultivarDao(),
+            plantMultiValueDao = database.plantMultiValueDao(),
+            plantNumericFactDao = database.plantNumericFactDao(),
+            plantTemporalFactDao = database.plantTemporalFactDao(),
+            plantNoteDao = database.plantNoteDao(),
+            plantRelationshipDao = database.plantRelationshipDao(),
+            plantProblemRelationshipDao = database.plantProblemRelationshipDao(),
+            plantSourceDao = database.plantSourceDao(),
+        )
+
+    @Test
+    fun seeded_database_loads_and_reopens_cleanly() =
+        runBlocking {
+            val firstOpen = openSeededDatabase().also { db = it }
+            val plantRepo = createPlantRepository(firstOpen)
+            val rotationRepo = RotationGroupRepositoryImpl(firstOpen.rotationGroupDao())
+
+            val plants = plantRepo.observePlants().first()
+            assertTrue("Expected at least 10 seeded plants, got ${plants.size}", plants.size >= 10)
+
+            for (plant in plants) {
+                assertFalse(plant.canonicalName.isBlank())
+                assertNotNull(plantRepo.getPlant(plant.id))
+                plantRepo.observeAliasesForPlant(plant.id).first()
+                plantRepo.observeCultivarsForPlant(plant.id).first()
+                plantRepo.observeAllMultiValuesForPlant(plant.id).first()
+                plantRepo.observeNumericFactsForPlant(plant.id).first()
+                plantRepo.observeTemporalFactsForPlant(plant.id).first()
+                plantRepo.observeNotesForPlant(plant.id).first()
+                plantRepo.observeRelationshipsForPlant(plant.id).first()
+                plantRepo.observeProblemRelationshipsForPlant(plant.id).first()
+                plantRepo.observeSourcesForPlant(plant.id).first()
+            }
+
+            val rotationGroups = rotationRepo.observeSystemGroups().first()
+            assertFalse(rotationGroups.isEmpty())
+
+            firstOpen.close()
+            db = null
+
+            val reopened = openSeededDatabase().also { db = it }
+            val reopenedPlants = createPlantRepository(reopened).observePlants().first()
+            assertTrue(reopenedPlants.size >= 10)
+        }
+
+    @Test
+    fun reopening_legacy_invalid_vocabulary_database_heals_plant_rows() =
+        runBlocking {
+            val initialDb = openSeededDatabase().also { db = it }
+            val plantRepoBefore = createPlantRepository(initialDb)
+            assertTrue(plantRepoBefore.observePlants().first().isNotEmpty())
+
+            val raw = initialDb.openHelper.writableDatabase
+            raw.execSQL(
+                "UPDATE plant SET heat_tolerance = 'high', " +
+                    "pollination_requirement = 'cross_pollinated', maturity = 'moderate' " +
+                    "WHERE id = 'plant_tomato'",
+            )
+            raw.execSQL(
+                "UPDATE plant SET heat_tolerance = 'low', " +
+                    "pollination_requirement = 'wind_pollinated', maturity = 'quick' " +
+                    "WHERE id = 'plant_lettuce'",
+            )
+            raw.execSQL(
+                "UPDATE plant SET heat_tolerance = 'very_low', " +
+                    "pollination_requirement = 'insect_pollinated', maturity = 'slow' " +
+                    "WHERE id = 'plant_spinach'",
+            )
+            raw.execSQL(
+                "UPDATE plant SET pollination_requirement = 'insect_pollinated' " +
+                    "WHERE id = 'plant_basil'",
+            )
+
+            initialDb.close()
+            db = null
+
+            val healedDb = openSeededDatabase().also { db = it }
+            val healedPlants = createPlantRepository(healedDb).observePlants().first()
+            assertTrue(healedPlants.size >= 10)
+            assertTrue(healedPlants.any { it.id == "plant_tomato" })
+            assertTrue(healedPlants.any { it.id == "plant_lettuce" })
+            assertTrue(healedPlants.any { it.id == "plant_spinach" })
+            assertTrue(healedPlants.any { it.id == "plant_basil" })
+        }
+}

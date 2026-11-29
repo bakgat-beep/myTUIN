@@ -2,6 +2,8 @@ package com.mytuin.gardenplanner.ui.garden
 
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import java.util.concurrent.atomic.AtomicBoolean
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -17,11 +19,15 @@ import org.maplibre.android.maps.Style
  * history screen) ignore them.
  */
 class ShapesCanvasHandle internal constructor(
-    internal val mapView: MapView,
+    internal val mapView: MapView?,
     internal val mapRef: MutableState<MapLibreMap?>,
     internal val styleRef: MutableState<Style?>,
     internal val styleVersion: MutableIntState,
     internal val recenterTrigger: MutableIntState,
+    internal val isDisposed: AtomicBoolean = AtomicBoolean(false),
+    internal val mapInitFailed: MutableState<Boolean> = mutableStateOf(mapView == null),
+    internal var asyncMapRequested: Boolean = false,
+    internal var hasInitializedCamera: Boolean = false,
 ) {
     val currentStyle: Style? get() = styleRef.value
     val currentStyleVersion: Int get() = styleVersion.intValue

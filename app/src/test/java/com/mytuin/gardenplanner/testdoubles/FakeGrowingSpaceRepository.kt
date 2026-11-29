@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.testdoubles
 
 import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.model.garden.GeometryDimensionsCalculator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
@@ -65,7 +66,56 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
         store.value =
             store.value.map { space ->
                 if (space.id == id) {
-                    space.copy(geometry = newGeometry, updatedAt = effectiveAt)
+                    val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
+                    val newArea = dims?.areaSquareMetres ?: space.areaSquareMetres
+                    val newVolume =
+                        if (newGeometry is Geometry.Polygon && newArea != null && space.heightMetres != null) {
+                            newArea * space.heightMetres
+                        } else {
+                            space.volumeCubicMetres
+                        }
+                    space.copy(
+                        geometry = newGeometry,
+                        lengthMetres = dims?.lengthMetres ?: space.lengthMetres,
+                        widthMetres = dims?.widthMetres ?: space.widthMetres,
+                        areaSquareMetres = newArea,
+                        volumeCubicMetres = newVolume,
+                        updatedAt = effectiveAt,
+                    )
+                } else {
+                    space
+                }
+            }
+    }
+
+    override suspend fun revertGeometryWithoutHistory(
+        id: String,
+        geometry: Geometry?,
+        updatedAt: Long,
+        lengthMetres: Double?,
+        widthMetres: Double?,
+        areaSquareMetres: Double?,
+        volumeCubicMetres: Double?,
+        preserveDimensions: Boolean,
+    ) {
+        if (store.value.none { it.id == id }) {
+            throw NotFoundError("GrowingSpace", id)
+        }
+        store.value =
+            store.value.map { space ->
+                if (space.id == id) {
+                    if (preserveDimensions) {
+                        space.copy(geometry = geometry, updatedAt = updatedAt)
+                    } else {
+                        space.copy(
+                            geometry = geometry,
+                            lengthMetres = lengthMetres,
+                            widthMetres = widthMetres,
+                            areaSquareMetres = areaSquareMetres,
+                            volumeCubicMetres = volumeCubicMetres,
+                            updatedAt = updatedAt,
+                        )
+                    }
                 } else {
                     space
                 }

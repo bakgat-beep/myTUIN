@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.entities
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
@@ -25,7 +26,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
  * Plant.
  *
  * V1_DATABASE_SCHEMA §16. PLANT_VOCABULARIES §41 (complete after
- * Phase 1 step 8).
+ * Phase 1 step 8). v30 adds provenance tracking columns.
  */
 @Entity(
     tableName = "plant",
@@ -63,4 +64,7 @@ data class PlantEntity(
     val container_suitable: Boolean? = null,
     val fertility_requirement: FertilityRequirement? = null,
     val toxicity: Toxicity? = null,
+    val data_origin: DataOrigin? = null,
+    val pack_id: String? = null,
+    val pack_version: String? = null,
 )

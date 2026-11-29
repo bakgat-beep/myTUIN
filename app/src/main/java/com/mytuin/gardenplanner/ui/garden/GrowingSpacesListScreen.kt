@@ -30,6 +30,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.ErrorState
@@ -108,6 +110,7 @@ fun GrowingSpacesListContent(
         is GrowingSpacesListUiState.Ready ->
             GrowingSpacesList(
                 spaces = uiState.spaces,
+                unitSystem = uiState.unitSystem,
                 onSpaceClick = onSpaceClick,
                 modifier = modifier,
             )
@@ -122,12 +125,13 @@ fun GrowingSpacesListContent(
 @Composable
 private fun GrowingSpacesList(
     spaces: List<GrowingSpace>,
+    unitSystem: UnitSystem,
     onSpaceClick: (growingSpaceId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier.fillMaxSize()) {
         items(spaces, key = { it.id }) { space ->
-            GrowingSpaceRow(space = space, onClick = { onSpaceClick(space.id) })
+            GrowingSpaceRow(space = space, unitSystem = unitSystem, onClick = { onSpaceClick(space.id) })
             HorizontalDivider()
         }
     }
@@ -136,6 +140,7 @@ private fun GrowingSpacesList(
 @Composable
 private fun GrowingSpaceRow(
     space: GrowingSpace,
+    unitSystem: UnitSystem,
     onClick: () -> Unit,
 ) {
     Column(
@@ -152,7 +157,7 @@ private fun GrowingSpaceRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = secondaryLine(space),
+            text = secondaryLine(space, unitSystem),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -165,19 +170,29 @@ private fun GrowingSpaceRow(
 }
 
 @Composable
-private fun secondaryLine(space: GrowingSpace): String {
+private fun secondaryLine(
+    space: GrowingSpace,
+    unitSystem: UnitSystem,
+): String {
     val typeLabel = stringResource(spaceTypeLabelRes(space.spaceType))
-    val dimensions = dimensionSummary(space)
+    val dimensions = dimensionSummary(space, unitSystem)
     return if (dimensions.isBlank()) typeLabel else "$typeLabel · $dimensions"
 }
 
-private fun dimensionSummary(space: GrowingSpace): String {
+private fun dimensionSummary(
+    space: GrowingSpace,
+    unitSystem: UnitSystem,
+): String {
     val length = space.lengthMetres
     val width = space.widthMetres
+    val unitLabel = UnitConverter.lengthUnitLabel(unitSystem)
     return when {
-        length != null && width != null ->
-            "${formatDimension(length)} × ${formatDimension(width)} m"
-        length != null -> "${formatDimension(length)} m"
+        length != null && width != null -> {
+            val lStr = formatDimension(UnitConverter.lengthToDisplay(length, unitSystem))
+            val wStr = formatDimension(UnitConverter.lengthToDisplay(width, unitSystem))
+            "$lStr × $wStr $unitLabel"
+        }
+        length != null -> "${formatDimension(UnitConverter.lengthToDisplay(length, unitSystem))} $unitLabel"
         else -> ""
     }
 }

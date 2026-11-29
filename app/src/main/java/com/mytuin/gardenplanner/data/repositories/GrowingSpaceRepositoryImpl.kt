@@ -12,6 +12,7 @@ import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.model.garden.GeometryDimensionsCalculator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
@@ -94,12 +95,62 @@ class GrowingSpaceRepositoryImpl
                     ),
                 )
 
-                growingSpaceDao.updateGeometry(
+                val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
+                val newLength = dims?.lengthMetres ?: current.length
+                val newWidth = dims?.widthMetres ?: current.width
+                val newArea = dims?.areaSquareMetres ?: current.area
+                val newVolume =
+                    if (newGeometry is Geometry.Polygon && newArea != null && current.height != null) {
+                        newArea * current.height
+                    } else {
+                        current.volume
+                    }
+
+                growingSpaceDao.updateGeometryAndDimensions(
                     id = id,
                     geometryType = newGeometry?.geometryType,
                     geometryData = newGeometry?.let { GeometryGeoJson.encode(it) },
+                    length = newLength,
+                    width = newWidth,
+                    area = newArea,
+                    volume = newVolume,
                     updatedAt = effectiveAt,
                 )
+            }
+        }
+
+        override suspend fun revertGeometryWithoutHistory(
+            id: String,
+            geometry: Geometry?,
+            updatedAt: Long,
+            lengthMetres: Double?,
+            widthMetres: Double?,
+            areaSquareMetres: Double?,
+            volumeCubicMetres: Double?,
+            preserveDimensions: Boolean,
+        ) {
+            val rows =
+                if (preserveDimensions) {
+                    growingSpaceDao.updateGeometry(
+                        id = id,
+                        geometryType = geometry?.geometryType,
+                        geometryData = geometry?.let { GeometryGeoJson.encode(it) },
+                        updatedAt = updatedAt,
+                    )
+                } else {
+                    growingSpaceDao.updateGeometryAndDimensions(
+                        id = id,
+                        geometryType = geometry?.geometryType,
+                        geometryData = geometry?.let { GeometryGeoJson.encode(it) },
+                        length = lengthMetres,
+                        width = widthMetres,
+                        area = areaSquareMetres,
+                        volume = volumeCubicMetres,
+                        updatedAt = updatedAt,
+                    )
+                }
+            if (rows == 0) {
+                throw NotFoundError("GrowingSpace", id)
             }
         }
 

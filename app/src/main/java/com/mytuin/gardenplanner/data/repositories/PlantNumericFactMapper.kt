@@ -31,3 +31,14 @@ fun PlantNumericFactEntity.toDomain(): PlantNumericFact {
         notes = notes,
     )
 }
+
+fun PlantNumericFact.toEntity(): PlantNumericFactEntity =
+    PlantNumericFactEntity(
+        plant_id = plantId,
+        fact_kind = factKind,
+        min_value = minValue,
+        max_value = maxValue,
+        typical_value = typicalValue,
+        unit = unit,
+        notes = notes,
+    )

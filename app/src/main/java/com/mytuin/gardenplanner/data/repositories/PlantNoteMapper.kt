@@ -9,3 +9,10 @@ fun PlantNoteEntity.toDomain(): PlantNote =
         noteKind = note_kind,
         text = text,
     )
+
+fun PlantNote.toEntity(): PlantNoteEntity =
+    PlantNoteEntity(
+        plant_id = plantId,
+        note_kind = noteKind,
+        text = text,
+    )

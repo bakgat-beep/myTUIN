@@ -1,0 +1,735 @@
+package com.mytuin.gardenplanner.ui.plants
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Agriculture
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Yard
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import com.mytuin.gardenplanner.ui.activity.EditLogDialog
+import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
+import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
+import com.mytuin.gardenplanner.ui.activity.QuickLogMode
+import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
+import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
+import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.plantInstanceLifecycleLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
+import com.mytuin.gardenplanner.ui.problem.ProblemListSection
+import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlantInstanceDetailScreen(
+    onNavigateBack: () -> Unit,
+    onProblemClick: (problemId: String) -> Unit = {},
+    modifier: Modifier = Modifier,
+    viewModel: PlantInstanceDetailViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var showArchiveDialog by remember { mutableStateOf(false) }
+    var showLocationDialog by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
+    var editingLogRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
+    val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
+
+    PlantInstanceOverlays(
+        uiState = uiState,
+        showArchiveDialog = showArchiveDialog,
+        showLocationDialog = showLocationDialog,
+        showEditDialog = showEditDialog,
+        activeQuickLogMode = activeQuickLogMode,
+        editingLogRecord = editingLogRecord,
+        snackbarHostState = snackbarHostState,
+        onNavigateBack = onNavigateBack,
+        onArchiveConfirm = {
+            showArchiveDialog = false
+            viewModel.archive()
+        },
+        onArchiveDismiss = { showArchiveDialog = false },
+        onLocationDismiss = { showLocationDialog = false },
+        onLocationSelect = { newSpaceId, clearCoordinates ->
+            showLocationDialog = false
+            viewModel.updateLocation(newSpaceId, clearCoordinates)
+        },
+        onEditDismiss = {
+            viewModel.clearDetailError()
+            showEditDialog = false
+        },
+        onEditSave = { name, qty, cultivarId, isPlanted, date, stock, notes ->
+            viewModel.saveDetails(name, qty, cultivarId, isPlanted, date, stock, notes) { showEditDialog = false }
+        },
+        onDismissQuickLog = { activeQuickLogMode = null },
+        onDismissEditLog = { editingLogRecord = null },
+        onLogEdited = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
+    )
+
+    PlantInstanceDetailScaffold(
+        uiState = uiState,
+        snackbarHostState = snackbarHostState,
+        modifier = modifier,
+        onNavigateBack = onNavigateBack,
+        onRequestEdit = {
+            viewModel.clearDetailError()
+            showEditDialog = true
+        },
+        onRequestArchive = { showArchiveDialog = true },
+        onChangeLocationClick = { showLocationDialog = true },
+        onUpdateLifecycle = viewModel::updateLifecycle,
+        onQuickLog = { activeQuickLogMode = it },
+        onEditLogRecord = { editingLogRecord = it },
+        onFeedbackMessage = { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } },
+        onProblemClick = onProblemClick,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantInstanceDetailScaffold(
+    uiState: PlantInstanceDetailUiState,
+    snackbarHostState: SnackbarHostState,
+    modifier: Modifier,
+    onNavigateBack: () -> Unit,
+    onRequestEdit: () -> Unit,
+    onRequestArchive: () -> Unit,
+    onChangeLocationClick: () -> Unit,
+    onUpdateLifecycle: (PlantInstanceLifecycle) -> Unit,
+    onQuickLog: (QuickLogMode) -> Unit,
+    onEditLogRecord: (EditableLogRecord) -> Unit,
+    onFeedbackMessage: (String) -> Unit,
+    onProblemClick: (String) -> Unit,
+) {
+    Scaffold(
+        modifier = modifier.testTag("plant_instance_detail_screen"),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            PlantInstanceTopBar(
+                canEdit = uiState.instance != null && !uiState.isLoading,
+                onNavigateBack = onNavigateBack,
+                onRequestEdit = onRequestEdit,
+                onRequestArchive = onRequestArchive,
+            )
+        },
+    ) { innerPadding ->
+        PlantInstanceScreenBody(
+            uiState = uiState,
+            onChangeLocationClick = onChangeLocationClick,
+            onArchiveClick = onRequestArchive,
+            onUpdateLifecycle = onUpdateLifecycle,
+            onQuickLog = onQuickLog,
+            onEditLogRecord = onEditLogRecord,
+            onFeedbackMessage = onFeedbackMessage,
+            onProblemClick = onProblemClick,
+            modifier = Modifier.padding(innerPadding),
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantInstanceOverlays(
+    uiState: PlantInstanceDetailUiState,
+    showArchiveDialog: Boolean,
+    showLocationDialog: Boolean,
+    showEditDialog: Boolean,
+    activeQuickLogMode: QuickLogMode?,
+    editingLogRecord: EditableLogRecord?,
+    snackbarHostState: SnackbarHostState,
+    onNavigateBack: () -> Unit,
+    onArchiveConfirm: () -> Unit,
+    onArchiveDismiss: () -> Unit,
+    onLocationDismiss: () -> Unit,
+    onLocationSelect: (String?, Boolean) -> Unit,
+    onEditDismiss: () -> Unit,
+    onEditSave: (
+        name: String,
+        quantityText: String,
+        cultivarId: String?,
+        isPlanted: Boolean,
+        date: java.time.LocalDate,
+        stock: com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType?,
+        notes: String,
+    ) -> Unit,
+    onDismissQuickLog: () -> Unit,
+    onDismissEditLog: () -> Unit,
+    onLogEdited: () -> Unit,
+) {
+    var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
+
+    LaunchedEffect(uiState.isArchived) {
+        if (uiState.isArchived) onNavigateBack()
+    }
+
+    QuickLogSnackbarEffect(
+        event = lastSavedEvent,
+        snackbarHostState = snackbarHostState,
+        onHandled = { lastSavedEvent = null },
+    )
+
+    if (showArchiveDialog) {
+        ArchivePlantConfirmDialog(onConfirm = onArchiveConfirm, onDismiss = onArchiveDismiss)
+    }
+
+    if (showLocationDialog) {
+        ChangeLocationDialog(
+            currentSpaceId = uiState.instance?.growingSpaceId,
+            hasCoordinates = uiState.instance?.geometry != null,
+            availableSpaces = uiState.availableSpaces,
+            onDismiss = onLocationDismiss,
+            onSelectLocation = onLocationSelect,
+        )
+    }
+
+    val loadedInstance = uiState.instance
+    if (showEditDialog && loadedInstance != null) {
+        EditPlantInstanceDialog(
+            instance = loadedInstance,
+            availableCultivars = uiState.availableCultivars,
+            isSaving = uiState.isSavingDetails,
+            errorMessage = uiState.detailError,
+            onDismiss = onEditDismiss,
+            onSave = onEditSave,
+        )
+    }
+
+    activeQuickLogMode?.let { mode ->
+        QuickLogDialog(
+            mode = mode,
+            onDismiss = onDismissQuickLog,
+            initialSpaceId = uiState.instance?.growingSpaceId,
+            initialPlantInstanceId = uiState.instance?.id,
+            onSavedResult = { result, undo -> lastSavedEvent = QuickLogSavedEvent(result, undo) },
+        )
+    }
+
+    editingLogRecord?.let { record ->
+        EditLogDialog(
+            record = record,
+            onDismiss = onDismissEditLog,
+            onSaved = onLogEdited,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlantInstanceTopBar(
+    canEdit: Boolean,
+    onNavigateBack: () -> Unit,
+    onRequestEdit: () -> Unit,
+    onRequestArchive: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.plant_instance_detail_title)) },
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("plant_instance_detail_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
+            }
+        },
+        actions = {
+            if (canEdit) {
+                IconButton(onClick = onRequestEdit, modifier = Modifier.testTag("edit_plant_instance_button")) {
+                    Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.plant_instance_edit_action))
+                }
+            }
+            IconButton(onClick = onRequestArchive, modifier = Modifier.testTag("archive_plant_instance_button")) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_instance_archive_action))
+            }
+        },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantInstanceScreenBody(
+    uiState: PlantInstanceDetailUiState,
+    onChangeLocationClick: () -> Unit,
+    onArchiveClick: () -> Unit,
+    onUpdateLifecycle: (PlantInstanceLifecycle) -> Unit,
+    onQuickLog: (QuickLogMode) -> Unit,
+    onEditLogRecord: (EditableLogRecord) -> Unit,
+    onFeedbackMessage: (String) -> Unit,
+    onProblemClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        uiState.isLoading ->
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        uiState.loadError || uiState.instance == null ->
+            ErrorState(message = stringResource(R.string.error_default_message), modifier = modifier.fillMaxSize())
+        else ->
+            PlantInstanceDetailContent(
+                state = uiState,
+                onChangeLocationClick = onChangeLocationClick,
+                onArchiveClick = onArchiveClick,
+                onUpdateLifecycle = onUpdateLifecycle,
+                onQuickLog = onQuickLog,
+                onEditLogRecord = onEditLogRecord,
+                onFeedbackMessage = onFeedbackMessage,
+                onProblemClick = onProblemClick,
+                modifier = modifier,
+            )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantInstanceDetailContent(
+    state: PlantInstanceDetailUiState,
+    onChangeLocationClick: () -> Unit,
+    onArchiveClick: () -> Unit,
+    onUpdateLifecycle: (PlantInstanceLifecycle) -> Unit,
+    onQuickLog: (QuickLogMode) -> Unit,
+    onEditLogRecord: (EditableLogRecord) -> Unit,
+    onFeedbackMessage: (String) -> Unit,
+    onProblemClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val instance = state.instance ?: return
+    val primaryTitle = instance.name ?: state.plant?.canonicalName ?: stringResource(R.string.create_plant_select_plant)
+
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.screenMargin),
+        verticalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        PlantInstanceHeader(primaryTitle = primaryTitle, state = state, instance = instance)
+        QuickLogActionsSection(onQuickLog = onQuickLog)
+        LifecyclePickerSection(currentLifecycle = instance.lifecycle, onUpdateLifecycle = onUpdateLifecycle)
+        PlantLocationCard(
+            instance = instance,
+            space = state.space,
+            unitSystem = state.unitSystem,
+            onChangeLocationClick = onChangeLocationClick,
+        )
+        ProblemListSection(
+            gardenId = instance.gardenId,
+            growingSpaceId = instance.growingSpaceId,
+            plantInstanceId = instance.id,
+            emptyText = stringResource(R.string.problems_empty_plant),
+            onFeedbackMessage = onFeedbackMessage,
+            onProblemClick = onProblemClick,
+        )
+        PlantDatesAndNotes(instance = instance)
+        if (state.historyItems.isNotEmpty()) {
+            PlantHistorySection(items = state.historyItems, onEditRecord = onEditLogRecord)
+        }
+        Spacer(modifier = Modifier.height(Spacing.s))
+        OutlinedButton(
+            onClick = onArchiveClick,
+            modifier = Modifier.fillMaxWidth().testTag("archive_plant_button"),
+        ) {
+            Icon(imageVector = Icons.Filled.Delete, contentDescription = null)
+            Spacer(modifier = Modifier.padding(Spacing.xs))
+            Text(stringResource(R.string.plant_instance_archive_action))
+        }
+    }
+}
+
+@Composable
+private fun PlantInstanceHeader(
+    primaryTitle: String,
+    state: PlantInstanceDetailUiState,
+    instance: PlantInstance,
+) {
+    Text(text = primaryTitle, style = MaterialTheme.typography.headlineMedium)
+    val subtext = listOfNotNull(state.plant?.canonicalName.takeIf { instance.name != null }, state.cultivar?.name).joinToString(" · ")
+    if (subtext.isNotBlank()) {
+        Text(text = subtext, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        instance.lifecycle?.let { lc ->
+            SuggestionChip(onClick = {}, label = { Text(stringResource(plantInstanceLifecycleLabelRes(lc))) })
+        }
+        instance.quantity?.let { qty ->
+            SuggestionChip(onClick = {}, label = { Text(stringResource(R.string.plant_instance_quantity_format, qty)) })
+        }
+        instance.plantingStock?.let { stock ->
+            SuggestionChip(onClick = {}, label = { Text(stringResource(plantingStockTypeLabelRes(stock))) })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickLogActionsSection(onQuickLog: (QuickLogMode) -> Unit) {
+    Text(text = stringResource(R.string.plant_instance_quick_log_section), style = MaterialTheme.typography.titleMedium)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.Water) },
+            label = { Text(stringResource(R.string.add_option_water)) },
+            leadingIcon = { Icon(Icons.Filled.WaterDrop, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_water"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.Observe) },
+            label = { Text(stringResource(R.string.add_option_observe)) },
+            leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_observe"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.Harvest) },
+            label = { Text(stringResource(R.string.add_option_harvest)) },
+            leadingIcon = { Icon(Icons.Filled.Agriculture, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_harvest"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.GeneralActivity(ActivityType.FEEDING)) },
+            label = { Text(stringResource(R.string.add_option_feed)) },
+            leadingIcon = { Icon(Icons.Filled.Science, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_feed"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.GeneralActivity(ActivityType.PRUNING)) },
+            label = { Text(stringResource(R.string.add_option_prune)) },
+            leadingIcon = { Icon(Icons.Filled.ContentCut, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_prune"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.GeneralActivity(ActivityType.INTERVENTION)) },
+            label = { Text(stringResource(R.string.add_option_intervention)) },
+            leadingIcon = { Icon(Icons.Filled.Build, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_intervention"),
+        )
+        AssistChip(
+            onClick = { onQuickLog(QuickLogMode.HarvestLoss) },
+            label = { Text(stringResource(R.string.add_option_harvest_loss)) },
+            leadingIcon = { Icon(Icons.Filled.ReportProblem, contentDescription = null) },
+            modifier = Modifier.testTag("plant_quick_log_loss"),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LifecyclePickerSection(
+    currentLifecycle: PlantInstanceLifecycle?,
+    onUpdateLifecycle: (PlantInstanceLifecycle) -> Unit,
+) {
+    Text(text = stringResource(R.string.plant_instance_lifecycle_section), style = MaterialTheme.typography.titleMedium)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        PlantInstanceLifecycle.entries.forEach { lifecycle ->
+            FilterChip(
+                selected = currentLifecycle == lifecycle,
+                onClick = { onUpdateLifecycle(lifecycle) },
+                label = { Text(stringResource(plantInstanceLifecycleLabelRes(lifecycle))) },
+                modifier = Modifier.testTag("plant_lifecycle_${lifecycle.id}"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlantLocationCard(
+    instance: PlantInstance,
+    space: GrowingSpace?,
+    unitSystem: UnitSystem,
+    onChangeLocationClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("plant_location_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.m),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Yard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column {
+                    Text(
+                        text =
+                            if (space != null) {
+                                stringResource(R.string.plant_instance_location_format, space.name)
+                            } else {
+                                stringResource(R.string.plant_instance_unplaced)
+                            },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    val pointGeom = instance.geometry as? Geometry.Point
+                    if (pointGeom != null) {
+                        val spotText =
+                            if (unitSystem == UnitSystem.METRIC) {
+                                stringResource(R.string.plant_instance_coordinates_format, pointGeom.at.x, pointGeom.at.y)
+                            } else {
+                                val dx = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(pointGeom.at.x, unitSystem))
+                                val dy = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(pointGeom.at.y, unitSystem))
+                                stringResource(R.string.plant_instance_coordinates_imperial_format, dx, dy)
+                            }
+                        Text(
+                            text = spotText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onChangeLocationClick, modifier = Modifier.testTag("change_location_button")) {
+                Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.plant_instance_change_location))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlantDatesAndNotes(instance: PlantInstance) {
+    val plantedDate = instance.plantedDate?.date
+    val plannedDate = instance.plannedDate?.date
+    if (plantedDate != null) {
+        DetailItem(label = stringResource(R.string.plant_instance_planted_label), value = plantedDate.toString())
+    } else if (plannedDate != null) {
+        DetailItem(label = stringResource(R.string.plant_instance_planned_label), value = plannedDate.toString())
+    }
+    if (!instance.notes.isNullOrBlank()) {
+        Text(
+            text = stringResource(R.string.growing_space_detail_section_notes),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = Spacing.xs),
+        )
+        Text(text = instance.notes, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun PlantHistorySection(
+    items: List<PlantInstanceHistoryItem>,
+    onEditRecord: (EditableLogRecord) -> Unit,
+) {
+    Text(text = stringResource(R.string.plant_instance_history_section), style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        items.forEach { item ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(Spacing.s),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(plantHistoryTitle(item), style = MaterialTheme.typography.bodyMedium)
+                        Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    item.editableRecord?.let { record ->
+                        IconButton(
+                            onClick = { onEditRecord(record) },
+                            modifier = Modifier.testTag("plant_history_edit_${item.id}"),
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.edit_log_action))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun plantHistoryTitle(item: PlantInstanceHistoryItem): String =
+    when (val kind = item.kind) {
+        PlantHistoryKind.MovedSpot -> stringResource(R.string.timeline_moved_spot)
+        is PlantHistoryKind.ActivityEvent -> stringResource(activityTypeLabelRes(kind.type))
+        is PlantHistoryKind.ObservationEvent ->
+            stringResource(R.string.timeline_observation_format, stringResource(observationTypeLabelRes(kind.type)))
+        is PlantHistoryKind.HarvestEvent ->
+            stringResource(R.string.timeline_harvest_format, kind.formattedQuantity)
+        is PlantHistoryKind.LossEvent -> {
+            val causeLabel =
+                kind.cause?.let { stringResource(harvestLossCauseLabelRes(it)) }
+                    ?: stringResource(R.string.vocab_common_unspecified)
+            stringResource(R.string.timeline_loss_format, causeLabel, kind.formattedQuantity)
+        }
+        null -> item.title
+    }
+
+@Composable
+private fun DetailItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Text(text = label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = value, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun ArchivePlantConfirmDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.plant_instance_archive_confirm_title)) },
+        text = { Text(stringResource(R.string.plant_instance_archive_confirm_message)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirm_archive_plant_button")) {
+                Text(stringResource(R.string.growing_space_archive_confirm_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.growing_space_archive_confirm_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun ChangeLocationDialog(
+    currentSpaceId: String?,
+    hasCoordinates: Boolean,
+    availableSpaces: List<GrowingSpace>,
+    onDismiss: () -> Unit,
+    onSelectLocation: (String?, Boolean) -> Unit,
+) {
+    var selectedId by remember { mutableStateOf(currentSpaceId) }
+    var clearCoordinates by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.plant_instance_change_location)) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                LocationOptionRow(
+                    selected = selectedId == null,
+                    label = stringResource(R.string.create_plant_location_none),
+                    onSelect = { selectedId = null },
+                )
+                availableSpaces.forEach { space ->
+                    LocationOptionRow(
+                        selected = selectedId == space.id,
+                        label = space.name,
+                        onSelect = { selectedId = space.id },
+                    )
+                }
+                if (hasCoordinates && selectedId != null && selectedId == currentSpaceId) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = clearCoordinates,
+                            onCheckedChange = { clearCoordinates = it },
+                            modifier = Modifier.testTag("clear_spot_coordinates_checkbox"),
+                        )
+                        Text(
+                            text = stringResource(R.string.plant_instance_clear_coordinates_option),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else if (hasCoordinates && selectedId != currentSpaceId) {
+                    Text(
+                        text = stringResource(R.string.plant_instance_location_move_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSelectLocation(selectedId, clearCoordinates) },
+                modifier = Modifier.testTag("confirm_location_change_button"),
+            ) {
+                Text(stringResource(R.string.create_garden_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.create_garden_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun LocationOptionRow(
+    selected: Boolean,
+    label: String,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Text(text = label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 8.dp))
+    }
+}

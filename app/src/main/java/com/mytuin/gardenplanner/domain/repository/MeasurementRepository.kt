@@ -22,4 +22,6 @@ interface MeasurementRepository {
     suspend fun getMeasurement(id: String): Measurement?
 
     suspend fun insert(measurement: Measurement)
+
+    suspend fun update(measurement: Measurement)
 }

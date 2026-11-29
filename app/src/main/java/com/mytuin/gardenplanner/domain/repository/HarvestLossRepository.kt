@@ -22,4 +22,8 @@ interface HarvestLossRepository {
     suspend fun getHarvestLoss(id: String): HarvestLoss?
 
     suspend fun insert(harvestLoss: HarvestLoss)
+
+    suspend fun update(harvestLoss: HarvestLoss)
+
+    suspend fun delete(id: String)
 }

@@ -1,5 +1,8 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+
 /**
  * State for the Garden map screen (Steps 9f and 9h).
  *
@@ -27,6 +30,11 @@ sealed interface GardenMapUiState {
         val origin: Wgs84,
         val shapes: List<MapShape>,
         val viewport: MapViewport,
+        val gardenId: String? = null,
+        val growingSpaces: List<GrowingSpace> = emptyList(),
+        val unplacedSpaces: List<GrowingSpace> = emptyList(),
+        val overlayLegend: List<MapOverlayLegendItem> = emptyList(),
+        val gardens: List<Garden> = emptyList(),
     ) : GardenMapUiState
 
     data object Error : GardenMapUiState

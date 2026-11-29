@@ -101,6 +101,25 @@ class ProblemRepositoryImpl
             }
         }
 
+        override suspend fun update(problem: Problem) {
+            requireGardenExists(problem.gardenId)
+            problem.areaId?.let { requireAreaExists(it) }
+            problem.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+            problem.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            try {
+                val rows = problemDao.update(problem.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Problem", problem.id)
+                }
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "problem",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
         override suspend fun updateStatus(
             id: String,
             status: ProblemStatus,

@@ -1,19 +1,23 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.location.Country
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+
 /**
  * State for the Create Garden screen.
  *
  * Errors are modelled as sealed enums so the ViewModel carries no
  * user-facing strings; the composable resolves via stringResource.
- * Tests assert against the enum, not against text.
- *
- * `savedGardenId` is the one-shot navigation signal (D9a-4 (a)). The
- * UI observes for non-null, calls onSaveHandled() to clear, then
- * navigates.
  */
 data class CreateGardenUiState(
     val name: String = "",
     val description: String = "",
+    val countryCode: String = "",
+    val region: String = "",
+    val locality: String = "",
+    val timezone: String = "",
+    val hemisphere: Hemisphere = Hemisphere.UNKNOWN,
+    val countries: List<Country> = emptyList(),
     val nameError: NameError? = null,
     val isSaving: Boolean = false,
     val saveError: SaveError? = null,

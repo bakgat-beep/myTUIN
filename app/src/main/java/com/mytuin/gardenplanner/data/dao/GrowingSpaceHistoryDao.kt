@@ -11,6 +11,9 @@ interface GrowingSpaceHistoryDao {
     @Insert
     suspend fun insert(history: GrowingSpaceHistoryEntity)
 
+    @Query("SELECT * FROM growing_space_history WHERE id = :id")
+    suspend fun getById(id: String): GrowingSpaceHistoryEntity?
+
     @Query(
         """
         SELECT * FROM growing_space_history
@@ -52,4 +55,7 @@ interface GrowingSpaceHistoryDao {
         growingSpaceId: String,
         atMillis: Long,
     ): GrowingSpaceHistoryEntity?
+
+    @Query("DELETE FROM growing_space_history WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

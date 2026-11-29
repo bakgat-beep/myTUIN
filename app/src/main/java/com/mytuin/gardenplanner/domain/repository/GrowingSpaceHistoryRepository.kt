@@ -24,4 +24,10 @@ interface GrowingSpaceHistoryRepository {
         growingSpaceId: String,
         atMillis: Long,
     ): GrowingSpaceHistory?
+
+    suspend fun getHistoryById(id: String): GrowingSpaceHistory?
+
+    suspend fun insert(history: GrowingSpaceHistory)
+
+    suspend fun deleteById(id: String)
 }

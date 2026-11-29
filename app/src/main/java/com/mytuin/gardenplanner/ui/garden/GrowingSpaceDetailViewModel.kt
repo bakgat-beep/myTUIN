@@ -4,28 +4,79 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.domain.display.DisplayPreferences
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.Harvest
+import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
+import com.mytuin.gardenplanner.domain.model.garden.Measurement
+import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
+import com.mytuin.gardenplanner.domain.recommendations.PreferenceEffectType
+import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
+import com.mytuin.gardenplanner.domain.repository.ActivityRepository
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.GardenRepository
+import com.mytuin.gardenplanner.domain.repository.HarvestLossRepository
+import com.mytuin.gardenplanner.domain.repository.HarvestRepository
+import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
+import com.mytuin.gardenplanner.domain.repository.ObservationRepository
+import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
+import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
+import java.time.ZoneOffset
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Suppress("LongParameterList")
 @HiltViewModel
 class GrowingSpaceDetailViewModel
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
-        observeGrowingSpace: ObserveGrowingSpace,
+        private val observeGrowingSpace: ObserveGrowingSpace,
         private val archiveGrowingSpace: ArchiveGrowingSpace,
         private val restoreGrowingSpace: RestoreGrowingSpace,
+        private val observePlantInstancesInGrowingSpace: ObservePlantInstancesInGrowingSpace,
+        private val plantRepository: PlantRepository,
+        private val gardenRepository: GardenRepository,
+        private val measurementRepository: MeasurementRepository,
+        private val observationRepository: ObservationRepository,
+        private val soilRecordRepository: SoilRecordRepository,
+        private val activityRepository: ActivityRepository,
+        private val harvestRepository: HarvestRepository,
+        private val harvestLossRepository: HarvestLossRepository,
+        private val soilProfileEstimator: SoilProfileEstimator,
+        private val evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
+        private val displayPreferencesRepository: DisplayPreferencesRepository,
+        private val clock: Clock,
     ) : ViewModel() {
         private val growingSpaceId: String =
             checkNotNull(savedStateHandle[Routes.GROWING_SPACE_DETAIL_ARG_ID]) {
@@ -35,7 +86,24 @@ class GrowingSpaceDetailViewModel
         private val _uiState = MutableStateFlow(GrowingSpaceDetailUiState())
         val uiState: StateFlow<GrowingSpaceDetailUiState> = _uiState.asStateFlow()
 
+        private val selectedTimelineFilter = MutableStateFlow(SpaceTimelineFilter.ALL)
+        private val timelineLimit = MutableStateFlow(MAX_TIMELINE_ITEMS)
+
         init {
+            observeSpaceHeader()
+            observePlants()
+            observeConditionsAndHistory()
+        }
+
+        fun selectTimelineFilter(filter: SpaceTimelineFilter) {
+            selectedTimelineFilter.value = filter
+        }
+
+        fun showMoreTimelineEvents() {
+            timelineLimit.value = Int.MAX_VALUE
+        }
+
+        private fun observeSpaceHeader() {
             viewModelScope.launch {
                 observeGrowingSpace(growingSpaceId)
                     .catch { e ->
@@ -43,23 +111,252 @@ class GrowingSpaceDetailViewModel
                         _uiState.update { it.copy(isLoading = false, loadError = true) }
                     }.collect { space ->
                         _uiState.update {
+                            it.copy(space = space, isLoading = false, loadError = space == null)
+                        }
+                    }
+            }
+        }
+
+        private fun observePlants() {
+            viewModelScope.launch {
+                observePlantInstancesInGrowingSpace(growingSpaceId)
+                    .catch { e -> Log.w(TAG, "Failed to observe plants in $growingSpaceId", e) }
+                    .collect { instances ->
+                        val active = instances.filter { it.status == RecordStatus.ACTIVE }
+                        val items =
+                            active.map { instance ->
+                                val plant = plantRepository.getPlant(instance.plantId)
+                                val cultivars = plantRepository.observeCultivarsForPlant(instance.plantId).firstOrNull().orEmpty()
+                                val cultivar = cultivars.firstOrNull { it.id == instance.cultivarId }
+                                GrowingSpacePlantItem(
+                                    instance = instance,
+                                    plantName = instance.name ?: plant?.canonicalName ?: "Plant",
+                                    cultivarName = cultivar?.name,
+                                )
+                            }
+                        _uiState.update { it.copy(plants = items) }
+                    }
+            }
+        }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private fun observeConditionsAndHistory() {
+            viewModelScope.launch {
+                observeGrowingSpace(growingSpaceId)
+                    .filterNotNull()
+                    .flatMapLatest { space -> combineSpaceStreams(space) }
+                    .catch { e -> Log.w(TAG, "Failed to observe space conditions for $growingSpaceId", e) }
+                    .collect { snap ->
+                        _uiState.update {
                             it.copy(
-                                space = space,
-                                isLoading = false,
-                                loadError = space == null,
+                                unitSystem = snap.unitSystem,
+                                conditionSummary = snap.summary,
+                                topMatches = snap.topMatches,
+                                timelineEvents = snap.visibleEvents,
+                                selectedTimelineFilter = snap.filter,
+                                totalTimelineEventsCount = snap.totalEventsCount,
+                                hasMoreTimelineEvents = snap.hasMoreEvents,
                             )
                         }
                     }
             }
         }
 
+        private fun combineSpaceStreams(space: GrowingSpace): Flow<SpaceConditionSnapshot> =
+            combine(
+                measurementRepository.observeMeasurementsInGrowingSpace(space.id),
+                observationRepository.observeObservationsInGrowingSpace(space.id),
+                soilRecordRepository.observeSoilRecordsInGarden(space.gardenId),
+                activityRepository.observeActivitiesInGrowingSpace(space.id),
+                harvestRepository.observeHarvestsInGrowingSpace(space.id),
+                harvestLossRepository.observeHarvestLossesInGrowingSpace(space.id),
+                displayPreferencesRepository.preferences,
+                selectedTimelineFilter,
+                timelineLimit,
+            ) { array ->
+                buildSpaceConditionSnapshot(space, array)
+            }
+
+        private suspend fun buildSpaceConditionSnapshot(
+            space: GrowingSpace,
+            array: Array<*>,
+        ): SpaceConditionSnapshot {
+            @Suppress("UNCHECKED_CAST")
+            val measurements = array[IDX_MEASUREMENTS] as List<Measurement>
+
+            @Suppress("UNCHECKED_CAST")
+            val observations = array[IDX_OBSERVATIONS] as List<Observation>
+
+            @Suppress("UNCHECKED_CAST")
+            val soilRecords = array[IDX_SOIL_RECORDS] as List<com.mytuin.gardenplanner.domain.model.garden.SoilRecord>
+
+            @Suppress("UNCHECKED_CAST")
+            val activities = array[IDX_ACTIVITIES] as List<Activity>
+
+            @Suppress("UNCHECKED_CAST")
+            val harvests = array[IDX_HARVESTS] as List<Harvest>
+
+            @Suppress("UNCHECKED_CAST")
+            val losses = array[IDX_LOSSES] as List<HarvestLoss>
+
+            val prefs = array[IDX_PREFS] as DisplayPreferences
+            val filter = array[IDX_FILTER] as SpaceTimelineFilter
+            val limit = array[IDX_TIMELINE_LIMIT] as Int
+
+            val garden = gardenRepository.getGarden(space.gardenId)
+            val summary =
+                soilProfileEstimator.summarize(
+                    space = space,
+                    measurements = measurements,
+                    observations = observations,
+                    soilRecords = soilRecords,
+                    hemisphere = garden?.hemisphere ?: Hemisphere.UNKNOWN,
+                    nowMillis = clock.nowMillis(),
+                    zoneId = garden.resolvedZoneId(),
+                )
+            val topMatches = loadTopMatches(space)
+            val allEvents = buildTimeline(activities, observations, measurements, harvests, losses, prefs.unitSystem)
+            val filtered = if (filter == SpaceTimelineFilter.ALL) allEvents else allEvents.filter { it.category == filter }
+            return SpaceConditionSnapshot(
+                unitSystem = prefs.unitSystem,
+                summary = summary,
+                topMatches = topMatches,
+                visibleEvents = filtered.take(limit),
+                filter = filter,
+                totalEventsCount = allEvents.size,
+                hasMoreEvents = filtered.size > limit,
+            )
+        }
+
+        private suspend fun loadTopMatches(space: GrowingSpace): List<PlantRecommendationEvaluation> =
+            try {
+                val report = evaluateSpaceRecommendations(space.gardenId, space.id)
+                report
+                    ?.evaluations
+                    ?.filter {
+                        it.status in VIABLE_MATCH_STATUSES &&
+                            it.preferenceEffect != PreferenceEffectType.SUPPRESSED_AVOID
+                    }?.take(TOP_MATCHES_LIMIT)
+                    .orEmpty()
+            } catch (e: DomainError) {
+                Log.w(TAG, "Failed to evaluate top matches for space ${space.id}", e)
+                emptyList()
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Failed to evaluate top matches for space ${space.id}", e)
+                emptyList()
+            }
+
+        @Suppress("LongParameterList")
+        private fun buildTimeline(
+            activities: List<Activity>,
+            observations: List<Observation>,
+            measurements: List<Measurement>,
+            harvests: List<Harvest>,
+            losses: List<HarvestLoss>,
+            unitSystem: UnitSystem,
+        ): List<SpaceTimelineEvent> {
+            val out = mutableListOf<SpaceTimelineEvent>()
+            appendFieldLogEvents(out, activities, observations)
+            appendMeasureAndYieldEvents(out, measurements, harvests, losses, unitSystem)
+            return out.sortedByDescending { it.timestampMillis }
+        }
+
+        private fun appendFieldLogEvents(
+            out: MutableList<SpaceTimelineEvent>,
+            activities: List<Activity>,
+            observations: List<Observation>,
+        ) {
+            activities.forEach { act ->
+                val sub = listOfNotNull(formatDate(act.occurredAt), act.notes).joinToString(" · ")
+                out +=
+                    SpaceTimelineEvent(
+                        id = "act_${act.id}",
+                        title = act.activityType.id,
+                        subtitle = sub,
+                        timestampMillis = act.occurredAt,
+                        category = SpaceTimelineFilter.ACTIVITIES,
+                        kind = SpaceTimelineEventKind.ActivityEvent(act.activityType),
+                        editableRecord = EditableLogRecord.ActivityRecord(act),
+                    )
+            }
+            observations.forEach { obs ->
+                val sub = listOfNotNull(formatDate(obs.observedAt), obs.notes).joinToString(" · ")
+                out +=
+                    SpaceTimelineEvent(
+                        id = "obs_${obs.id}",
+                        title = obs.observationType.id,
+                        subtitle = sub,
+                        timestampMillis = obs.observedAt,
+                        category = SpaceTimelineFilter.OBSERVATIONS,
+                        kind = SpaceTimelineEventKind.ObservationEvent(obs.observationType),
+                        editableRecord = EditableLogRecord.ObservationRecord(obs),
+                    )
+            }
+        }
+
+        private fun appendMeasureAndYieldEvents(
+            out: MutableList<SpaceTimelineEvent>,
+            measurements: List<Measurement>,
+            harvests: List<Harvest>,
+            losses: List<HarvestLoss>,
+            unitSystem: UnitSystem,
+        ) {
+            measurements.forEach { meas ->
+                val formatted = UnitConverter.formatMeasurement(meas.value, meas.unit, unitSystem)
+                val sub = listOfNotNull(meas.measuredAt.date.toString(), meas.notes).joinToString(" · ")
+                out +=
+                    SpaceTimelineEvent(
+                        id = "meas_${meas.id}",
+                        title = formatted,
+                        subtitle = sub,
+                        timestampMillis = meas.createdAt,
+                        category = SpaceTimelineFilter.SOIL,
+                        kind = SpaceTimelineEventKind.MeasurementEvent(meas.property, formatted),
+                        editableRecord = EditableLogRecord.MeasurementRecord(meas),
+                    )
+            }
+            harvests.forEach { har ->
+                val formatted = UnitConverter.formatMeasurement(har.quantity, har.unit, unitSystem)
+                val sub = listOfNotNull(har.date.date.toString(), har.notes).joinToString(" · ")
+                out +=
+                    SpaceTimelineEvent(
+                        id = "har_${har.id}",
+                        title = formatted,
+                        subtitle = sub,
+                        timestampMillis = har.createdAt,
+                        category = SpaceTimelineFilter.HARVESTS,
+                        kind = SpaceTimelineEventKind.HarvestEvent(formatted),
+                        editableRecord = EditableLogRecord.HarvestRecord(har),
+                    )
+            }
+            losses.forEach { loss ->
+                val formatted = UnitConverter.formatMeasurement(loss.quantity, loss.unit, unitSystem)
+                val sub = listOfNotNull(loss.date.date.toString(), loss.notes).joinToString(" · ")
+                out +=
+                    SpaceTimelineEvent(
+                        id = "loss_${loss.id}",
+                        title = formatted,
+                        subtitle = sub,
+                        timestampMillis = loss.createdAt,
+                        category = SpaceTimelineFilter.HARVESTS,
+                        kind = SpaceTimelineEventKind.HarvestLossEvent(loss.cause, formatted),
+                        editableRecord = EditableLogRecord.HarvestLossRecord(loss),
+                    )
+            }
+        }
+
+        private fun formatDate(millis: Long): String =
+            Instant
+                .ofEpochMilli(millis)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .toString()
+
         fun archive() {
             viewModelScope.launch {
                 try {
                     archiveGrowingSpace(growingSpaceId)
-                    _uiState.update {
-                        it.copy(finishedEvent = GrowingSpaceDetailUiState.FinishedEvent.ARCHIVED)
-                    }
+                    _uiState.update { it.copy(finishedEvent = GrowingSpaceDetailUiState.FinishedEvent.ARCHIVED) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive growing space", e)
                 }
@@ -70,9 +367,7 @@ class GrowingSpaceDetailViewModel
             viewModelScope.launch {
                 try {
                     restoreGrowingSpace(growingSpaceId)
-                    _uiState.update {
-                        it.copy(finishedEvent = GrowingSpaceDetailUiState.FinishedEvent.RESTORED)
-                    }
+                    _uiState.update { it.copy(finishedEvent = GrowingSpaceDetailUiState.FinishedEvent.RESTORED) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to restore growing space", e)
                 }
@@ -83,7 +378,34 @@ class GrowingSpaceDetailViewModel
             _uiState.update { it.copy(finishedEvent = null) }
         }
 
+        private data class SpaceConditionSnapshot(
+            val unitSystem: UnitSystem,
+            val summary: com.mytuin.gardenplanner.domain.recommendations.SpaceConditionSummary,
+            val topMatches: List<PlantRecommendationEvaluation>,
+            val visibleEvents: List<SpaceTimelineEvent>,
+            val filter: SpaceTimelineFilter,
+            val totalEventsCount: Int,
+            val hasMoreEvents: Boolean,
+        )
+
         private companion object {
             const val TAG = "GrowingSpaceDetailVM"
+            const val MAX_TIMELINE_ITEMS = 25
+            const val TOP_MATCHES_LIMIT = 3
+            val VIABLE_MATCH_STATUSES =
+                setOf(
+                    RecommendationStatus.RECOMMENDED,
+                    RecommendationStatus.CONDITIONAL,
+                    RecommendationStatus.POSSIBLE,
+                )
+            const val IDX_MEASUREMENTS = 0
+            const val IDX_OBSERVATIONS = 1
+            const val IDX_SOIL_RECORDS = 2
+            const val IDX_ACTIVITIES = 3
+            const val IDX_HARVESTS = 4
+            const val IDX_LOSSES = 5
+            const val IDX_PREFS = 6
+            const val IDX_FILTER = 7
+            const val IDX_TIMELINE_LIMIT = 8
         }
     }

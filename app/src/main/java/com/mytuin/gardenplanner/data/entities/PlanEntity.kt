@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
@@ -63,4 +64,5 @@ data class PlanEntity(
     val unit: QuantityUnit? = null,
     val priority: PlanningPriority? = null,
     val notes: String? = null,
+    val recurrence: PlanRecurrence? = null,
 )

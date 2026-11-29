@@ -17,3 +17,18 @@ fun PlantProblemRelationshipEntity.toDomain(): PlantProblemRelationship =
         confidence = confidence,
         notes = notes,
     )
+
+fun PlantProblemRelationship.toEntity(): PlantProblemRelationshipEntity =
+    PlantProblemRelationshipEntity(
+        plant_id = plantId,
+        problem_id = problemId,
+        relationship_type = relationshipType,
+        cultivar_id = cultivarId,
+        response_characteristic = responseCharacteristic,
+        growth_stage = growthStage,
+        severity = severity,
+        reason = reason,
+        source_id = sourceId,
+        confidence = confidence,
+        notes = notes,
+    )

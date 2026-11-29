@@ -32,6 +32,12 @@ interface ExperimentRepository {
         updatedAt: Long,
     )
 
+    suspend fun updateNotes(
+        id: String,
+        notes: String?,
+        updatedAt: Long,
+    )
+
     fun observeLinksForExperiment(experimentId: String): Flow<List<ExperimentLink>>
 
     suspend fun addLink(link: ExperimentLink)

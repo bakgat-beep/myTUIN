@@ -34,12 +34,6 @@ naming:
     constantPattern: '[A-Z][_A-Za-z0-9]*'
     privatePropertyPattern: '(_)?[A-Za-z][_A-Za-z0-9]*|Companion'
 
-  # MapLibrePoc.kt has PocEntryPoint as its only non-private top-level
-  # declaration. The file is scheduled for deletion; renaming it to
-  # PocEntryPoint.kt would be throwaway work.
-  MatchingDeclarationName:
-    excludes: ['**/ui/garden/debug/**']
-
 complexity:
   LongParameterList:
     functionThreshold: 8
@@ -48,7 +42,7 @@ complexity:
     ignoreDataClasses: true
     # Room @Query methods take one parameter per :named placeholder.
     # The count is dictated by the query, not by design choice.
-    excludes: ['**/data/dao/**', '**/data/repositories/**', '**/ui/garden/debug/**']
+    excludes: ['**/data/dao/**', '**/data/repositories/**']
 
   # Five files grow their function count linearly with the number of
   # schema entities, not with complexity. In each case the shape is
@@ -94,12 +88,10 @@ complexity:
       - '**/src/androidTest/**'
 
   # Test methods are deliberately long. Splitting them into helpers
-  # obscures what they test. The MapLibre proof of concept is a
-  # single exploratory function by design; it is scheduled for
-  # deletion when the real Garden screen lands.
+  # obscures what they test.
   LongMethod:
     threshold: 60
-    excludes: ['**/src/test/**', '**/src/androidTest/**', '**/ui/garden/debug/**']
+    excludes: ['**/src/test/**', '**/src/androidTest/**']
 
   # Test classes grow by coverage, not by complexity. The migration
   # test in particular gains one method per schema version and is
@@ -148,7 +140,7 @@ style:
     ignoreNumbers: ['-1', '0', '1', '2']
     # Lists in detekt config are replaced, not merged. The detekt
     # defaults for this rule exclude test source sets; restating them
-    # preserves that behaviour while adding the POC exclusion below.
+    # preserves that behaviour.
     excludes:
       - '**/test/**'
       - '**/androidTest/**'
@@ -156,7 +148,6 @@ style:
       - '**/jvmTest/**'
       - '**/jsTest/**'
       - '**/iosTest/**'
-      - '**/ui/garden/debug/**'
 
   UnusedPrivateMember:
     ignoreAnnotated:

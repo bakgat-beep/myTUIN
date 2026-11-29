@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 import com.mytuin.gardenplanner.data.entities.HarvestLossEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -14,6 +15,9 @@ import kotlinx.coroutines.flow.Flow
 interface HarvestLossDao {
     @Insert
     suspend fun insert(harvestLoss: HarvestLossEntity)
+
+    @Update
+    suspend fun update(harvestLoss: HarvestLossEntity): Int
 
     @Query("SELECT * FROM harvest_loss WHERE id = :id")
     suspend fun getById(id: String): HarvestLossEntity?
@@ -47,4 +51,7 @@ interface HarvestLossDao {
     """,
     )
     fun observeForGrowingSpace(growingSpaceId: String): Flow<List<HarvestLossEntity>>
+
+    @Query("DELETE FROM harvest_loss WHERE id = :id")
+    suspend fun deleteById(id: String): Int
 }

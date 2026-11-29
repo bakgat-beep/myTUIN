@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 import com.mytuin.gardenplanner.data.entities.MeasurementEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -10,6 +11,9 @@ import kotlinx.coroutines.flow.Flow
 interface MeasurementDao {
     @Insert
     suspend fun insert(measurement: MeasurementEntity)
+
+    @Update
+    suspend fun update(measurement: MeasurementEntity): Int
 
     @Query("SELECT * FROM measurement WHERE id = :id")
     suspend fun getById(id: String): MeasurementEntity?

@@ -56,6 +56,21 @@ interface PlanTargetDao {
 
     @Query(
         """
+        UPDATE plan_target
+        SET completed_at = NULL
+        WHERE plan_id = :planId
+          AND target_type = :targetType
+          AND target_id = :targetId
+        """,
+    )
+    suspend fun clearCompleted(
+        planId: String,
+        targetType: PlanTargetType,
+        targetId: String,
+    ): Int
+
+    @Query(
+        """
         DELETE FROM plan_target
         WHERE plan_id = :planId
           AND target_type = :targetType

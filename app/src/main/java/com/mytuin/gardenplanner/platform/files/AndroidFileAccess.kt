@@ -43,7 +43,7 @@ class AndroidFileAccess
                         else -> null
                     } ?: throw IOException("Cannot open URI for reading: $uri")
 
-                stream.use { it.readBytes().toString(Charsets.UTF_8) }
+                stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             }
 
         override suspend fun writeText(
@@ -58,6 +58,6 @@ class AndroidFileAccess
                     else -> null
                 } ?: throw IOException("Cannot open URI for writing: $uri")
 
-            stream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            stream.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
         }
     }

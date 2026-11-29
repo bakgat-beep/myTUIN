@@ -69,6 +69,20 @@ interface PlantInstanceDao {
         updatedAt: Long,
     ): Int
 
+    @Query(
+        """
+        UPDATE plant_instance
+        SET lifecycle = :lifecycle,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateLifecycle(
+        id: String,
+        lifecycle: com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle,
+        updatedAt: Long,
+    ): Int
+
     /**
      * Updates all three location fields. H4: passing all four
      * location parameters as null clears the location.
@@ -90,6 +104,37 @@ interface PlantInstanceDao {
         spatialObjectId: String?,
         geometryType: GeometryType?,
         geometryData: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Suppress("LongParameterList")
+    @Query(
+        """
+        UPDATE plant_instance
+        SET name = :name,
+            quantity = :quantity,
+            cultivar_id = :cultivarId,
+            planned_date_epoch_day = :plannedEpochDay,
+            planned_date_time_of_day_millis = :plannedTimeOfDayMillis,
+            planted_date_epoch_day = :plantedEpochDay,
+            planted_date_time_of_day_millis = :plantedTimeOfDayMillis,
+            planting_stock = :plantingStock,
+            notes = :notes,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateDetails(
+        id: String,
+        name: String?,
+        quantity: Int?,
+        cultivarId: String?,
+        plannedEpochDay: Int?,
+        plannedTimeOfDayMillis: Int?,
+        plantedEpochDay: Int?,
+        plantedTimeOfDayMillis: Int?,
+        plantingStock: com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType?,
+        notes: String?,
         updatedAt: Long,
     ): Int
 }

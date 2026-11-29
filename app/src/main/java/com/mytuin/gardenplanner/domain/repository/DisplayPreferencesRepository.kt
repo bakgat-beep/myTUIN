@@ -27,4 +27,12 @@ interface DisplayPreferencesRepository {
     suspend fun setUnitSystem(system: UnitSystem)
 
     suspend fun setLanguageCode(code: String)
+
+    suspend fun setMutedInboxCategories(categories: Set<String>)
+
+    suspend fun setMutedInboxSpaceIds(spaceIds: Set<String>)
+
+    suspend fun setDismissedSoilTestingPrompt(dismissed: Boolean)
+
+    suspend fun setIncludeExperimentalRules(enabled: Boolean)
 }

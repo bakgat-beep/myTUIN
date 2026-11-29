@@ -21,3 +21,17 @@ fun PlantInstanceHistoryEntity.toDomain(): PlantInstanceHistory =
         recordedAt = recorded_at,
         reason = reason,
     )
+
+fun PlantInstanceHistory.toEntity(): PlantInstanceHistoryEntity =
+    PlantInstanceHistoryEntity(
+        id = id,
+        plant_instance_id = plantInstanceId,
+        valid_from = validFrom,
+        valid_to = validTo,
+        recorded_at = recordedAt,
+        growing_space_id = growingSpaceId,
+        spatial_object_id = spatialObjectId,
+        geometry_type = geometry?.geometryType,
+        geometry_data = geometry?.let { GeometryGeoJson.encode(it) },
+        reason = reason,
+    )

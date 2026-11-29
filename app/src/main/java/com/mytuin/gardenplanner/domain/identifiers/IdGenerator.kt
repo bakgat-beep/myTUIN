@@ -58,4 +58,10 @@ interface IdGenerator {
     fun newExperimentId(): String
 
     fun newInboxItemId(): String
+
+    fun newPlantId(): String
+
+    fun newPlantAliasId(): String
+
+    fun newCultivarId(): String
 }

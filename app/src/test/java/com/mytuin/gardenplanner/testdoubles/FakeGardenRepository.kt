@@ -78,6 +78,33 @@ class FakeGardenRepository : GardenRepository {
             }
     }
 
+    override suspend fun updateDetails(
+        id: String,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ) {
+        if (store.value.none { it.id == id }) {
+            throw NotFoundError("Garden", id)
+        }
+        store.value =
+            store.value.map { garden ->
+                if (garden.id == id) {
+                    garden.copy(name = name, description = description, updatedAt = updatedAt)
+                } else {
+                    garden
+                }
+            }
+    }
+
+    override suspend fun updateStatus(
+        id: String,
+        status: RecordStatus,
+        updatedAt: Long,
+    ) {
+        applyStatus(id, status, updatedAt)
+    }
+
     override suspend fun archive(
         id: String,
         archivedAt: Long,

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.model.plant
 
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
@@ -52,4 +53,11 @@ data class Plant(
     val containerSuitable: Boolean?,
     val fertilityRequirement: FertilityRequirement?,
     val toxicity: Toxicity?,
+    val dataOrigin: DataOrigin = DataOrigin.BUILT_IN,
+    val packId: String? = null,
+    val packVersion: String? = null,
 )
+
+private const val EXAMPLE_PLANT_ID_PREFIX = "plant_example_"
+
+fun Plant.isCatalogVisible(): Boolean = !id.startsWith(EXAMPLE_PLANT_ID_PREFIX)

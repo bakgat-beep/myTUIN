@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceFields
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -26,6 +28,7 @@ class EditGrowingSpaceViewModel
         observeGrowingSpace: ObserveGrowingSpace,
         private val updateGrowingSpaceFields: UpdateGrowingSpaceFields,
         private val updateGrowingSpaceGeometry: UpdateGrowingSpaceGeometry,
+        displayPreferencesRepository: DisplayPreferencesRepository,
     ) : ViewModel() {
         private val growingSpaceId: String =
             checkNotNull(savedStateHandle[Routes.EDIT_GROWING_SPACE_ARG_ID]) {
@@ -37,14 +40,18 @@ class EditGrowingSpaceViewModel
 
         init {
             viewModelScope.launch {
-                observeGrowingSpace(growingSpaceId)
+                combine(
+                    observeGrowingSpace(growingSpaceId),
+                    displayPreferencesRepository.preferences,
+                ) { space, prefs -> space to prefs.unitSystem }
                     .catch { e ->
                         Log.w(TAG, "Failed to observe growing space $growingSpaceId", e)
                         _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { space ->
+                    }.collect { (space, unitSystem) ->
                         _uiState.update {
                             it.copy(
                                 space = space,
+                                unitSystem = unitSystem,
                                 isLoading = false,
                                 loadError = space == null,
                             )

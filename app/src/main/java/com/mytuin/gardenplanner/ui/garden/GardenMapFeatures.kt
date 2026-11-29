@@ -22,6 +22,45 @@ import org.maplibre.geojson.Polygon
  * alongside GardenMapStyle.
  */
 object GardenMapFeatures {
+    private const val GRID_PADDING_METRES = 10.0
+    private const val COARSE_GRID_THRESHOLD = 60
+    private const val COARSE_GRID_STEP = 5
+    private const val FINE_GRID_STEP = 1
+
+    fun grid(
+        viewport: MapViewport,
+        origin: Wgs84,
+    ): FeatureCollection {
+        val minX = kotlin.math.floor(viewport.minX - GRID_PADDING_METRES).toInt()
+        val maxX = kotlin.math.ceil(viewport.maxX + GRID_PADDING_METRES).toInt()
+        val minY = kotlin.math.floor(viewport.minY - GRID_PADDING_METRES).toInt()
+        val maxY = kotlin.math.ceil(viewport.maxY + GRID_PADDING_METRES).toInt()
+        val step =
+            if ((maxX - minX) > COARSE_GRID_THRESHOLD || (maxY - minY) > COARSE_GRID_THRESHOLD) {
+                COARSE_GRID_STEP
+            } else {
+                FINE_GRID_STEP
+            }
+        val features = mutableListOf<Feature>()
+        var x = minX
+        while (x <= maxX) {
+            features +=
+                Feature.fromGeometry(
+                    line(listOf(Coordinate(x.toDouble(), minY.toDouble()), Coordinate(x.toDouble(), maxY.toDouble())), origin),
+                )
+            x += step
+        }
+        var y = minY
+        while (y <= maxY) {
+            features +=
+                Feature.fromGeometry(
+                    line(listOf(Coordinate(minX.toDouble(), y.toDouble()), Coordinate(maxX.toDouble(), y.toDouble())), origin),
+                )
+            y += step
+        }
+        return FeatureCollection.fromFeatures(features)
+    }
+
     fun areas(
         shapes: List<MapShape>,
         origin: Wgs84,
@@ -37,6 +76,11 @@ object GardenMapFeatures {
         origin: Wgs84,
     ): FeatureCollection = collection(shapes.filter { it.kind is MapShapeKind.GrowingSpace }, origin)
 
+    fun plants(
+        shapes: List<MapShape>,
+        origin: Wgs84,
+    ): FeatureCollection = collection(shapes.filter { it.kind is MapShapeKind.Plant }, origin)
+
     private fun collection(
         shapes: List<MapShape>,
         origin: Wgs84,
@@ -50,6 +94,13 @@ object GardenMapFeatures {
         origin: Wgs84,
     ): Feature? {
         val style = MapShapeStyle.forKind(shape.kind)
+        val label =
+            when (val k = shape.kind) {
+                is MapShapeKind.GrowingSpace -> k.name
+                is MapShapeKind.SpatialObject -> k.name
+                is MapShapeKind.Plant -> k.plantName
+                MapShapeKind.Area -> ""
+            }
         val geometry =
             when (val g = shape.geometry) {
                 is Geometry.Point -> point(g.at, origin)
@@ -60,10 +111,20 @@ object GardenMapFeatures {
             .fromGeometry(geometry)
             .apply {
                 addStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID, shape.id)
+                addStringProperty(MapLibreStyleConstants.PROP_LABEL, label)
                 addStringProperty(MapLibreStyleConstants.PROP_FILL_COLOR, style.fillColor)
                 addNumberProperty(MapLibreStyleConstants.PROP_FILL_OPACITY, style.fillOpacity.toDouble())
                 addStringProperty(MapLibreStyleConstants.PROP_STROKE_COLOR, style.strokeColor)
                 addNumberProperty(MapLibreStyleConstants.PROP_STROKE_WIDTH, style.strokeWidth.toDouble())
+                val plantKind = shape.kind as? MapShapeKind.Plant
+                if (plantKind != null) {
+                    val iconId =
+                        com.mytuin.gardenplanner.ui.components.PlantIconResolver.mapLibreImageId(
+                            kind = plantKind.iconKind(),
+                            isPlanned = plantKind.isPlanned,
+                        )
+                    addStringProperty(MapLibreStyleConstants.PROP_ICON_ID, iconId)
+                }
             }
     }
 

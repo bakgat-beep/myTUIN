@@ -14,6 +14,10 @@ data class DisplayPreferences(
     val themeMode: ThemeMode,
     val unitSystem: UnitSystem,
     val languageCode: String,
+    val mutedInboxCategories: Set<String> = emptySet(),
+    val mutedInboxSpaceIds: Set<String> = emptySet(),
+    val dismissedSoilTestingPrompt: Boolean = false,
+    val includeExperimentalRules: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_LANGUAGE_CODE: String = "en"

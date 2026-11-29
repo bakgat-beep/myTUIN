@@ -90,6 +90,13 @@ class FakeActivityRepository : ActivityRepository {
         store.value = store.value + activity
     }
 
+    override suspend fun update(activity: Activity) {
+        if (store.value.none { it.id == activity.id }) {
+            throw NotFoundError("Activity", activity.id)
+        }
+        store.value = store.value.map { if (it.id == activity.id) activity else it }
+    }
+
     override suspend fun archive(
         id: String,
         archivedAt: Long,

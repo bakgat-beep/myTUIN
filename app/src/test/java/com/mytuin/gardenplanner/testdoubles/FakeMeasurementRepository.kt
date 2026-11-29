@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.testdoubles
 
+import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,13 @@ class FakeMeasurementRepository : MeasurementRepository {
 
     override suspend fun insert(measurement: Measurement) {
         store.value = store.value + measurement
+    }
+
+    override suspend fun update(measurement: Measurement) {
+        if (store.value.none { it.id == measurement.id }) {
+            throw NotFoundError("Measurement", measurement.id)
+        }
+        store.value = store.value.map { if (it.id == measurement.id) measurement else it }
     }
 
     fun snapshot(): List<Measurement> = store.value

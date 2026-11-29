@@ -105,6 +105,33 @@ class ObservationRepositoryImpl
             }
         }
 
+        override suspend fun update(observation: Observation) {
+            db.withTransaction {
+                requireGardenExists(observation.gardenId)
+                observation.areaId?.let { requireAreaExists(it) }
+                observation.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+                observation.spatialObjectId?.let { requireSpatialObjectExists(it) }
+                observation.plantInstanceId?.let { requirePlantInstanceExists(it) }
+
+                val rows = observationDao.update(observation.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Observation", observation.id)
+                }
+                val linkedActivity = activityDao.getById(observation.activityId)
+                if (linkedActivity != null) {
+                    activityDao.update(
+                        linkedActivity.copy(
+                            occurred_at = observation.observedAt,
+                            area_id = observation.areaId,
+                            growing_space_id = observation.growingSpaceId,
+                            spatial_object_id = observation.spatialObjectId,
+                            plant_instance_id = observation.plantInstanceId,
+                        ),
+                    )
+                }
+            }
+        }
+
         override suspend fun archive(
             id: String,
             archivedAt: Long,

@@ -35,6 +35,12 @@ interface SpatialObjectRepository {
         reason: String?,
     )
 
+    suspend fun revertGeometryWithoutHistory(
+        id: String,
+        geometry: Geometry,
+        updatedAt: Long,
+    )
+
     suspend fun archive(
         id: String,
         archivedAt: Long,

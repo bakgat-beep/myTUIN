@@ -32,3 +32,15 @@ private fun requiredHistoryGeometry(
         "Stored geometry_type '$type' does not match GeoJSON type '${geometry.geometryType}'"
     }
 }
+
+fun SpatialObjectHistory.toEntity(): SpatialObjectHistoryEntity =
+    SpatialObjectHistoryEntity(
+        id = id,
+        spatial_object_id = spatialObjectId,
+        geometry_type = geometry.geometryType,
+        geometry_data = GeometryGeoJson.encode(geometry),
+        valid_from = validFrom,
+        valid_to = validTo,
+        recorded_at = recordedAt,
+        reason = reason,
+    )

@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 
 /**
@@ -20,12 +21,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
  * Foreign key to Plant is RESTRICT (A6). Index on plant_id is
  * required for the FK lookup path and for "list cultivars of this
  * plant" queries (A15; V1_DATABASE_SCHEMA §68).
- *
- * Cultivar-specific knowledge (maturity, frost sensitivity, etc.) is
- * intentionally not modelled here. PLANT_VOCABULARIES §26 requires
- * cultivar-specific values to be stored at cultivar level rather
- * than copied into the general plant record, but the mechanism for
- * that storage belongs to a later knowledge step, not to this entity.
  */
 @Entity(
     tableName = "cultivar",
@@ -52,4 +47,6 @@ data class CultivarEntity(
     val status: RecordStatus,
     val description: String? = null,
     val notes: String? = null,
+    val data_origin: DataOrigin? = null,
+    val pack_id: String? = null,
 )

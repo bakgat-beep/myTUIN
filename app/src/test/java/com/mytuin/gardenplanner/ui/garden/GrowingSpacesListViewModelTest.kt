@@ -3,9 +3,13 @@ package com.mytuin.gardenplanner.ui.garden
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +43,12 @@ class GrowingSpacesListViewModelTest {
 
     private fun buildViewModel(): GrowingSpacesListViewModel {
         val handle = SavedStateHandle(mapOf(Routes.GROWING_SPACES_ARG_GARDEN_ID to gardenId))
-        return GrowingSpacesListViewModel(handle, ObserveGrowingSpacesInGarden(repository))
+        return GrowingSpacesListViewModel(
+            savedStateHandle = handle,
+            observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(repository),
+            observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+            displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+        )
     }
 
     @Test

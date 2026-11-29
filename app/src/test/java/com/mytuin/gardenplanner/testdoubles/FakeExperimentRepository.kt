@@ -45,6 +45,24 @@ class FakeExperimentRepository : ExperimentRepository {
             }
     }
 
+    override suspend fun updateNotes(
+        id: String,
+        notes: String?,
+        updatedAt: Long,
+    ) {
+        if (experiments.value.none { it.id == id }) {
+            throw NotFoundError("Experiment", id)
+        }
+        experiments.value =
+            experiments.value.map { row ->
+                if (row.id == id) {
+                    row.copy(notes = notes, updatedAt = updatedAt)
+                } else {
+                    row
+                }
+            }
+    }
+
     override fun observeLinksForExperiment(experimentId: String): Flow<List<ExperimentLink>> =
         links.map { rows -> rows.filter { it.experimentId == experimentId } }
 

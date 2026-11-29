@@ -41,6 +41,7 @@ class CreatePlan
                     unit = input.unit,
                     priority = input.priority,
                     notes = input.notes,
+                    recurrence = input.recurrence,
                 )
             repository.insert(plan)
             return plan.id

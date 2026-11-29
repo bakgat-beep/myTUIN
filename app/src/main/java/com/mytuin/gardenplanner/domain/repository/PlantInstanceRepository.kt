@@ -2,6 +2,8 @@ package com.mytuin.gardenplanner.domain.repository
 
 import com.mytuin.gardenplanner.domain.model.garden.NewPlantInstanceLocation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -31,11 +33,23 @@ interface PlantInstanceRepository {
 
     suspend fun insert(plantInstance: PlantInstance)
 
+    suspend fun updateDetails(
+        id: String,
+        details: PlantInstanceDetailsUpdate,
+        updatedAt: Long,
+    )
+
     suspend fun updateLocation(
         id: String,
         location: NewPlantInstanceLocation,
         effectiveAt: Long,
         reason: String?,
+    )
+
+    suspend fun updateLifecycle(
+        id: String,
+        lifecycle: PlantInstanceLifecycle,
+        updatedAt: Long,
     )
 
     suspend fun archive(

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.model.plant
 
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 
 /**
@@ -7,9 +8,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
  *
  * V1_DATABASE_SCHEMA.md §18. DATA_MODEL.md §14.
  *
- * A Cultivar belongs to exactly one Plant. Cultivar-specific knowledge
- * (maturity, frost sensitivity, etc.) is not modelled here — see the
- * entity-level comment in CultivarEntity for the deferral rationale.
+ * A Cultivar belongs to exactly one Plant. Cultivar-specific trait
+ * overrides are stored separately in [CultivarTraitOverride] rather
+ * than duplicating species defaults.
  */
 data class Cultivar(
     val id: String,
@@ -20,4 +21,6 @@ data class Cultivar(
     val status: RecordStatus,
     val createdAt: Long,
     val updatedAt: Long,
+    val dataOrigin: DataOrigin = DataOrigin.BUILT_IN,
+    val packId: String? = null,
 )

@@ -14,4 +14,10 @@ interface PlantSourceDao {
 
     @Query("SELECT * FROM plant_source WHERE plant_id = :plantId")
     fun observeForPlant(plantId: String): Flow<List<PlantSourceEntity>>
+
+    @Query("SELECT * FROM plant_source")
+    suspend fun getAll(): List<PlantSourceEntity>
+
+    @Query("DELETE FROM plant_source WHERE plant_id = :plantId")
+    suspend fun deleteForPlant(plantId: String)
 }

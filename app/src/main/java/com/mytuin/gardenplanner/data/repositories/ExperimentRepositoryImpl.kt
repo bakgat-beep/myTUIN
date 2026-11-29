@@ -59,6 +59,17 @@ class ExperimentRepositoryImpl
             }
         }
 
+        override suspend fun updateNotes(
+            id: String,
+            notes: String?,
+            updatedAt: Long,
+        ) {
+            val rows = experimentDao.updateNotes(id, notes, updatedAt)
+            if (rows == 0) {
+                throw NotFoundError("Experiment", id)
+            }
+        }
+
         override fun observeLinksForExperiment(experimentId: String): Flow<List<ExperimentLink>> =
             experimentLinkDao
                 .observeForExperiment(experimentId)

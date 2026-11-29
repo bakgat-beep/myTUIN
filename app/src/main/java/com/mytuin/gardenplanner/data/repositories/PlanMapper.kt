@@ -20,6 +20,7 @@ fun PlanEntity.toDomain(): Plan =
         unit = unit,
         priority = priority,
         notes = notes,
+        recurrence = recurrence,
     )
 
 fun Plan.toEntity(): PlanEntity =
@@ -39,6 +40,7 @@ fun Plan.toEntity(): PlanEntity =
         unit = unit,
         priority = priority,
         notes = notes,
+        recurrence = recurrence,
     )
 
 fun PlanTargetEntity.toDomain(): PlanTarget =

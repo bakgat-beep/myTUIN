@@ -27,5 +27,20 @@ class FakePlantInstanceHistoryRepository : PlantInstanceHistoryRepository {
                 it.validTo > atMillis
         }
 
+    override suspend fun getHistoryById(id: String): PlantInstanceHistory? = store.value.firstOrNull { it.id == id }
+
+    override suspend fun getHistoryForSpace(growingSpaceId: String): List<PlantInstanceHistory> =
+        store.value
+            .filter { it.growingSpaceId == growingSpaceId }
+            .sortedByDescending { it.validFrom }
+
+    override suspend fun insert(history: PlantInstanceHistory) {
+        store.value = store.value + history
+    }
+
+    fun seed(rows: List<PlantInstanceHistory>) {
+        store.value = rows
+    }
+
     fun snapshot(): List<PlantInstanceHistory> = store.value
 }

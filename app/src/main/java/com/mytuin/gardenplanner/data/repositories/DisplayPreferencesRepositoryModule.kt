@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.data.repositories
 
+import com.mytuin.gardenplanner.domain.repository.ActiveGardenRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import dagger.Binds
 import dagger.Module
@@ -13,4 +14,8 @@ abstract class DisplayPreferencesRepositoryModule {
     @Binds
     @Singleton
     abstract fun bindDisplayPreferencesRepository(impl: DisplayPreferencesRepositoryImpl): DisplayPreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindActiveGardenRepository(impl: ActiveGardenRepositoryImpl): ActiveGardenRepository
 }

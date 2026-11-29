@@ -1,0 +1,95 @@
+package com.mytuin.gardenplanner.ui.plants
+
+import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
+import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.domain.vocabulary.SupportRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
+import com.mytuin.gardenplanner.domain.vocabulary.ToxicPart
+import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
+import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+
+data class EditableRelationshipItem(
+    val relatedPlantId: String,
+    val relatedPlantName: String,
+    val relationshipType: PlantRelationshipType,
+    val reason: String = "",
+)
+
+data class EditableProblemItem(
+    val existingProblemId: String? = null,
+    val title: String,
+    val category: ProblemCategory = ProblemCategory.PEST,
+    val relationshipType: PlantProblemRelationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+    val severity: ProblemSeverity = ProblemSeverity.MODERATE,
+    val preventionNotes: String = "",
+)
+
+data class EditableSourceItem(
+    val existingSourceId: String? = null,
+    val title: String,
+    val authorOrOrganisation: String = "",
+    val sourceType: SourceType = SourceType.USER,
+    val sourceRelationship: SourceRelationship = SourceRelationship.DIRECT,
+    val url: String = "",
+)
+
+data class PlantEditorUiState(
+    val isLoading: Boolean = false,
+    val isSaving: Boolean = false,
+    val isBuiltInCopy: Boolean = false,
+    val builtInSaveMode: BuiltInSaveMode = BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+    val isEditingExisting: Boolean = false,
+    val plantId: String? = null,
+    val activeGardenId: String? = null,
+    val canonicalName: String = "",
+    val scientificName: String = "",
+    val family: String = "",
+    val aliasesText: String = "",
+    val description: String = "",
+    val lightRequirement: LightRequirement? = null,
+    val lifecycle: PlantLifecycle? = null,
+    val temperatureClass: TemperatureClass? = null,
+    val frostSensitivity: FrostSensitivity? = null,
+    val containerSuitable: Boolean? = null,
+    val growthRate: GrowthRate? = null,
+    val supportRequirement: SupportRequirement? = null,
+    val waterRequirement: WaterRequirement? = null,
+    val toxicity: Toxicity? = null,
+    val selectedToxicParts: Set<ToxicPart> = emptySet(),
+    val selectedHabits: Set<GrowthHabit> = emptySet(),
+    val selectedRotationGroupId: String? = null,
+    val availableRotationGroups: List<RotationGroup> = emptyList(),
+    val availableRelatedPlants: List<Plant> = emptyList(),
+    val spacingCm: String = "",
+    val matureHeightCm: String = "",
+    val daysToMaturityMin: String = "",
+    val daysToMaturityMax: String = "",
+    val preferredPhMin: String = "",
+    val preferredPhMax: String = "",
+    val temperatureMinC: String = "",
+    val temperatureMaxC: String = "",
+    val sowingStartMonth: String = "",
+    val sowingEndMonth: String = "",
+    val harvestStartMonth: String = "",
+    val harvestEndMonth: String = "",
+    val safetyNotes: String = "",
+    val careNotes: String = "",
+    val culinaryNotes: String = "",
+    val relationships: List<EditableRelationshipItem> = emptyList(),
+    val problemLinks: List<EditableProblemItem> = emptyList(),
+    val sourceAttributions: List<EditableSourceItem> = emptyList(),
+    val hasUnsavedChanges: Boolean = false,
+    val errorMessage: String? = null,
+)

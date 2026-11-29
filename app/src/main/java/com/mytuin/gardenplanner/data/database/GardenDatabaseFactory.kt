@@ -37,7 +37,8 @@ object GardenDatabaseFactory {
                 context.applicationContext,
                 GardenDatabase::class.java,
                 name,
-            ).addCallback(foreignKeysCallback)
+            ).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .addCallback(foreignKeysCallback)
             .addCallback(SeedCallback)
             .addMigrations(Migrations.MIGRATION_19_20)
             .build()

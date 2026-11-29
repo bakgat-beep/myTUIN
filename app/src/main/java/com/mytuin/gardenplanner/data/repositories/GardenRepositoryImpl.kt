@@ -53,6 +53,35 @@ class GardenRepositoryImpl
             }
         }
 
+        override suspend fun updateDetails(
+            id: String,
+            name: String,
+            description: String?,
+            updatedAt: Long,
+        ) {
+            val rows =
+                gardenDao.updateDetails(
+                    id = id,
+                    name = name,
+                    description = description,
+                    updatedAt = updatedAt,
+                )
+            if (rows == 0) {
+                throw NotFoundError("Garden", id)
+            }
+        }
+
+        override suspend fun updateStatus(
+            id: String,
+            status: RecordStatus,
+            updatedAt: Long,
+        ) {
+            val rows = gardenDao.updateStatus(id, status, updatedAt)
+            if (rows == 0) {
+                throw NotFoundError("Garden", id)
+            }
+        }
+
         override suspend fun archive(
             id: String,
             archivedAt: Long,

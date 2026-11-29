@@ -6,28 +6,51 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.NewArea
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
-import com.mytuin.gardenplanner.domain.model.location.Country
 import com.mytuin.gardenplanner.domain.repository.CountryRepository
+import com.mytuin.gardenplanner.domain.repository.GardenRepository
+import com.mytuin.gardenplanner.domain.time.Clock
+import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
+import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.CreateArea
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
+import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGardenLocation
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Suppress("LongParameterList", "TooManyFunctions")
 @HiltViewModel
 class GardenDetailViewModel
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
         observeGarden: ObserveGarden,
+        observeActiveGarden: ObserveActiveGarden,
+        observeAreasInGarden: ObserveAreasInGarden,
+        private val setActiveGarden: SetActiveGarden,
+        private val archiveGarden: ArchiveGarden,
         private val updateGardenLocation: UpdateGardenLocation,
+        private val gardenRepository: GardenRepository,
+        private val createAreaUseCase: CreateArea,
+        private val archiveAreaUseCase: ArchiveArea,
+        private val restoreAreaUseCase: RestoreArea,
+        private val clock: Clock,
         countryRepository: CountryRepository,
     ) : ViewModel() {
         private val gardenId: String =
@@ -41,30 +64,41 @@ class GardenDetailViewModel
         private var priorLocation: NewGardenLocation? = null
 
         init {
-            viewModelScope.launch {
-                observeGarden(gardenId)
-                    .catch { e ->
-                        Log.w(TAG, "Failed to observe garden $gardenId", e)
-                        _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { garden ->
-                        _uiState.update {
-                            it.copy(
-                                garden = garden,
-                                isLoading = false,
-                                loadError = garden == null,
-                            )
-                        }
+            val countriesDeferred =
+                viewModelScope.async {
+                    try {
+                        countryRepository.getCountries()
+                    } catch (e: DomainError) {
+                        Log.w(TAG, "Failed to load countries", e)
+                        emptyList()
+                    } catch (e: java.io.IOException) {
+                        Log.w(TAG, "Failed to load countries", e)
+                        emptyList()
                     }
-            }
+                }
 
             viewModelScope.launch {
-                try {
-                    val countries: List<Country> = countryRepository.getCountries()
-                    _uiState.update { it.copy(countries = countries) }
-                } catch (e: DomainError) {
-                    Log.w(TAG, "Failed to load countries", e)
-                } catch (e: java.io.IOException) {
-                    Log.w(TAG, "Failed to load countries", e)
+                combine(
+                    observeGarden(gardenId),
+                    observeActiveGarden(),
+                    observeAreasInGarden(gardenId),
+                ) { garden, activeGarden, areas ->
+                    Triple(garden, activeGarden?.id == gardenId, areas)
+                }.catch { e ->
+                    Log.w(TAG, "Failed to observe garden $gardenId", e)
+                    _uiState.update { it.copy(isLoading = false, loadError = true) }
+                }.collect { (garden, isActive, areas) ->
+                    val countries = countriesDeferred.await()
+                    _uiState.update {
+                        it.copy(
+                            garden = garden,
+                            areas = areas,
+                            isActiveGarden = isActive,
+                            countries = countries,
+                            isLoading = false,
+                            loadError = garden == null,
+                        )
+                    }
                 }
             }
         }
@@ -91,6 +125,111 @@ class GardenDetailViewModel
             }
         }
 
+        fun openEditDetailsDialog() {
+            _uiState.update { it.copy(showEditDetailsDialog = true, editDetailsError = null) }
+        }
+
+        fun closeEditDetailsDialog() {
+            _uiState.update { it.copy(showEditDetailsDialog = false, editDetailsError = null) }
+        }
+
+        fun saveGardenDetails(
+            name: String,
+            description: String?,
+        ) {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) {
+                _uiState.update { it.copy(editDetailsError = "Garden name cannot be empty") }
+                return
+            }
+            val cleanedDesc = description?.trim()?.ifEmpty { null }
+            viewModelScope.launch {
+                try {
+                    gardenRepository.updateDetails(
+                        id = gardenId,
+                        name = trimmed,
+                        description = cleanedDesc,
+                        updatedAt = clock.nowMillis(),
+                    )
+                    _uiState.update { it.copy(showEditDetailsDialog = false, editDetailsError = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to update garden details", e)
+                    _uiState.update { it.copy(editDetailsError = e.message ?: "Unable to update details") }
+                }
+            }
+        }
+
+        fun activateGarden() {
+            viewModelScope.launch {
+                try {
+                    gardenRepository.updateStatus(
+                        id = gardenId,
+                        status = RecordStatus.ACTIVE,
+                        updatedAt = clock.nowMillis(),
+                    )
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to activate garden $gardenId", e)
+                }
+            }
+        }
+
+        fun openAddAreaDialog() {
+            _uiState.update { it.copy(showAddAreaDialog = true, areaError = null) }
+        }
+
+        fun closeAddAreaDialog() {
+            _uiState.update { it.copy(showAddAreaDialog = false, areaError = null) }
+        }
+
+        fun createArea(
+            name: String,
+            areaType: AreaType,
+            description: String?,
+        ) {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) {
+                _uiState.update { it.copy(areaError = "Area name cannot be empty") }
+                return
+            }
+            val cleanedDesc = description?.trim()?.ifEmpty { null }
+            viewModelScope.launch {
+                try {
+                    createAreaUseCase(
+                        NewArea(
+                            gardenId = gardenId,
+                            name = trimmed,
+                            areaType = areaType,
+                            description = cleanedDesc,
+                        ),
+                    )
+                    _uiState.update { it.copy(showAddAreaDialog = false, areaError = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to create area", e)
+                    _uiState.update { it.copy(areaError = e.message ?: "Unable to create area") }
+                }
+            }
+        }
+
+        fun archiveArea(areaId: String) {
+            viewModelScope.launch {
+                try {
+                    archiveAreaUseCase(areaId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to archive area $areaId", e)
+                }
+            }
+        }
+
+        fun restoreArea(areaId: String) {
+            viewModelScope.launch {
+                try {
+                    restoreAreaUseCase(areaId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to restore area $areaId", e)
+                }
+            }
+        }
+
         fun saveLocation(newLocation: NewGardenLocation) {
             if (_uiState.value.isEditSaving) return
             val prior = priorLocation ?: return
@@ -110,6 +249,16 @@ class GardenDetailViewModel
                     _uiState.update {
                         it.copy(isEditSaving = false, editSaveError = true)
                     }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to update location", e)
+                    _uiState.update {
+                        it.copy(isEditSaving = false, editSaveError = true)
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update location", e)
+                    _uiState.update {
+                        it.copy(isEditSaving = false, editSaveError = true)
+                    }
                 }
             }
         }
@@ -118,12 +267,48 @@ class GardenDetailViewModel
             _uiState.update { it.copy(savedEvent = null) }
         }
 
+        fun setAsActive() {
+            viewModelScope.launch {
+                try {
+                    setActiveGarden(gardenId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to set garden $gardenId as active", e)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to set garden $gardenId as active", e)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to set garden $gardenId as active", e)
+                }
+            }
+        }
+
+        fun archive() {
+            viewModelScope.launch {
+                try {
+                    archiveGarden(gardenId)
+                    if (_uiState.value.isActiveGarden) {
+                        setActiveGarden(null)
+                    }
+                    _uiState.update { it.copy(isArchived = true, archiveError = false) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to archive garden $gardenId", e)
+                    _uiState.update { it.copy(archiveError = true) }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to archive garden $gardenId", e)
+                    _uiState.update { it.copy(archiveError = true) }
+                }
+            }
+        }
+
         fun undoLocation() {
             val event = _uiState.value.savedEvent ?: return
             viewModelScope.launch {
                 try {
                     updateGardenLocation(gardenId, event.priorLocation)
                 } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to undo location update", e)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to undo location update", e)
+                } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to undo location update", e)
                 }
             }

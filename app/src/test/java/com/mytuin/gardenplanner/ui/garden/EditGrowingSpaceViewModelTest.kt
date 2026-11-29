@@ -11,6 +11,7 @@ import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometr
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ class EditGrowingSpaceViewModelTest {
                     observeGrowingSpace = ObserveGrowingSpace(repository),
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             advanceUntilIdle()
         }
@@ -78,6 +80,7 @@ class EditGrowingSpaceViewModelTest {
                     observeGrowingSpace = ObserveGrowingSpace(repository),
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             advanceUntilIdle()
 

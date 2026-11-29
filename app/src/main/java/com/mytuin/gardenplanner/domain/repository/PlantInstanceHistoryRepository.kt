@@ -24,4 +24,10 @@ interface PlantInstanceHistoryRepository {
         plantInstanceId: String,
         atMillis: Long,
     ): PlantInstanceHistory?
+
+    suspend fun getHistoryById(id: String): PlantInstanceHistory?
+
+    suspend fun getHistoryForSpace(growingSpaceId: String): List<PlantInstanceHistory>
+
+    suspend fun insert(history: PlantInstanceHistory)
 }

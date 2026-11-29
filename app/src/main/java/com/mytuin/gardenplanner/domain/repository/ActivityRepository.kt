@@ -36,6 +36,8 @@ interface ActivityRepository {
 
     suspend fun insert(activity: Activity)
 
+    suspend fun update(activity: Activity)
+
     suspend fun archive(
         id: String,
         archivedAt: Long,

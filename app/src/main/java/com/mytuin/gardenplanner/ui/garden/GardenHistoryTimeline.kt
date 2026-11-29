@@ -1,40 +1,24 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceHistory
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Immutable timeline of garden history (Step 9i).
+ * Immutable timeline of garden history (Step 9i + V1 planting history).
  *
  * Pure logic. No Android, no Compose, no MapLibre. Consumes domain
- * history rows and produces MapShape values at a requested instant.
- *
- * The reconstruction rule:
- *   - Before an entity's createdAt, it does not exist → not rendered.
- *   - If a history row covers [createdAt, now], its geometry is what
- *     the entity looked like at that instant.
- *   - If no history row covers (i.e., the entity was never edited
- *     after the queried instant), the current geometry is correct.
- *
- * The current geometry is never written to history (DEC-041: history
- * captures the PRIOR state). The fallback to current is therefore
- * not a hack; it is the correct answer when no subsequent edit
- * exists.
- *
- * minTime = earliest createdAt across all entities
- * maxTime = "now" captured at build time
- *
- * shapesAt does NOT clamp t. The caller (GardenMapHistoryViewModel)
- * is responsible for clamping to [minTime, maxTime]; the timeline's
- * contract is the simpler "shapes that existed at t", which means
- * shapesAt(minTime - 1) correctly returns nothing because no entity
- * existed before minTime.
- *
- * viewport is the union of every geometry across all time, precomputed
- * so scrubbing does not jiggle the camera.
+ * history rows and planting windows to produce MapShape values and
+ * active plantings at a requested instant.
  */
 class GardenHistoryTimeline private constructor(
     val minTime: Long,
@@ -43,24 +27,117 @@ class GardenHistoryTimeline private constructor(
     val viewport: MapViewport,
     private val spaceSnapshots: List<GrowingSpaceHistorySnapshot>,
     private val objectSnapshots: List<SpatialObjectHistorySnapshot>,
+    private val plantingSnapshots: List<PlantingHistorySnapshot>,
 ) {
+    val yearMilestones: List<Pair<Int, Long>> = buildYearMilestones(minTime, maxTime)
+
+    private val spaceNamesById: Map<String, String> =
+        spaceSnapshots.associate { it.id to it.name }.filterValues { it.isNotBlank() }
+
     /**
-     * The shapes that existed at [t], without clamping.
-     * Entities that did not yet exist at [t] are omitted.
+     * The shapes (including historical plant pins) that existed at [t], without clamping.
      */
     fun shapesAt(t: Long): List<MapShape> {
         val result = mutableListOf<MapShape>()
+        val spaceGeometryById = mutableMapOf<String, Geometry>()
         spaceSnapshots.forEach { snapshot ->
             if (t < snapshot.createdAt) return@forEach
             val geometry = spaceGeometryAt(snapshot, t) ?: return@forEach
-            result += MapShape(snapshot.id, MapShapeKind.GrowingSpace(snapshot.type), geometry)
+            spaceGeometryById[snapshot.id] = geometry
+            result +=
+                MapShape(
+                    id = snapshot.id,
+                    kind = MapShapeKind.GrowingSpace(snapshot.type, name = snapshot.name),
+                    geometry = geometry,
+                )
         }
         objectSnapshots.forEach { snapshot ->
             if (t < snapshot.createdAt) return@forEach
             val geometry = objectGeometryAt(snapshot, t)
-            result += MapShape(snapshot.id, MapShapeKind.SpatialObject(snapshot.type), geometry)
+            result +=
+                MapShape(
+                    id = snapshot.id,
+                    kind = MapShapeKind.SpatialObject(snapshot.type, name = snapshot.name),
+                    geometry = geometry,
+                )
         }
+        result += plantShapesAt(t, spaceGeometryById)
         return result
+    }
+
+    /**
+     * Plantings that were planned or growing at instant [t].
+     */
+    fun plantingsAt(t: Long): List<HistoricalPlantingEntry> =
+        plantingSnapshots
+            .filter { p -> isPlantingActiveAt(p, t) }
+            .map { p ->
+                val resolvedSpaceId = plantingSpaceIdAt(p, t)
+                val resolvedSpaceName = resolvedSpaceId?.let { spaceNamesById[it] } ?: p.currentSpaceName
+                HistoricalPlantingEntry(
+                    id = p.id,
+                    plantName = p.plantName,
+                    cultivarName = p.cultivarName,
+                    growingSpaceId = resolvedSpaceId,
+                    growingSpaceName = resolvedSpaceName,
+                    isPlanned = p.isPlanned,
+                    lifecycle = p.lifecycle,
+                    dateSummary = p.dateSummary,
+                )
+            }
+
+    private fun plantShapesAt(
+        t: Long,
+        spaceGeometryById: Map<String, Geometry>,
+    ): List<MapShape> {
+        val indexInSpace = mutableMapOf<String, Int>()
+        return plantingSnapshots
+            .filter { isPlantingActiveAt(it, t) }
+            .mapNotNull { p ->
+                val spaceId = plantingSpaceIdAt(p, t)
+                val geom =
+                    plantingGeometryAt(p, t)
+                        ?: spaceId?.let { id ->
+                            val idx = indexInSpace.getOrPut(id) { 0 }
+                            indexInSpace[id] = idx + 1
+                            spaceGeometryById[id]?.let { spaceGeom -> markerInSpaceGeometry(spaceGeom, idx) }
+                        }
+                        ?: return@mapNotNull null
+                MapShape(
+                    id = "hist_plant_${p.id}",
+                    kind =
+                        MapShapeKind.Plant(
+                            plantName = p.plantName,
+                            isPlanned = p.isPlanned,
+                            growingSpaceId = spaceId,
+                            plantId = p.plantId,
+                            canonicalPlantName = p.canonicalPlantName,
+                            plantFamily = p.plantFamily,
+                        ),
+                    geometry = geom,
+                )
+            }
+    }
+
+    private fun isPlantingActiveAt(
+        p: PlantingHistorySnapshot,
+        t: Long,
+    ): Boolean = t >= p.activeFromMillis && (p.activeUntilMillis == null || t <= p.activeUntilMillis)
+
+    private fun plantingSpaceIdAt(
+        p: PlantingHistorySnapshot,
+        t: Long,
+    ): String? {
+        val row = p.locationHistory.firstOrNull { t >= it.validFrom && t < it.validTo }
+        return if (row != null) row.growingSpaceId else p.currentSpaceId
+    }
+
+    private fun plantingGeometryAt(
+        p: PlantingHistorySnapshot,
+        t: Long,
+    ): Geometry? {
+        val row = p.locationHistory.firstOrNull { t >= it.validFrom && t < it.validTo }
+        return if (row != null) row.geometry else p.currentGeometry
     }
 
     private fun spaceGeometryAt(
@@ -80,25 +157,31 @@ class GardenHistoryTimeline private constructor(
     }
 
     companion object {
+        private const val GOLDEN_ANGLE_RAD = 2.399963229728653
+        private const val PIN_SPIRAL_STEP_METRES = 0.22
+        private const val YEAR_MIDPOINT_MONTH = 6
+        private const val YEAR_MIDPOINT_DAY = 15
+
         /**
          * Returns null if no entity has ever had a geometry to render.
-         * In that case the caller should surface the "no shapes" empty
-         * state, not a timeline.
          */
         fun build(
             now: Long,
             spaces: List<GrowingSpaceHistorySnapshot>,
             objects: List<SpatialObjectHistorySnapshot>,
+            plantings: List<PlantingHistorySnapshot> = emptyList(),
         ): GardenHistoryTimeline? {
-            val allShapesAcrossTime = buildAllShapesAcrossTime(spaces, objects)
+            val allShapesAcrossTime = buildAllShapesAcrossTime(spaces, objects, plantings)
             if (allShapesAcrossTime.isEmpty()) return null
             val earliest =
-                (spaces.map { it.createdAt } + objects.map { it.createdAt }).minOrNull()
+                (spaces.map { it.createdAt } + objects.map { it.createdAt } + plantings.map { it.activeFromMillis })
+                    .minOrNull()
                     ?: return null
             val maxTime = maxOf(now, earliest)
             val hasHistory =
                 spaces.any { it.history.isNotEmpty() } ||
-                    objects.any { it.history.isNotEmpty() }
+                    objects.any { it.history.isNotEmpty() } ||
+                    plantings.isNotEmpty()
             return GardenHistoryTimeline(
                 minTime = earliest,
                 maxTime = maxTime,
@@ -106,28 +189,92 @@ class GardenHistoryTimeline private constructor(
                 viewport = MapViewport.union(allShapesAcrossTime),
                 spaceSnapshots = spaces,
                 objectSnapshots = objects,
+                plantingSnapshots = plantings,
             )
+        }
+
+        private fun buildYearMilestones(
+            minTime: Long,
+            maxTime: Long,
+        ): List<Pair<Int, Long>> {
+            val startYear = Instant.ofEpochMilli(minTime).atZone(ZoneOffset.UTC).year
+            val endYear = Instant.ofEpochMilli(maxTime).atZone(ZoneOffset.UTC).year
+            if (endYear <= startYear) return emptyList()
+            return (startYear..endYear).map { year ->
+                val midYearMillis =
+                    Instant
+                        .from(
+                            java.time.LocalDate
+                                .of(year, YEAR_MIDPOINT_MONTH, YEAR_MIDPOINT_DAY)
+                                .atStartOfDay(ZoneOffset.UTC),
+                        ).toEpochMilli()
+                        .coerceIn(minTime, maxTime)
+                year to midYearMillis
+            }
+        }
+
+        private fun markerInSpaceGeometry(
+            geometry: Geometry,
+            index: Int,
+        ): Geometry.Point? {
+            val center =
+                when (geometry) {
+                    is Geometry.Point -> geometry.at
+                    is Geometry.Polygon -> {
+                        val pts = if (geometry.ring.size > 1) geometry.ring.dropLast(1) else geometry.ring
+                        if (pts.isEmpty()) return null
+                        Coordinate(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
+                    }
+                    is Geometry.LineString -> {
+                        val pts = geometry.vertices
+                        if (pts.isEmpty()) return null
+                        Coordinate(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
+                    }
+                }
+            if (index == 0) return Geometry.Point(center)
+            val angle = index * GOLDEN_ANGLE_RAD
+            val radius = PIN_SPIRAL_STEP_METRES * kotlin.math.sqrt(index.toDouble())
+            return Geometry.Point(Coordinate(center.x + radius * cos(angle), center.y + radius * sin(angle)))
         }
 
         private fun buildAllShapesAcrossTime(
             spaces: List<GrowingSpaceHistorySnapshot>,
             objects: List<SpatialObjectHistorySnapshot>,
+            plantings: List<PlantingHistorySnapshot>,
         ): List<MapShape> {
             val result = mutableListOf<MapShape>()
             spaces.forEach { snapshot ->
                 snapshot.currentGeometry?.let {
-                    result += MapShape(snapshot.id, MapShapeKind.GrowingSpace(snapshot.type), it)
+                    result += MapShape(snapshot.id, MapShapeKind.GrowingSpace(snapshot.type, name = snapshot.name), it)
                 }
                 snapshot.history.forEach { row ->
                     row.geometry?.let {
-                        result += MapShape(snapshot.id, MapShapeKind.GrowingSpace(snapshot.type), it)
+                        result += MapShape(snapshot.id, MapShapeKind.GrowingSpace(snapshot.type, name = snapshot.name), it)
                     }
                 }
             }
             objects.forEach { snapshot ->
-                result += MapShape(snapshot.id, MapShapeKind.SpatialObject(snapshot.type), snapshot.currentGeometry)
+                result += MapShape(snapshot.id, MapShapeKind.SpatialObject(snapshot.type, name = snapshot.name), snapshot.currentGeometry)
                 snapshot.history.forEach { row ->
-                    result += MapShape(snapshot.id, MapShapeKind.SpatialObject(snapshot.type), row.geometry)
+                    result += MapShape(snapshot.id, MapShapeKind.SpatialObject(snapshot.type, name = snapshot.name), row.geometry)
+                }
+            }
+            plantings.forEach { p ->
+                p.currentGeometry?.let {
+                    result +=
+                        MapShape(
+                            id = "hist_plant_${p.id}",
+                            kind =
+                                MapShapeKind.Plant(
+                                    plantName = p.plantName,
+                                    isPlanned = p.isPlanned,
+                                    growingSpaceId = p.currentSpaceId,
+                                    plantId = p.plantId,
+                                    canonicalPlantName = p.canonicalPlantName,
+                                    plantFamily = p.plantFamily,
+                                ),
+                            geometry = it,
+                        )
                 }
             }
             return result
@@ -141,6 +288,7 @@ data class GrowingSpaceHistorySnapshot(
     val createdAt: Long,
     val currentGeometry: Geometry?,
     val history: List<GrowingSpaceHistory>,
+    val name: String = "",
 )
 
 data class SpatialObjectHistorySnapshot(
@@ -149,4 +297,34 @@ data class SpatialObjectHistorySnapshot(
     val createdAt: Long,
     val currentGeometry: Geometry,
     val history: List<SpatialObjectHistory>,
+    val name: String = "",
+)
+
+data class PlantingHistorySnapshot(
+    val id: String,
+    val plantName: String,
+    val cultivarName: String?,
+    val activeFromMillis: Long,
+    val activeUntilMillis: Long?,
+    val isPlanned: Boolean,
+    val currentSpaceId: String?,
+    val currentSpaceName: String?,
+    val currentGeometry: Geometry?,
+    val locationHistory: List<PlantInstanceHistory>,
+    val lifecycle: PlantInstanceLifecycle?,
+    val dateSummary: String?,
+    val plantId: String? = null,
+    val canonicalPlantName: String? = null,
+    val plantFamily: String? = null,
+)
+
+data class HistoricalPlantingEntry(
+    val id: String,
+    val plantName: String,
+    val cultivarName: String?,
+    val growingSpaceId: String?,
+    val growingSpaceName: String?,
+    val isPlanned: Boolean,
+    val lifecycle: PlantInstanceLifecycle?,
+    val dateSummary: String?,
 )

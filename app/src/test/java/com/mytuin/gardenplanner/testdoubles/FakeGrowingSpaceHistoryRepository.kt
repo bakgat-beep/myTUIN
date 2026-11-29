@@ -15,7 +15,7 @@ class FakeGrowingSpaceHistoryRepository : GrowingSpaceHistoryRepository {
         }
 
     override suspend fun getHistoryForSpace(growingSpaceId: String): List<GrowingSpaceHistory> =
-        store.value.filter { it.growingSpaceId == growingSpaceId }
+        store.value.filter { it.growingSpaceId == growingSpaceId }.sortedByDescending { it.validFrom }
 
     override suspend fun getHistoryAsOf(
         growingSpaceId: String,
@@ -26,6 +26,16 @@ class FakeGrowingSpaceHistoryRepository : GrowingSpaceHistoryRepository {
                 it.validFrom <= atMillis &&
                 it.validTo > atMillis
         }
+
+    override suspend fun getHistoryById(id: String): GrowingSpaceHistory? = store.value.firstOrNull { it.id == id }
+
+    override suspend fun insert(history: GrowingSpaceHistory) {
+        store.value = store.value + history
+    }
+
+    override suspend fun deleteById(id: String) {
+        store.value = store.value.filterNot { it.id == id }
+    }
 
     /** Visible-for-tests seeding hook. Mirrors FakeSpatialObjectHistoryRepository.seed. */
     fun seed(rows: List<GrowingSpaceHistory>) {

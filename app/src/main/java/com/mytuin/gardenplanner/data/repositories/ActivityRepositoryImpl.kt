@@ -108,6 +108,27 @@ class ActivityRepositoryImpl
             }
         }
 
+        override suspend fun update(activity: Activity) {
+            requireGardenExists(activity.gardenId)
+            activity.areaId?.let { requireAreaExists(it) }
+            activity.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+            activity.spatialObjectId?.let { requireSpatialObjectExists(it) }
+            activity.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            activity.planId?.let { requirePlanExists(it) }
+            try {
+                val rows = activityDao.update(activity.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Activity", activity.id)
+                }
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "activity",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
         override suspend fun archive(
             id: String,
             archivedAt: Long,

@@ -8,6 +8,7 @@ import com.mytuin.gardenplanner.data.dao.MeasurementDao
 import com.mytuin.gardenplanner.data.dao.PlantInstanceDao
 import com.mytuin.gardenplanner.data.dao.SourceDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectDao
+import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
@@ -54,6 +55,27 @@ class MeasurementRepositoryImpl
             measurement.sourceId?.let { requireSourceExists(it) }
             try {
                 measurementDao.insert(measurement.toEntity())
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "measurement",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
+        }
+
+        override suspend fun update(measurement: Measurement) {
+            requireGardenExists(measurement.gardenId)
+            measurement.areaId?.let { requireAreaExists(it) }
+            measurement.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+            measurement.spatialObjectId?.let { requireSpatialObjectExists(it) }
+            measurement.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            measurement.sourceId?.let { requireSourceExists(it) }
+            try {
+                val rows = measurementDao.update(measurement.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Measurement", measurement.id)
+                }
             } catch (e: SQLiteConstraintException) {
                 throw ValidationError(
                     field = "measurement",

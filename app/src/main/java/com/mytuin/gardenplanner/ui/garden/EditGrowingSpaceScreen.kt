@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -89,12 +90,14 @@ fun EditGrowingSpaceScreen(
                     saveError = uiState.saveError,
                     onSave = viewModel::save,
                     onCancel = onNavigateBack,
+                    unitSystem = uiState.unitSystem,
                     modifier = Modifier.padding(innerPadding),
                 )
         }
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 fun EditGrowingSpaceContent(
     space: GrowingSpace,
@@ -103,13 +106,15 @@ fun EditGrowingSpaceContent(
     onSave: (GrowingSpaceFormData) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
 ) {
-    val seed = GrowingSpaceFormSeed.fromSpace(space)
-    val formState = rememberGrowingSpaceFormState(seed)
+    val seed = GrowingSpaceFormSeed.fromSpace(space, unitSystem)
+    val formState = rememberGrowingSpaceFormState(seed, unitSystem = unitSystem)
 
     EditGrowingSpaceLayout(
         formState = formState,
         space = space,
+        unitSystem = unitSystem,
         isSaving = isSaving,
         saveError = saveError,
         onSave = onSave,
@@ -118,10 +123,12 @@ fun EditGrowingSpaceContent(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun EditGrowingSpaceLayout(
     formState: GrowingSpaceFormState,
     space: GrowingSpace,
+    unitSystem: UnitSystem,
     isSaving: Boolean,
     saveError: Boolean,
     onSave: (GrowingSpaceFormData) -> Unit,
@@ -130,7 +137,7 @@ private fun EditGrowingSpaceLayout(
 ) {
     val handleSave: () -> Unit = {
         formState.attempted = true
-        formState.toFormData()?.let(onSave)
+        formState.toFormData(unitSystem)?.let(onSave)
     }
 
     Column(
@@ -146,6 +153,7 @@ private fun EditGrowingSpaceLayout(
             enabled = !isSaving,
             mode = GrowingSpaceFormMode.EDIT,
             existingGeometryType = space.geometry?.geometryType,
+            unitSystem = unitSystem,
         )
         if (saveError) {
             Text(

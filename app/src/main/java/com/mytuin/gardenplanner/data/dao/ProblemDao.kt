@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Update
 import com.mytuin.gardenplanner.data.entities.ProblemEntity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
@@ -12,6 +13,9 @@ import kotlinx.coroutines.flow.Flow
 interface ProblemDao {
     @Insert
     suspend fun insert(problem: ProblemEntity)
+
+    @Update
+    suspend fun update(problem: ProblemEntity): Int
 
     @Query("SELECT * FROM problem WHERE id = :id")
     suspend fun getById(id: String): ProblemEntity?

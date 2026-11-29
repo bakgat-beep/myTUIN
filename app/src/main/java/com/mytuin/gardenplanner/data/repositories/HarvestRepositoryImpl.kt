@@ -102,6 +102,31 @@ class HarvestRepositoryImpl
             }
         }
 
+        override suspend fun update(harvest: Harvest) {
+            db.withTransaction {
+                requireGardenExists(harvest.gardenId)
+                harvest.plantInstanceId?.let { requirePlantInstanceExists(it) }
+                harvest.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+
+                val rows = harvestDao.update(harvest.toEntity())
+                if (rows == 0) {
+                    throw NotFoundError("Harvest", harvest.id)
+                }
+                val linkedActivity = activityDao.getById(harvest.activityId)
+                if (linkedActivity != null) {
+                    activityDao.update(
+                        linkedActivity.copy(
+                            occurred_at = harvest.date.toActivityOccurredAtMillis(),
+                            growing_space_id = harvest.growingSpaceId,
+                            plant_instance_id = harvest.plantInstanceId,
+                            quantity = harvest.quantity,
+                            unit = harvest.unit,
+                        ),
+                    )
+                }
+            }
+        }
+
         override suspend fun archive(
             id: String,
             archivedAt: Long,

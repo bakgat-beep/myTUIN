@@ -89,6 +89,53 @@ class GardenRepositoryImplMockkTest {
             assertEquals("garden_missing", caught?.id)
         }
 
+    @Test
+    fun updateDetails_throws_NotFoundError_when_dao_reports_zero_rows() =
+        runTest {
+            coEvery {
+                gardenDao.updateDetails(id = "garden_missing", name = "Renamed", description = null, updatedAt = 1_700_000_000_000L)
+            } returns 0
+
+            var caught: NotFoundError? = null
+            try {
+                repository.updateDetails(
+                    id = "garden_missing",
+                    name = "Renamed",
+                    description = null,
+                    updatedAt = 1_700_000_000_000L,
+                )
+            } catch (e: NotFoundError) {
+                caught = e
+            }
+
+            assertNotNull(caught)
+            assertEquals("Garden", caught?.entityType)
+            assertEquals("garden_missing", caught?.id)
+        }
+
+    @Test
+    fun updateStatus_throws_NotFoundError_when_dao_reports_zero_rows() =
+        runTest {
+            coEvery {
+                gardenDao.updateStatus(id = "garden_missing", status = RecordStatus.ACTIVE, updatedAt = 1_700_000_000_000L)
+            } returns 0
+
+            var caught: NotFoundError? = null
+            try {
+                repository.updateStatus(
+                    id = "garden_missing",
+                    status = RecordStatus.ACTIVE,
+                    updatedAt = 1_700_000_000_000L,
+                )
+            } catch (e: NotFoundError) {
+                caught = e
+            }
+
+            assertNotNull(caught)
+            assertEquals("Garden", caught?.entityType)
+            assertEquals("garden_missing", caught?.id)
+        }
+
     private fun sampleEntity(id: String): GardenEntity =
         GardenEntity(
             id = id,

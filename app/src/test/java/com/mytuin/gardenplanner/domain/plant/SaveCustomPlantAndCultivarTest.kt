@@ -1,0 +1,362 @@
+package com.mytuin.gardenplanner.domain.plant
+
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
+import com.mytuin.gardenplanner.domain.error.ValidationError
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
+import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.NumericRangeDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantProblemLinkDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantRelationshipDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.PlantSourceDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
+import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
+import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
+import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
+import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class SaveCustomPlantAndCultivarTest {
+    private val txRunner =
+        object : TransactionRunner {
+            override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
+        }
+
+    @Test
+    fun `creating and updating custom plant saves aliases facts notes and provenance`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    problemRepo,
+                    sourceRepo,
+                    FakeIdGenerator(),
+                    FakeClock(10_000L),
+                    txRunner,
+                )
+
+            val saved =
+                savePlant(
+                    PlantDraft(
+                        canonicalName = "French Tarragon",
+                        scientificName = "Artemisia dracunculus",
+                        family = "Asteraceae",
+                        lifecycle = PlantLifecycle.PERENNIAL,
+                        aliases = listOf("Estragon", "Estragon"),
+                        lightRequirement = LightRequirement.FULL_SUN,
+                        frostSensitivity = FrostSensitivity.MODERATELY_SENSITIVE,
+                        containerSuitable = true,
+                        growthHabits = listOf(GrowthHabit.BUSHY),
+                        toxicity = Toxicity.MILDLY_TOXIC,
+                        spacingCm = NumericRangeDraft(minValue = 30.0, maxValue = 45.0, typicalValue = 35.0),
+                        preferredPh = NumericRangeDraft(minValue = 6.0, maxValue = 7.5),
+                        temperatureRangeC = NumericRangeDraft(minValue = -5.0, maxValue = 30.0),
+                        sowingWindow = TemporalWindowDraft(startMonth = 3, endMonth = 5),
+                        notes = mapOf(PlantNoteKind.OTHER_MAINTENANCE to "Divide clumps every 3 years"),
+                        relationships =
+                            listOf(
+                                PlantRelationshipDraft(
+                                    relatedPlantId = "plant_tomato",
+                                    relationshipType = PlantRelationshipType.COMPANION,
+                                    reason = "Draws hoverflies",
+                                ),
+                            ),
+                        problemLinks =
+                            listOf(
+                                PlantProblemLinkDraft(
+                                    title = "Root Rot",
+                                    category = ProblemCategory.DISEASE,
+                                    relationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                                    severity = ProblemSeverity.MODERATE,
+                                    preventionNotes = "Keep gritty drainage",
+                                ),
+                            ),
+                        sourceAttributions =
+                            listOf(
+                                PlantSourceDraft(
+                                    title = "Herb Society Handbook",
+                                    authorOrOrganisation = "RHS",
+                                    sourceType = SourceType.INSTITUTION,
+                                    sourceRelationship = SourceRelationship.ADAPTED,
+                                ),
+                            ),
+                        activeGardenId = "g_main",
+                    ),
+                ).getOrThrow()
+
+            assertEquals(DataOrigin.USER_CREATED, saved.dataOrigin)
+            assertEquals("French Tarragon", saved.canonicalName)
+            assertEquals(listOf("Estragon"), plantRepo.observeAliasesForPlant(saved.id).first().map { it.alias })
+            val numFacts = plantRepo.observeNumericFactsForPlant(saved.id).first()
+            assertEquals(35.0, numFacts.single { it.factKind == PlantNumericFactKind.SPACING }.typicalValue)
+            assertEquals(6.0, numFacts.single { it.factKind == PlantNumericFactKind.PREFERRED_PH }.minValue)
+            assertEquals(-5.0, numFacts.single { it.factKind == PlantNumericFactKind.MINIMUM_TEMPERATURE }.minValue)
+            assertEquals(30.0, numFacts.single { it.factKind == PlantNumericFactKind.MAXIMUM_TEMPERATURE }.maxValue)
+            assertEquals(1, plantRepo.observeNotesForPlant(saved.id).first().size)
+            assertEquals(1, plantRepo.observeRelationshipsForPlant(saved.id).first().size)
+            assertEquals(1, plantRepo.observeProblemRelationshipsForPlant(saved.id).first().size)
+            assertEquals(1, plantRepo.observeSourcesForPlant(saved.id).first().size)
+
+            val updated =
+                savePlant(
+                    PlantDraft(
+                        plantId = saved.id,
+                        canonicalName = "French Tarragon Revised",
+                        spacingCm = null,
+                        sowingWindow = null,
+                        notes = mapOf(PlantNoteKind.OTHER_MAINTENANCE to ""),
+                    ),
+                ).getOrThrow()
+            assertEquals(saved.id, updated.id)
+            assertEquals("French Tarragon Revised", updated.canonicalName)
+            assertTrue(plantRepo.observeNotesForPlant(saved.id).first().isEmpty())
+            assertTrue(plantRepo.observeNumericFactsForPlant(saved.id).first().isEmpty())
+            assertTrue(plantRepo.observeTemporalFactsForPlant(saved.id).first().isEmpty())
+            assertTrue(plantRepo.observeRelationshipsForPlant(saved.id).first().isEmpty())
+        }
+
+    @Test
+    fun `editing built-in plant clones in clone mode and preserves canonical entity in personal overlay mode`() =
+        runTest {
+            val builtInPlant =
+                Plant(
+                    id = "plant_tomato",
+                    canonicalName = "Tomato",
+                    scientificName = "Solanum lycopersicum",
+                    genus = "Solanum",
+                    species = "lycopersicum",
+                    family = "Solanaceae",
+                    lifecycle = PlantLifecycle.ANNUAL,
+                    description = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = LightRequirement.FULL_SUN,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = FrostSensitivity.SENSITIVE,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = false,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val builtInCultivar =
+                Cultivar(
+                    id = "cult_roma",
+                    plantId = "plant_tomato",
+                    name = "Roma",
+                    description = "Paste tomato",
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val plantRepo = FakePlantRepository(initialPlants = listOf(builtInPlant), initialCultivars = listOf(builtInCultivar))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(20_000L)
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    idGen,
+                    clock,
+                    txRunner,
+                )
+            val saveCultivar = SaveCustomCultivar(plantRepo, writeRepo, idGen, clock, txRunner)
+
+            val overlaidPlant =
+                savePlant(
+                    PlantDraft(
+                        plantId = "plant_tomato",
+                        builtInSaveMode = BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+                        canonicalName = "Should Not Overwrite BuiltIn Name",
+                        preferredPh = NumericRangeDraft(minValue = 6.2, maxValue = 6.8),
+                        notes = mapOf(PlantNoteKind.OTHER_MAINTENANCE to "Personal stake tip"),
+                        relationships =
+                            listOf(
+                                PlantRelationshipDraft("plant_basil", PlantRelationshipType.COMPANION, "Boosts vigour"),
+                            ),
+                    ),
+                ).getOrThrow()
+
+            assertEquals("plant_tomato", overlaidPlant.id)
+            assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
+            assertEquals(1, plantRepo.observeNotesForPlant("plant_tomato").first().size)
+            assertEquals(1, plantRepo.observeRelationshipsForPlant("plant_tomato").first().size)
+            assertEquals(
+                6.2,
+                plantRepo
+                    .observeNumericFactsForPlant("plant_tomato")
+                    .first()
+                    .single()
+                    .minValue,
+            )
+
+            val clonedPlant =
+                savePlant(
+                    PlantDraft(
+                        plantId = "plant_tomato",
+                        builtInSaveMode = BuiltInSaveMode.CLONE_AS_CUSTOM,
+                        canonicalName = "My Patio Tomato",
+                        containerSuitable = true,
+                    ),
+                ).getOrThrow()
+
+            assertNotEquals("plant_tomato", clonedPlant.id)
+            assertEquals(DataOrigin.USER_CREATED, clonedPlant.dataOrigin)
+            assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
+            assertEquals(false, plantRepo.getPlant("plant_tomato")?.containerSuitable)
+
+            val clonedCultivar =
+                saveCultivar(
+                    CultivarDraft(
+                        cultivarId = "cult_roma",
+                        plantId = "plant_tomato",
+                        name = "Roma Compact",
+                        containerSuitable = true,
+                        daysToMaturityTypical = 70,
+                    ),
+                ).getOrThrow()
+
+            assertNotEquals("cult_roma", clonedCultivar.id)
+            assertEquals("plant_tomato", clonedCultivar.plantId)
+            assertEquals(DataOrigin.USER_CREATED, clonedCultivar.dataOrigin)
+            assertEquals(70, writeRepo.getCultivarOverride(clonedCultivar.id)?.daysToMaturityTypical)
+            assertEquals("Roma", plantRepo.getAllCultivars().first { it.id == "cult_roma" }.name)
+        }
+
+    @Test
+    fun `rejects invalid range bounds and resolves cultivar overrides vs parent facts`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    FakeIdGenerator(),
+                    FakeClock(1_000L),
+                    txRunner,
+                )
+
+            val invalid =
+                savePlant(
+                    PlantDraft(
+                        canonicalName = "Broken Bean",
+                        spacingCm = NumericRangeDraft(minValue = 50.0, maxValue = 20.0),
+                    ),
+                )
+            assertTrue(invalid.isFailure)
+            assertTrue(invalid.exceptionOrNull() is ValidationError)
+
+            val invalidPh =
+                savePlant(
+                    PlantDraft(
+                        canonicalName = "Extreme Acid Plant",
+                        preferredPh = NumericRangeDraft(minValue = 15.0),
+                    ),
+                )
+            assertTrue(invalidPh.isFailure)
+            assertTrue(invalidPh.exceptionOrNull() is ValidationError)
+
+            val parentPlant =
+                Plant(
+                    id = "p1",
+                    canonicalName = "Pepper",
+                    scientificName = null,
+                    genus = null,
+                    species = null,
+                    family = "Solanaceae",
+                    lifecycle = PlantLifecycle.ANNUAL,
+                    description = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = LightRequirement.FULL_SUN,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = FrostSensitivity.SENSITIVE,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = true,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                )
+            val cultivar = Cultivar("c1", "p1", "Shishito", null, null, RecordStatus.ACTIVE, 1L, 1L, DataOrigin.USER_CREATED)
+            val resolved =
+                CultivarTraitResolver.resolve(
+                    cultivar = cultivar,
+                    parentPlant = parentPlant,
+                    override = CultivarTraitOverride("c1", daysToMaturityMin = 60, daysToMaturityTypical = 65),
+                    numericFacts =
+                        listOf(
+                            PlantNumericFact("p1", PlantNumericFactKind.SPACING, 30.0, 40.0, 35.0, QuantityUnit.CENTIMETRE, null),
+                        ),
+                    multiValues = listOf(PlantMultiValue.Habit("p1", GrowthHabit.BUSHY, notes = null)),
+                )
+            assertTrue(resolved.daysToMaturity.isOverridden)
+            assertEquals(65, resolved.daysToMaturity.value?.typical)
+            assertFalse(resolved.spacingCm.isOverridden)
+            assertEquals(35.0, resolved.spacingCm.value)
+            assertFalse(resolved.growthHabit.isOverridden)
+            assertEquals(GrowthHabit.BUSHY, resolved.growthHabit.value)
+        }
+}

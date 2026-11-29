@@ -54,6 +54,30 @@ class DisplayPreferencesRepositoryImpl
                 prefs[DisplayPreferencesKeys.LANGUAGE_CODE] = code
             }
         }
+
+        override suspend fun setMutedInboxCategories(categories: Set<String>) {
+            dataStore.edit { prefs ->
+                prefs[DisplayPreferencesKeys.MUTED_INBOX_CATEGORIES] = categories
+            }
+        }
+
+        override suspend fun setMutedInboxSpaceIds(spaceIds: Set<String>) {
+            dataStore.edit { prefs ->
+                prefs[DisplayPreferencesKeys.MUTED_INBOX_SPACE_IDS] = spaceIds
+            }
+        }
+
+        override suspend fun setDismissedSoilTestingPrompt(dismissed: Boolean) {
+            dataStore.edit { prefs ->
+                prefs[DisplayPreferencesKeys.DISMISSED_SOIL_TESTING_PROMPT] = dismissed
+            }
+        }
+
+        override suspend fun setIncludeExperimentalRules(enabled: Boolean) {
+            dataStore.edit { prefs ->
+                prefs[DisplayPreferencesKeys.INCLUDE_EXPERIMENTAL_RULES] = enabled
+            }
+        }
     }
 
 private fun Preferences.toDisplayPreferences(): DisplayPreferences =
@@ -69,4 +93,8 @@ private fun Preferences.toDisplayPreferences(): DisplayPreferences =
         languageCode =
             this[DisplayPreferencesKeys.LANGUAGE_CODE]
                 ?: DisplayPreferences.DEFAULT_LANGUAGE_CODE,
+        mutedInboxCategories = this[DisplayPreferencesKeys.MUTED_INBOX_CATEGORIES].orEmpty(),
+        mutedInboxSpaceIds = this[DisplayPreferencesKeys.MUTED_INBOX_SPACE_IDS].orEmpty(),
+        dismissedSoilTestingPrompt = this[DisplayPreferencesKeys.DISMISSED_SOIL_TESTING_PROMPT] ?: false,
+        includeExperimentalRules = this[DisplayPreferencesKeys.INCLUDE_EXPERIMENTAL_RULES] ?: true,
     )

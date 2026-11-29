@@ -1,0 +1,276 @@
+package com.mytuin.gardenplanner.ui.plants
+
+import androidx.lifecycle.SavedStateHandle
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
+import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
+import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
+import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
+import com.mytuin.gardenplanner.ui.navigation.Routes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlantEditorViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    private val txRunner =
+        object : TransactionRunner {
+            override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
+        }
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `creates new plant with pH temp relationships problem and source attributions`() =
+        runTest(dispatcher) {
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(
+                        Garden(
+                            id = "g1",
+                            name = "Kitchen Garden",
+                            description = null,
+                            countryCode = "NL",
+                            region = null,
+                            locality = null,
+                            latitude = null,
+                            longitude = null,
+                            timezone = null,
+                            hemisphere = Hemisphere.NORTHERN,
+                            status = RecordStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val companionPlant = samplePlant("plant_basil", "Basil", DataOrigin.BUILT_IN)
+            val plantRepo = FakePlantRepository(initialPlants = listOf(companionPlant))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("g1", vm.uiState.value.activeGardenId)
+            assertEquals(
+                listOf("plant_basil"),
+                vm.uiState.value.availableRelatedPlants
+                    .map { it.id },
+            )
+
+            vm.updateTextFields {
+                it.copy(
+                    canonicalName = "Borage",
+                    preferredPhMin = "6.0",
+                    preferredPhMax = "7.0",
+                    temperatureMinC = "-2",
+                    temperatureMaxC = "28",
+                )
+            }
+            vm.addRelationship(companionPlant, PlantRelationshipType.COMPANION, "Attracts bees near basil")
+            vm.addProblemLink(
+                title = "Powdery Mildew",
+                category = ProblemCategory.DISEASE,
+                relationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                severity = ProblemSeverity.MINOR,
+                preventionNotes = "Keep sunny spacing",
+            )
+            vm.addSourceAttribution(
+                title = "Organic Companion Handbook",
+                authorOrOrganisation = "Garden Guild",
+                sourceType = SourceType.COMMUNITY,
+                sourceRelationship = SourceRelationship.DIRECT,
+                url = "https://example.org/borage",
+            )
+
+            var savedPlant: Plant? = null
+            vm.save { savedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            val created = savedPlant
+            assertNotNull(created)
+            assertEquals("Borage", created?.canonicalName)
+            val savedId = created!!.id
+            assertEquals(1, plantRepo.observeRelationshipsForPlant(savedId).first().size)
+            assertEquals(1, plantRepo.observeProblemRelationshipsForPlant(savedId).first().size)
+            assertEquals(1, plantRepo.observeSourcesForPlant(savedId).first().size)
+            val facts = plantRepo.observeNumericFactsForPlant(savedId).first()
+            assertEquals(6.0, facts.single { it.factKind == PlantNumericFactKind.PREFERRED_PH }.minValue)
+            assertEquals(-2.0, facts.single { it.factKind == PlantNumericFactKind.MINIMUM_TEMPERATURE }.minValue)
+            assertEquals(28.0, facts.single { it.factKind == PlantNumericFactKind.MAXIMUM_TEMPERATURE }.maxValue)
+        }
+
+    @Test
+    fun `rejects invalid numeric input and supports built-in overlay vs clone toggle`() =
+        runTest(dispatcher) {
+            val builtIn = samplePlant("plant_tomato", "Tomato", DataOrigin.BUILT_IN)
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(builtIn, samplePlant("plant_basil", "Basil", DataOrigin.BUILT_IN)),
+                    initialNumericFacts =
+                        listOf(
+                            PlantNumericFact(
+                                plantId = "plant_tomato",
+                                factKind = PlantNumericFactKind.PREFERRED_PH,
+                                minValue = 6.0,
+                                maxValue = 6.8,
+                                typicalValue = 6.5,
+                                unit = QuantityUnit.PH,
+                                notes = null,
+                            ),
+                        ),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_tomato")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.isBuiltInCopy)
+            assertEquals(BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY, vm.uiState.value.builtInSaveMode)
+            assertEquals("6", vm.uiState.value.preferredPhMin)
+            assertEquals("6.8", vm.uiState.value.preferredPhMax)
+
+            vm.updateTextFields { it.copy(temperatureMinC = "not-a-number") }
+            var saved = false
+            vm.save { saved = true }
+            testScheduler.advanceUntilIdle()
+            assertFalse(saved)
+            assertNotNull(vm.uiState.value.errorMessage)
+
+            vm.updateTextFields { it.copy(temperatureMinC = "10", careNotes = "Pinch side shoots weekly") }
+            var overlaySavedId: String? = null
+            vm.save { overlaySavedId = it.id }
+            testScheduler.advanceUntilIdle()
+            assertEquals("plant_tomato", overlaySavedId)
+            assertEquals(1, plantRepo.observeNotesForPlant("plant_tomato").first().size)
+
+            vm.setBuiltInSaveMode(BuiltInSaveMode.CLONE_AS_CUSTOM)
+            vm.updateTextFields { it.copy(canonicalName = "My Custom Tomato") }
+            var cloneSavedId: String? = null
+            vm.save { cloneSavedId = it.id }
+            testScheduler.advanceUntilIdle()
+            assertNotNull(cloneSavedId)
+            assertTrue(cloneSavedId != "plant_tomato")
+            assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
+        }
+
+    private fun samplePlant(
+        id: String,
+        name: String,
+        origin: DataOrigin,
+    ) = Plant(
+        id = id,
+        canonicalName = name,
+        scientificName = null,
+        genus = null,
+        species = null,
+        family = null,
+        lifecycle = PlantLifecycle.ANNUAL,
+        description = null,
+        status = RecordStatus.ACTIVE,
+        createdAt = 1L,
+        updatedAt = 1L,
+        growthRate = null,
+        supportRequirement = null,
+        lightRequirement = null,
+        shadeTolerance = null,
+        temperatureClass = null,
+        frostSensitivity = null,
+        heatTolerance = null,
+        droughtTolerance = null,
+        salinityTolerance = null,
+        waterloggingTolerance = null,
+        maturity = null,
+        maintenanceDemand = null,
+        pollinationRequirement = null,
+        containerSuitable = true,
+        fertilityRequirement = null,
+        toxicity = null,
+        dataOrigin = origin,
+    )
+}

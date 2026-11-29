@@ -34,6 +34,17 @@ interface GrowingSpaceRepository {
         reason: String?,
     )
 
+    suspend fun revertGeometryWithoutHistory(
+        id: String,
+        geometry: Geometry?,
+        updatedAt: Long,
+        lengthMetres: Double? = null,
+        widthMetres: Double? = null,
+        areaSquareMetres: Double? = null,
+        volumeCubicMetres: Double? = null,
+        preserveDimensions: Boolean = true,
+    )
+
     suspend fun updateFields(
         id: String,
         fields: GrowingSpaceFields,

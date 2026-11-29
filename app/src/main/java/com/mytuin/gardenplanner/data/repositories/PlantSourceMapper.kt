@@ -10,3 +10,11 @@ fun PlantSourceEntity.toDomain(): PlantSource =
         sourceRelationship = source_relationship,
         notes = notes,
     )
+
+fun PlantSource.toEntity(): PlantSourceEntity =
+    PlantSourceEntity(
+        plant_id = plantId,
+        source_id = sourceId,
+        source_relationship = sourceRelationship,
+        notes = notes,
+    )

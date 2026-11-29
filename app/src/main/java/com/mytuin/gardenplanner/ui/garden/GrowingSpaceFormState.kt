@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
@@ -38,7 +40,7 @@ class GrowingSpaceFormState(
     val errors: GrowingSpaceFormErrors
         get() = if (attempted) validate() else GrowingSpaceFormErrors.NONE
 
-    fun toFormData(): GrowingSpaceFormData? {
+    fun toFormData(unitSystem: UnitSystem = UnitSystem.DEFAULT): GrowingSpaceFormData? {
         if (!validate().isValid) return null
         return GrowingSpaceFormData(
             fields =
@@ -46,17 +48,19 @@ class GrowingSpaceFormState(
                     name = name.trim(),
                     spaceType = spaceType,
                     description = description.trim().ifBlank { null },
-                    lengthMetres = lengthText.trim().toDoubleOrNull(),
-                    widthMetres = widthText.trim().toDoubleOrNull(),
-                    heightMetres = heightText.trim().toDoubleOrNull(),
-                    diameterMetres = diameterText.trim().toDoubleOrNull(),
-                    areaSquareMetres = areaText.trim().toDoubleOrNull(),
-                    volumeCubicMetres = volumeText.trim().toDoubleOrNull(),
+                    lengthMetres = parseNumber(lengthText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
+                    widthMetres = parseNumber(widthText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
+                    heightMetres = parseNumber(heightText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
+                    diameterMetres = parseNumber(diameterText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
+                    areaSquareMetres = parseNumber(areaText)?.let { UnitConverter.areaToSqMetres(it, unitSystem) },
+                    volumeCubicMetres = parseNumber(volumeText)?.let { UnitConverter.volumeToCuMetres(it, unitSystem) },
                     notes = notes.trim().ifBlank { null },
                 ),
             geometryEdit = computeGeometryEdit(),
         )
     }
+
+    private fun parseNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
 
     private fun validate(): GrowingSpaceFormErrors =
         GrowingSpaceFormErrors(
@@ -70,7 +74,7 @@ class GrowingSpaceFormState(
             geometryInvalid = !isGeometryValid(),
         )
 
-    private fun dimensionInvalid(text: String): Boolean = text.isNotBlank() && (text.trim().toDoubleOrNull()?.let { it > 0.0 } != true)
+    private fun dimensionInvalid(text: String): Boolean = text.isNotBlank() && (parseNumber(text)?.let { it > 0.0 } != true)
 
     private fun isGeometryValid(): Boolean =
         when (rectFieldCount()) {
@@ -103,7 +107,7 @@ class GrowingSpaceFormState(
     private fun rectValues(): RectValues? {
         val values =
             listOf(rectX1, rectY1, rectX2, rectY2)
-                .map { it.trim().toDoubleOrNull() }
+                .map { parseNumber(it) }
         if (values.any { it == null }) return null
         val iterator = values.filterNotNull().iterator()
         return RectValues(iterator.next(), iterator.next(), iterator.next(), iterator.next())
@@ -166,7 +170,8 @@ private val GrowingSpaceFormStateSaver =
 fun rememberGrowingSpaceFormState(
     seed: GrowingSpaceFormSeed,
     initialAttempted: Boolean = false,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
 ): GrowingSpaceFormState =
-    rememberSaveable(saver = GrowingSpaceFormStateSaver) {
+    rememberSaveable(unitSystem, saver = GrowingSpaceFormStateSaver) {
         GrowingSpaceFormState(seed = seed, initialAttempted = initialAttempted)
     }

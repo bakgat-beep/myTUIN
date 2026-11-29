@@ -69,6 +69,13 @@ class FakeObservationRepository : ObservationRepository {
         store.value = store.value + observation
     }
 
+    override suspend fun update(observation: Observation) {
+        if (store.value.none { it.id == observation.id }) {
+            throw NotFoundError("Observation", observation.id)
+        }
+        store.value = store.value.map { if (it.id == observation.id) observation else it }
+    }
+
     override suspend fun archive(
         id: String,
         archivedAt: Long,

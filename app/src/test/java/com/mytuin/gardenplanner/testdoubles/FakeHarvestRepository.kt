@@ -69,6 +69,13 @@ class FakeHarvestRepository : HarvestRepository {
         store.value = store.value + harvest
     }
 
+    override suspend fun update(harvest: Harvest) {
+        if (store.value.none { it.id == harvest.id }) {
+            throw NotFoundError("Harvest", harvest.id)
+        }
+        store.value = store.value.map { if (it.id == harvest.id) harvest else it }
+    }
+
     override suspend fun archive(
         id: String,
         archivedAt: Long,

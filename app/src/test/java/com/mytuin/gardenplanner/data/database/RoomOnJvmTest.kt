@@ -3,9 +3,16 @@ package com.mytuin.gardenplanner.data.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mytuin.gardenplanner.data.entities.CultivarEntity
+import com.mytuin.gardenplanner.data.entities.CultivarOverrideEntity
 import com.mytuin.gardenplanner.data.entities.GardenEntity
+import com.mytuin.gardenplanner.data.entities.PlantEntity
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -72,6 +79,74 @@ class RoomOnJvmTest {
     fun get_by_id_returns_null_for_missing_on_jvm() =
         runBlocking {
             assertNull(db.gardenDao().getById("garden_does_not_exist"))
+        }
+
+    @Test
+    fun upsert_and_observe_cultivar_override_for_plant_on_jvm() =
+        runBlocking {
+            val plant =
+                PlantEntity(
+                    id = "plant_jvm_test",
+                    canonical_name = "Test Tomato",
+                    scientific_name = null,
+                    genus = null,
+                    species = null,
+                    family = "Solanaceae",
+                    lifecycle = null,
+                    description = null,
+                    status = RecordStatus.ACTIVE,
+                    created_at = 1_000L,
+                    updated_at = 1_000L,
+                    growth_rate = null,
+                    support_requirement = null,
+                    light_requirement = LightRequirement.FULL_SUN,
+                    shade_tolerance = null,
+                    temperature_class = null,
+                    frost_sensitivity = FrostSensitivity.SENSITIVE,
+                    heat_tolerance = null,
+                    drought_tolerance = null,
+                    salinity_tolerance = null,
+                    waterlogging_tolerance = null,
+                    maturity = null,
+                    maintenance_demand = null,
+                    pollination_requirement = null,
+                    container_suitable = true,
+                    fertility_requirement = null,
+                    toxicity = null,
+                    data_origin = DataOrigin.USER_CREATED,
+                )
+            val cultivar =
+                CultivarEntity(
+                    id = "cult_jvm_test",
+                    plant_id = plant.id,
+                    name = "Gold Cherry",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    created_at = 1_000L,
+                    updated_at = 1_000L,
+                    data_origin = DataOrigin.USER_CREATED,
+                )
+            val overrideEntity =
+                CultivarOverrideEntity(
+                    cultivar_id = cultivar.id,
+                    days_to_maturity_typical = 62,
+                    spacing_cm = 40.0,
+                    container_suitable = true,
+                    disease_resistance_notes = "Early blight tolerant",
+                    data_origin = DataOrigin.USER_CREATED,
+                )
+
+            db.plantDao().upsert(plant)
+            db.cultivarDao().upsert(cultivar)
+            db.cultivarOverrideDao().upsert(overrideEntity)
+
+            val byId = db.cultivarOverrideDao().getByCultivarId(cultivar.id)
+            assertEquals(62, byId?.days_to_maturity_typical)
+            assertEquals(40.0, byId?.spacing_cm)
+
+            val listForPlant = db.cultivarOverrideDao().observeForPlant(plant.id).first()
+            assertEquals(listOf(overrideEntity), listForPlant)
         }
 
     private fun sampleGarden(): GardenEntity =

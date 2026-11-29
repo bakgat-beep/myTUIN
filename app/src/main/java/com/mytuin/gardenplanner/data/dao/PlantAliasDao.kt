@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Upsert
 import com.mytuin.gardenplanner.data.entities.PlantAliasEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -11,9 +12,21 @@ interface PlantAliasDao {
     @Insert
     suspend fun insert(alias: PlantAliasEntity)
 
+    @Upsert
+    suspend fun upsert(alias: PlantAliasEntity)
+
+    @Query("DELETE FROM plant_alias WHERE plant_id = :plantId")
+    suspend fun deleteForPlant(plantId: String)
+
     @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId")
     suspend fun getForPlant(plantId: String): List<PlantAliasEntity>
 
     @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId")
     fun observeForPlant(plantId: String): Flow<List<PlantAliasEntity>>
+
+    @Query("SELECT * FROM plant_alias")
+    fun observeAll(): Flow<List<PlantAliasEntity>>
+
+    @Query("SELECT * FROM plant_alias")
+    suspend fun getAll(): List<PlantAliasEntity>
 }

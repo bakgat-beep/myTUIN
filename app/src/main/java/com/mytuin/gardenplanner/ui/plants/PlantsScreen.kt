@@ -1,20 +1,738 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Yard
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.ui.components.EmptyState
+import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.PlantIcon
+import com.mytuin.gardenplanner.ui.components.PlantIconKind
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
+import com.mytuin.gardenplanner.ui.components.labels.dataOriginLabelRes
+import com.mytuin.gardenplanner.ui.theme.Spacing
+
+@Suppress("LongParameterList")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlantsScreen(
+    onPlantClick: (plantId: String) -> Unit = {},
+    onCultivarClick: (plantId: String, cultivarId: String) -> Unit = { plantId, _ -> onPlantClick(plantId) },
+    onPlantInstanceClick: (instanceId: String) -> Unit = {},
+    onAddPlantClick: () -> Unit = {},
+    onCreateCustomPlantClick: () -> Unit = {},
+    onPlantImportExportClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    viewModel: PlantsViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var showFilterSheet by remember { mutableStateOf(false) }
+
+    Scaffold(
+        modifier = modifier.testTag("plants_screen"),
+        topBar = {
+            PlantsTopBar(
+                onCreateCustomPlantClick = onCreateCustomPlantClick,
+                onPlantImportExportClick = onPlantImportExportClick,
+                onAddPlantClick = onAddPlantClick,
+            )
+        },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            PlantsTabRow(
+                selectedTab = uiState.selectedTab,
+                myPlantsCount = uiState.myPlants.size,
+                onSelectTab = viewModel::onSelectTab,
+            )
+            PlantsScreenBody(
+                uiState = uiState,
+                viewModel = viewModel,
+                onPlantClick = onPlantClick,
+                onCultivarClick = onCultivarClick,
+                onPlantInstanceClick = onPlantInstanceClick,
+                onAddPlantClick = onAddPlantClick,
+                onCreateCustomPlantClick = onCreateCustomPlantClick,
+                onOpenAllFilters = { showFilterSheet = true },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    if (showFilterSheet) {
+        PlantFilterBottomSheet(
+            filters = uiState.filters,
+            availableRotationGroups = uiState.availableRotationGroups,
+            availableFamilies = uiState.availableFamilies,
+            onSelectOrigin = viewModel::onFilterOriginSelected,
+            onSelectLight = viewModel::onFilterLightSelected,
+            onSelectLifecycle = viewModel::onFilterLifecycleSelected,
+            onSelectFrost = viewModel::onFilterFrostSelected,
+            onSelectRotation = viewModel::onFilterRotationSelected,
+            onSelectFamily = viewModel::onFilterFamilySelected,
+            onToggleContainerOnly = viewModel::onToggleContainerOnly,
+            onToggleSuitableNowOnly = viewModel::onToggleSuitableNowOnly,
+            onResetAll = viewModel::onResetFilters,
+            onDismiss = { showFilterSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlantsTopBar(
+    onCreateCustomPlantClick: () -> Unit,
+    onPlantImportExportClick: () -> Unit,
+    onAddPlantClick: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.nav_plants)) },
+        actions = {
+            IconButton(
+                onClick = onCreateCustomPlantClick,
+                modifier = Modifier.testTag("plants_create_custom_button"),
+            ) {
+                Icon(Icons.Filled.NoteAdd, contentDescription = stringResource(R.string.plants_create_custom_cd))
+            }
+            IconButton(
+                onClick = onPlantImportExportClick,
+                modifier = Modifier.testTag("plants_import_export_button"),
+            ) {
+                Icon(Icons.Filled.ImportExport, contentDescription = stringResource(R.string.plants_import_export_cd))
+            }
+            IconButton(
+                onClick = onAddPlantClick,
+                modifier = Modifier.testTag("plants_add_button"),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add_plant))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlantsTabRow(
+    selectedTab: PlantsTab,
+    myPlantsCount: Int,
+    onSelectTab: (PlantsTab) -> Unit,
+) {
+    SecondaryTabRow(
+        selectedTabIndex = selectedTab.ordinal,
+        modifier = Modifier.testTag("plants_tab_row"),
+    ) {
+        Tab(
+            selected = selectedTab == PlantsTab.LIBRARY,
+            onClick = { onSelectTab(PlantsTab.LIBRARY) },
+            text = { Text(stringResource(R.string.tab_plant_library)) },
+            modifier = Modifier.testTag("tab_plant_library"),
+        )
+        Tab(
+            selected = selectedTab == PlantsTab.MY_PLANTS,
+            onClick = { onSelectTab(PlantsTab.MY_PLANTS) },
+            text = {
+                val baseLabel = stringResource(R.string.tab_my_plants)
+                Text(text = if (myPlantsCount > 0) "$baseLabel ($myPlantsCount)" else baseLabel)
+            },
+            modifier = Modifier.testTag("tab_my_plants"),
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantsScreenBody(
+    uiState: PlantsUiState,
+    viewModel: PlantsViewModel,
+    onPlantClick: (String) -> Unit,
+    onCultivarClick: (String, String) -> Unit,
+    onPlantInstanceClick: (String) -> Unit,
+    onAddPlantClick: () -> Unit,
+    onCreateCustomPlantClick: () -> Unit,
+    onOpenAllFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        uiState.isLoading ->
+            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        uiState.hasError && uiState.allPlants.isEmpty() ->
+            ErrorState(
+                message = stringResource(R.string.error_default_message),
+                modifier = modifier.fillMaxSize(),
+            )
+        uiState.selectedTab == PlantsTab.LIBRARY ->
+            PlantLibraryContent(
+                uiState = uiState,
+                viewModel = viewModel,
+                onPlantClick = onPlantClick,
+                onCultivarClick = onCultivarClick,
+                onPlantInstanceClick = onPlantInstanceClick,
+                onCreateCustomPlantClick = onCreateCustomPlantClick,
+                onOpenAllFilters = onOpenAllFilters,
+                modifier = modifier,
+            )
+        else ->
+            MyPlantsContent(
+                totalMyPlantsCount = uiState.myPlants.size,
+                myPlants = uiState.filteredMyPlants,
+                searchQuery = uiState.myPlantsQuery,
+                onSearchQueryChange = viewModel::onMyPlantsQueryChange,
+                selectedFilter = uiState.selectedMyPlantsFilter,
+                onFilterSelected = viewModel::onMyPlantsFilterSelected,
+                onPlantInstanceClick = onPlantInstanceClick,
+                onAddPlantClick = onAddPlantClick,
+                modifier = modifier,
+            )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+internal fun PlantLibraryContent(
+    uiState: PlantsUiState,
+    viewModel: PlantsViewModel,
+    onPlantClick: (String) -> Unit,
+    onCultivarClick: (String, String) -> Unit,
+    onPlantInstanceClick: (String) -> Unit,
+    onCreateCustomPlantClick: () -> Unit,
+    onOpenAllFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = Spacing.screenMargin)) {
+        OutlinedTextField(
+            value = uiState.searchQuery,
+            onValueChange = viewModel::onSearchQueryChange,
+            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.s).testTag("plants_search_field"),
+            placeholder = { Text(stringResource(R.string.search_plants_hint)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (uiState.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                        Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.plants_clear_search_cd))
+                    }
+                }
+            },
+            singleLine = true,
+        )
+        PlantCategoryChipsRow(selectedCategory = uiState.selectedCategory, onCategorySelected = viewModel::onCategorySelected)
+        PlantsQuickFilterRow(
+            filters = uiState.filters,
+            onOpenAllFilters = onOpenAllFilters,
+            onToggleCustomOnly = {
+                val next =
+                    if (uiState.filters.originFilter == PlantOriginFilter.CUSTOM_ONLY) {
+                        PlantOriginFilter.ALL
+                    } else {
+                        PlantOriginFilter.CUSTOM_ONLY
+                    }
+                viewModel.onFilterOriginSelected(next)
+            },
+            onToggleContainerOnly = viewModel::onToggleContainerOnly,
+            onToggleSuitableNowOnly = viewModel::onToggleSuitableNowOnly,
+            onResetFilters = viewModel::onResetFilters,
+        )
+        if (uiState.isEvaluatingSuitability) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs))
+        }
+        PlantLibraryResultsList(
+            uiState = uiState,
+            onPlantClick = onPlantClick,
+            onCultivarClick = onCultivarClick,
+            onPlantInstanceClick = onPlantInstanceClick,
+            onCreateCustomPlantClick = onCreateCustomPlantClick,
+        )
+    }
+}
 
 @Composable
-fun PlantsScreen(modifier: Modifier = Modifier) {
+private fun PlantLibraryResultsList(
+    uiState: PlantsUiState,
+    onPlantClick: (String) -> Unit,
+    onCultivarClick: (String, String) -> Unit,
+    onPlantInstanceClick: (String) -> Unit,
+    onCreateCustomPlantClick: () -> Unit,
+) {
+    val grouped = uiState.groupedSearchResults
+    when {
+        grouped != null && grouped.isEmpty -> LibraryEmptyState(onCreateCustomPlantClick = onCreateCustomPlantClick)
+        grouped != null ->
+            GroupedSearchList(
+                grouped = grouped,
+                matchedHintsByPlantId = uiState.matchedHintsByPlantId,
+                onPlantClick = onPlantClick,
+                onCultivarClick = onCultivarClick,
+                onPlantInstanceClick = onPlantInstanceClick,
+            )
+        uiState.filteredPlants.isEmpty() -> LibraryEmptyState(onCreateCustomPlantClick = onCreateCustomPlantClick)
+        else ->
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                contentPadding = PaddingValues(bottom = 88.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(uiState.filteredPlants, key = { it.id }) { plant ->
+                    PlantLibraryCard(
+                        plant = plant,
+                        matchedHint = uiState.matchedHintsByPlantId[plant.id],
+                        onClick = { onPlantClick(plant.id) },
+                        modifier = Modifier.testTag("plant_card_${plant.id}"),
+                    )
+                }
+            }
+    }
+}
+
+@Composable
+private fun LibraryEmptyState(onCreateCustomPlantClick: () -> Unit) {
     EmptyState(
         title = stringResource(R.string.empty_plants_title),
         description = stringResource(R.string.empty_plants_description),
         icon = Icons.Filled.Eco,
-        modifier = modifier.fillMaxSize(),
+        actionLabel = stringResource(R.string.plants_empty_create_action),
+        onAction = onCreateCustomPlantClick,
+        modifier = Modifier.fillMaxSize(),
     )
 }
+
+@Composable
+private fun GroupedSearchList(
+    grouped: GroupedSearchResults,
+    matchedHintsByPlantId: Map<String, String>,
+    onPlantClick: (String) -> Unit,
+    onCultivarClick: (String, String) -> Unit,
+    onPlantInstanceClick: (String) -> Unit,
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+        contentPadding = PaddingValues(bottom = 88.dp),
+        modifier = Modifier.fillMaxSize().testTag("grouped_search_list"),
+    ) {
+        if (grouped.plants.isNotEmpty()) {
+            item(key = "header_plants") {
+                SearchGroupHeader(stringResource(R.string.plants_search_group_plants), grouped.plants.size)
+            }
+            items(grouped.plants, key = { "search_plant_${it.id}" }) { plant ->
+                PlantLibraryCard(
+                    plant = plant,
+                    matchedHint = matchedHintsByPlantId[plant.id],
+                    onClick = { onPlantClick(plant.id) },
+                    modifier = Modifier.testTag("plant_card_${plant.id}"),
+                )
+            }
+        }
+        if (grouped.cultivars.isNotEmpty()) {
+            item(key = "header_cultivars") {
+                SearchGroupHeader(stringResource(R.string.plants_search_group_cultivars), grouped.cultivars.size)
+            }
+            items(grouped.cultivars, key = { "search_cultivar_${it.cultivar.id}" }) { hit ->
+                CultivarSearchCard(
+                    result = hit,
+                    onClick = { onCultivarClick(hit.parentPlant.id, hit.cultivar.id) },
+                )
+            }
+        }
+        if (grouped.myPlants.isNotEmpty()) {
+            item(key = "header_my_plants") {
+                SearchGroupHeader(stringResource(R.string.plants_search_group_my_plants), grouped.myPlants.size)
+            }
+            items(grouped.myPlants, key = { "search_my_${it.instance.id}" }) { item ->
+                MyPlantCard(
+                    item = item,
+                    onClick = { onPlantInstanceClick(item.instance.id) },
+                    modifier = Modifier.testTag("search_my_plant_card_${item.instance.id}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchGroupHeader(
+    title: String,
+    count: Int,
+) {
+    Text(
+        text = "$title ($count)",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = Spacing.xs),
+    )
+}
+
+@Composable
+private fun CultivarSearchCard(
+    result: CultivarSearchResult,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("cultivar_search_card_${result.cultivar.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m)) {
+            PlantCardHeader(
+                name = result.cultivar.name,
+                iconKind =
+                    PlantIconResolver.resolve(
+                        plantId = result.parentPlant.id,
+                        plantName = result.parentPlant.canonicalName,
+                        family = result.parentPlant.family,
+                    ),
+                badgeLabel =
+                    if (result.cultivar.dataOrigin != DataOrigin.BUILT_IN) {
+                        stringResource(dataOriginLabelRes(result.cultivar.dataOrigin))
+                    } else {
+                        null
+                    },
+            )
+            Text(
+                text = stringResource(R.string.plants_search_cultivar_subtitle_format, result.parentPlant.canonicalName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            result.cultivar.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                Spacer(Modifier.height(Spacing.xs))
+                Text(text = desc, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlantCategoryChipsRow(
+    selectedCategory: PlantCategory,
+    onCategorySelected: (PlantCategory) -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs),
+    ) {
+        items(PlantCategory.entries) { category ->
+            val label =
+                when (category) {
+                    PlantCategory.ALL -> stringResource(R.string.filter_all)
+                    PlantCategory.VEGETABLES -> stringResource(R.string.filter_vegetables)
+                    PlantCategory.HERBS -> stringResource(R.string.filter_herbs)
+                    PlantCategory.FRUIT -> stringResource(R.string.filter_fruit)
+                }
+            FilterChip(
+                selected = selectedCategory == category,
+                onClick = { onCategorySelected(category) },
+                label = { Text(label) },
+                modifier = Modifier.testTag("filter_chip_${category.name.lowercase()}"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlantLibraryCard(
+    plant: Plant,
+    matchedHint: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m)) {
+            PlantCardHeader(
+                name = plant.canonicalName,
+                iconKind = PlantIconResolver.resolve(plantId = plant.id, plantName = plant.canonicalName, family = plant.family),
+                badgeLabel = plant.lightRequirement?.let { lightRequirementLabel(it) },
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                plant.scientificName?.let { sci ->
+                    Text(
+                        text = sci,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (plant.dataOrigin != DataOrigin.BUILT_IN) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.extraSmall,
+                    ) {
+                        Text(
+                            text = stringResource(dataOriginLabelRes(plant.dataOrigin)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            matchedHint?.let { hint ->
+                Text(
+                    text = stringResource(R.string.plant_matches_alias_format, hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (!plant.description.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(Spacing.xs))
+                Text(
+                    text = plant.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                )
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun MyPlantsContent(
+    totalMyPlantsCount: Int,
+    myPlants: List<UserPlantSummaryItem>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    selectedFilter: MyPlantsFilter,
+    onFilterSelected: (MyPlantsFilter) -> Unit,
+    onPlantInstanceClick: (String) -> Unit,
+    onAddPlantClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (totalMyPlantsCount == 0) {
+        EmptyState(
+            title = stringResource(R.string.my_plants_empty_title),
+            description = stringResource(R.string.my_plants_empty_description),
+            icon = Icons.Filled.Yard,
+            actionLabel = stringResource(R.string.my_plants_empty_action),
+            onAction = onAddPlantClick,
+            modifier = modifier.fillMaxSize().padding(Spacing.screenMargin),
+        )
+        return
+    }
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = Spacing.screenMargin)) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.s).testTag("my_plants_search_field"),
+            placeholder = { Text(stringResource(R.string.my_plants_search_hint)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.plants_clear_search_cd))
+                    }
+                }
+            },
+            singleLine = true,
+        )
+        MyPlantsFilterRow(selectedFilter = selectedFilter, onFilterSelected = onFilterSelected)
+        if (myPlants.isEmpty()) {
+            EmptyState(
+                title = stringResource(R.string.my_plants_filter_empty_title),
+                description = stringResource(R.string.my_plants_filter_empty_description),
+                icon = Icons.Filled.Eco,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                contentPadding = PaddingValues(top = Spacing.s, bottom = 88.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(myPlants, key = { it.instance.id }) { item ->
+                    MyPlantCard(
+                        item = item,
+                        onClick = { onPlantInstanceClick(item.instance.id) },
+                        modifier = Modifier.testTag("my_plant_card_${item.instance.id}"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyPlantsFilterRow(
+    selectedFilter: MyPlantsFilter,
+    onFilterSelected: (MyPlantsFilter) -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs),
+    ) {
+        items(MyPlantsFilter.entries) { filter ->
+            val label =
+                when (filter) {
+                    MyPlantsFilter.ALL -> stringResource(R.string.my_plants_filter_all)
+                    MyPlantsFilter.GROWING -> stringResource(R.string.my_plants_filter_growing)
+                    MyPlantsFilter.PLANNED -> stringResource(R.string.my_plants_filter_planned)
+                    MyPlantsFilter.PAST -> stringResource(R.string.my_plants_filter_past)
+                }
+            FilterChip(
+                selected = selectedFilter == filter,
+                onClick = { onFilterSelected(filter) },
+                label = { Text(label) },
+                modifier = Modifier.testTag("my_plants_filter_${filter.name.lowercase()}"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MyPlantCard(
+    item: UserPlantSummaryItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m)) {
+            PlantCardHeader(
+                name = item.plantName,
+                iconKind =
+                    PlantIconResolver.resolve(
+                        plantId = item.instance.plantId,
+                        plantName = item.plantName,
+                        canonicalName = item.canonicalPlantName,
+                    ),
+                badgeLabel = item.instance.lifecycle?.let { lifecycleLabel(it) },
+            )
+            if (item.cultivarName != null) {
+                Text(text = item.cultivarName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(modifier = Modifier.height(Spacing.xs))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text =
+                        if (item.spaceName != null) {
+                            stringResource(R.string.plant_instance_location_format, item.spaceName)
+                        } else {
+                            stringResource(R.string.plant_instance_unplaced)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val date = item.instance.plantedDate?.date ?: item.instance.plannedDate?.date
+                if (date != null) {
+                    Text(
+                        text = date.toString(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlantCardHeader(
+    name: String,
+    iconKind: PlantIconKind,
+    badgeLabel: String?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlantIcon(kind = iconKind, modifier = Modifier.size(24.dp))
+            Text(text = name, style = MaterialTheme.typography.titleMedium)
+        }
+        badgeLabel?.let { label ->
+            SuggestionChip(onClick = {}, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun lightRequirementLabel(light: LightRequirement): String =
+    when (light) {
+        LightRequirement.FULL_SUN -> stringResource(R.string.light_full_sun)
+        LightRequirement.PARTIAL_SHADE -> stringResource(R.string.light_partial_shade)
+        LightRequirement.FULL_SHADE -> stringResource(R.string.light_full_shade)
+        LightRequirement.VARIABLE -> stringResource(R.string.light_variable)
+        LightRequirement.UNKNOWN -> stringResource(R.string.light_unknown)
+    }
+
+@Composable
+private fun lifecycleLabel(lifecycle: PlantInstanceLifecycle): String =
+    when (lifecycle) {
+        PlantInstanceLifecycle.PLANNED -> stringResource(R.string.plant_lifecycle_planned)
+        PlantInstanceLifecycle.PLANTED -> stringResource(R.string.plant_lifecycle_planted)
+        PlantInstanceLifecycle.ESTABLISHED -> stringResource(R.string.plant_lifecycle_established)
+        PlantInstanceLifecycle.DORMANT -> stringResource(R.string.plant_lifecycle_dormant)
+        PlantInstanceLifecycle.HARVESTED -> stringResource(R.string.plant_lifecycle_harvested)
+        PlantInstanceLifecycle.REMOVED -> stringResource(R.string.plant_lifecycle_removed)
+        PlantInstanceLifecycle.FAILED -> stringResource(R.string.plant_lifecycle_failed)
+        PlantInstanceLifecycle.COMPLETED -> stringResource(R.string.plant_lifecycle_completed)
+    }

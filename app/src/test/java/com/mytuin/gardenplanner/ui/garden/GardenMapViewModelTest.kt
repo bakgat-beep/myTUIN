@@ -5,6 +5,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveSpatialObjectsInGarden
@@ -12,6 +13,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
@@ -106,17 +108,73 @@ class GardenMapViewModelTest {
             updatedAt = 1L,
         )
 
+    private fun createViewModel(
+        gardenRepo: FakeGardenRepository = FakeGardenRepository(),
+        activeGardenRepo: FakeActiveGardenRepository = FakeActiveGardenRepository(),
+        spaceRepo: FakeGrowingSpaceRepository = FakeGrowingSpaceRepository(),
+        objectRepo: FakeSpatialObjectRepository = FakeSpatialObjectRepository(),
+        areaRepo: FakeAreaRepository = FakeAreaRepository(),
+        plantInstanceRepo: com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakePlantInstanceRepository(),
+        plantRepo: com.mytuin.gardenplanner.domain.repository.PlantRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakePlantRepository(),
+        measurementRepo: com.mytuin.gardenplanner.testdoubles.FakeMeasurementRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeMeasurementRepository(),
+        observationRepo: com.mytuin.gardenplanner.testdoubles.FakeObservationRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeObservationRepository(),
+        soilRecordRepo: com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeSoilRecordRepository(),
+        activityRepo: com.mytuin.gardenplanner.testdoubles.FakeActivityRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeActivityRepository(),
+        problemRepo: com.mytuin.gardenplanner.testdoubles.FakeProblemRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeProblemRepository(),
+        experimentRepo: com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeExperimentRepository(),
+    ): GardenMapViewModel =
+        GardenMapViewModel(
+            observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
+            observeGardens =
+                com.mytuin.gardenplanner.domain.usecases.garden
+                    .ObserveGardens(gardenRepo),
+            setActiveGarden =
+                com.mytuin.gardenplanner.domain.usecases.garden
+                    .SetActiveGarden(activeGardenRepo),
+            observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+            observeSpatialObjectsInGarden = ObserveSpatialObjectsInGarden(objectRepo),
+            observeAreasInGarden = ObserveAreasInGarden(areaRepo),
+            observePlantInstancesInGarden =
+                com.mytuin.gardenplanner.domain.usecases.plant
+                    .ObservePlantInstancesInGarden(plantInstanceRepo),
+            observePlants =
+                com.mytuin.gardenplanner.domain.usecases.plant
+                    .ObservePlants(plantRepo),
+            measurementRepository = measurementRepo,
+            observationRepository = observationRepo,
+            soilRecordRepository = soilRecordRepo,
+            activityRepository = activityRepo,
+            problemRepository = problemRepo,
+            experimentRepository = experimentRepo,
+            soilProfileEstimator =
+                com.mytuin.gardenplanner.domain.recommendations
+                    .SoilProfileEstimator(),
+            clock =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeClock(1_000_000L),
+        )
+
     @Test
     fun `no garden emits NoGarden`() =
         runTest {
             val gardenRepo = FakeGardenRepository()
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(FakeGrowingSpaceRepository()),
-                    ObserveSpatialObjectsInGarden(FakeSpatialObjectRepository()),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo)
             val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
             assertEquals(GardenMapUiState.NoGarden, vm.uiState.value)
@@ -128,13 +186,7 @@ class GardenMapViewModelTest {
         runTest {
             val gardenRepo = FakeGardenRepository()
             gardenRepo.insert(sampleGarden())
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(FakeGrowingSpaceRepository()),
-                    ObserveSpatialObjectsInGarden(FakeSpatialObjectRepository()),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
             assertEquals(GardenMapUiState.NoGeometries, vm.uiState.value)
@@ -146,13 +198,7 @@ class GardenMapViewModelTest {
             val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
             val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
             val objectRepo = FakeSpatialObjectRepository().apply { insert(sampleObject("object_1")) }
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(spaceRepo),
-                    ObserveSpatialObjectsInGarden(objectRepo),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, objectRepo = objectRepo)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
             val state = vm.uiState.value
@@ -172,13 +218,7 @@ class GardenMapViewModelTest {
             val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
             val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
             val objectRepo = FakeSpatialObjectRepository().apply { insert(sampleObject("object_1")) }
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(spaceRepo),
-                    ObserveSpatialObjectsInGarden(objectRepo),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, objectRepo = objectRepo)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
 
@@ -198,13 +238,7 @@ class GardenMapViewModelTest {
             val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
             val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
             val objectRepo = FakeSpatialObjectRepository().apply { insert(sampleObject("object_1")) }
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(spaceRepo),
-                    ObserveSpatialObjectsInGarden(objectRepo),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, objectRepo = objectRepo)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
 
@@ -221,13 +255,7 @@ class GardenMapViewModelTest {
             val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
             val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
             val objectRepo = FakeSpatialObjectRepository().apply { insert(sampleObject("object_1")) }
-            val vm =
-                GardenMapViewModel(
-                    gardenRepo,
-                    ObserveGrowingSpacesInGarden(spaceRepo),
-                    ObserveSpatialObjectsInGarden(objectRepo),
-                    ObserveAreasInGarden(FakeAreaRepository()),
-                )
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, objectRepo = objectRepo)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
             testScheduler.advanceUntilIdle()
 
@@ -245,4 +273,415 @@ class GardenMapViewModelTest {
             assertEquals(2, state.shapes.size)
             assertEquals(MapFilterState(), vm.filterState.value)
         }
+
+    @Test
+    fun `space name, distributed plant positions, and unplacedSpaces are surfaced in Ready`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val mappedSpace = sampleSpace("space_1")
+            val unmappedSpace =
+                GrowingSpace(
+                    id = "space_unplaced",
+                    gardenId = "garden_1",
+                    name = "Herb Box",
+                    spaceType = GrowingSpaceType.RAISED_BED,
+                    status = RecordStatus.ACTIVE,
+                    geometry = null,
+                    lengthMetres = null,
+                    widthMetres = null,
+                    heightMetres = null,
+                    diameterMetres = null,
+                    areaSquareMetres = null,
+                    volumeCubicMetres = null,
+                    description = null,
+                    areaId = null,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(mappedSpace)
+                    insert(unmappedSpace)
+                }
+            val piRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+                            id = "pi_1",
+                            gardenId = "garden_1",
+                            plantId = "p_1",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = "space_1",
+                            spatialObjectId = null,
+                            name = "Basil",
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+                            id = "pi_2",
+                            gardenId = "garden_1",
+                            plantId = "p_1",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = "space_1",
+                            spatialObjectId = null,
+                            name = "Parsley",
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, plantInstanceRepo = piRepo)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.unplacedSpaces.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.uiState.value as GardenMapUiState.Ready
+            val spaceShape = state.shapes.first { it.id == "space_1" }
+            assertEquals("Bed space_1", (spaceShape.kind as MapShapeKind.GrowingSpace).name)
+
+            val plantPoints =
+                state.shapes
+                    .filter { it.kind is MapShapeKind.Plant }
+                    .map { (it.geometry as Geometry.Point).at }
+            assertEquals(2, plantPoints.size)
+            assertTrue(plantPoints[0] != plantPoints[1])
+
+            assertEquals(listOf("space_unplaced"), state.unplacedSpaces.map { it.id })
+            assertEquals(listOf("space_unplaced"), vm.unplacedSpaces.value.map { it.id })
+        }
+
+    @Test
+    fun `downstream flow failure emits Error instead of crashing`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val failingPlantRepo =
+                object : com.mytuin.gardenplanner.domain.repository.PlantRepository by
+                com.mytuin.gardenplanner.testdoubles
+                    .FakePlantRepository() {
+                    override fun observePlants(): kotlinx.coroutines.flow.Flow<
+                        List<com.mytuin.gardenplanner.domain.model.plant.Plant>,
+                    > =
+                        kotlinx.coroutines.flow.flow {
+                            error("Corrupt vocabulary value")
+                        }
+                }
+            val vm = createViewModel(gardenRepo = gardenRepo, plantRepo = failingPlantRepo)
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(GardenMapUiState.Error, vm.uiState.value)
+            job.cancel()
+        }
+
+    @Test
+    fun `thematic overlays populate non-color badges and legends for all six modes`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
+            val measRepo =
+                com.mytuin.gardenplanner.testdoubles.FakeMeasurementRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Measurement(
+                            id = "m_ph",
+                            gardenId = "garden_1",
+                            property = com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty.PH,
+                            value = 6.4,
+                            unit = com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit.PH,
+                            measuredAt =
+                                com.mytuin.gardenplanner.domain.model.garden
+                                    .KnownDate(java.time.LocalDate.of(2026, 4, 1)),
+                            confidence = com.mytuin.gardenplanner.domain.vocabulary.Confidence.HIGH,
+                            createdAt = 1L,
+                            areaId = null,
+                            growingSpaceId = "space_1",
+                            spatialObjectId = null,
+                            plantInstanceId = null,
+                            sourceId = null,
+                            notes = null,
+                        ),
+                    )
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Measurement(
+                            id = "m_sun",
+                            gardenId = "garden_1",
+                            property = com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty.SUNLIGHT_HOURS,
+                            value = 7.0,
+                            unit = com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit.HOUR,
+                            measuredAt =
+                                com.mytuin.gardenplanner.domain.model.garden
+                                    .KnownDate(java.time.LocalDate.of(2026, 4, 1)),
+                            confidence = com.mytuin.gardenplanner.domain.vocabulary.Confidence.HIGH,
+                            createdAt = 1L,
+                            areaId = null,
+                            growingSpaceId = "space_1",
+                            spatialObjectId = null,
+                            plantInstanceId = null,
+                            sourceId = null,
+                            notes = null,
+                        ),
+                    )
+                }
+            val actRepo =
+                com.mytuin.gardenplanner.testdoubles.FakeActivityRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Activity(
+                            id = "act_water",
+                            gardenId = "garden_1",
+                            activityType = com.mytuin.gardenplanner.domain.vocabulary.ActivityType.WATERING,
+                            occurredAt = 999_000L,
+                            createdAt = 1L,
+                            areaId = null,
+                            growingSpaceId = "space_1",
+                            spatialObjectId = null,
+                            plantInstanceId = null,
+                            planId = null,
+                            quantity = null,
+                            unit = null,
+                            detail =
+                                com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
+                                    .Watering(null),
+                            dataOrigin = com.mytuin.gardenplanner.domain.vocabulary.DataOrigin.USER_CREATED,
+                            status = RecordStatus.ACTIVE,
+                            notes = null,
+                        ),
+                    )
+                }
+            val plantRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantRepository(
+                    initialPlants =
+                        listOf(
+                            com.mytuin.gardenplanner.domain.model.plant.Plant(
+                                id = "p_tom",
+                                canonicalName = "Tomato",
+                                scientificName = null,
+                                genus = null,
+                                species = null,
+                                family = "Solanaceae",
+                                lifecycle = null,
+                                description = null,
+                                status = RecordStatus.ACTIVE,
+                                createdAt = 1L,
+                                updatedAt = 1L,
+                                growthRate = null,
+                                supportRequirement = null,
+                                lightRequirement = null,
+                                shadeTolerance = null,
+                                temperatureClass = null,
+                                frostSensitivity = null,
+                                heatTolerance = null,
+                                droughtTolerance = null,
+                                salinityTolerance = null,
+                                waterloggingTolerance = null,
+                                maturity = null,
+                                maintenanceDemand = null,
+                                pollinationRequirement = null,
+                                containerSuitable = true,
+                                fertilityRequirement = null,
+                                toxicity = null,
+                            ),
+                        ),
+                )
+            val piRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository().apply {
+                    insert(
+                        sampleInstance("pi_now", "p_tom", com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED),
+                    )
+                    insert(
+                        sampleInstance("pi_past", "p_tom", com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.HARVESTED),
+                    )
+                }
+            val problemRepo =
+                com.mytuin.gardenplanner.testdoubles.FakeProblemRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Problem(
+                            id = "prob_1",
+                            gardenId = "garden_1",
+                            name = "Blossom end rot",
+                            problemType = com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory.NUTRIENT_ISSUE,
+                            status = com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus.CONFIRMED,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                            severity = com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity.MAJOR,
+                            confidence = com.mytuin.gardenplanner.domain.vocabulary.Confidence.HIGH,
+                            recordStatus = RecordStatus.ACTIVE,
+                            description = null,
+                            areaId = null,
+                            growingSpaceId = "space_1",
+                            plantInstanceId = null,
+                            notes = null,
+                            priority = com.mytuin.gardenplanner.domain.vocabulary.ProblemPriority.HIGH,
+                        ),
+                    )
+                }
+            val expRepo =
+                com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Experiment(
+                            id = "exp_1",
+                            gardenId = "garden_1",
+                            name = "Mulch trial",
+                            question = "Retains moisture?",
+                            status = com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                            hypothesis = null,
+                            startDate = null,
+                            endDate = null,
+                            notes = null,
+                        ),
+                    )
+                    addLink(
+                        com.mytuin.gardenplanner.domain.model.garden.ExperimentLink(
+                            experimentId = "exp_1",
+                            linkedType = com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType.ACTIVITY,
+                            linkedId = "act_water",
+                            notes = null,
+                        ),
+                    )
+                }
+            val vm =
+                createViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = spaceRepo,
+                    plantInstanceRepo = piRepo,
+                    plantRepo = plantRepo,
+                    measurementRepo = measRepo,
+                    activityRepo = actRepo,
+                    problemRepo = problemRepo,
+                    experimentRepo = expRepo,
+                )
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+            val expectedBadges =
+                mapOf(
+                    MapThematicOverlay.SOIL to "pH 6.4",
+                    MapThematicOverlay.LIGHT to "7.0h",
+                    MapThematicOverlay.WATER to "Watered",
+                    MapThematicOverlay.ROTATION to "Repeat: Solanaceae",
+                    MapThematicOverlay.PROBLEMS to "1 issue",
+                    MapThematicOverlay.EXPERIMENTS to "1 exp",
+                )
+            expectedBadges.forEach { (overlay, expectedBadge) ->
+                vm.setThematicOverlay(overlay)
+                testScheduler.advanceUntilIdle()
+                val ready = vm.uiState.value as GardenMapUiState.Ready
+                val spaceKind = ready.shapes.first { it.id == "space_1" }.kind as MapShapeKind.GrowingSpace
+                assertEquals(expectedBadge, spaceKind.overlayBadge)
+                assertTrue(ready.overlayLegend.isNotEmpty())
+            }
+            job.cancel()
+        }
+
+    @Test
+    fun `plant lifecycle filters and switchGarden update map state`() =
+        runTest {
+            val garden1 = sampleGarden()
+            val garden2 = garden1.copy(id = "garden_2", name = "Front Verge")
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(garden1)
+                    insert(garden2)
+                }
+            val activeRepo = FakeActiveGardenRepository(garden1.id)
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(sampleSpace("space_1"))
+                    insert(sampleSpace("space_2").copy(gardenId = "garden_2"))
+                }
+            val piRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository().apply {
+                    insert(sampleInstance("pi_plan", "p_1", com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANNED))
+                    insert(sampleInstance("pi_act", "p_1", com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED))
+                    insert(sampleInstance("pi_old", "p_1", com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.HARVESTED))
+                }
+            val vm =
+                createViewModel(
+                    gardenRepo = gardenRepo,
+                    activeGardenRepo = activeRepo,
+                    spaceRepo = spaceRepo,
+                    plantInstanceRepo = piRepo,
+                )
+            val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.gardens.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val initial = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(
+                setOf("pi_plan", "pi_act"),
+                initial.shapes
+                    .filter { it.kind is MapShapeKind.Plant }
+                    .map { it.id }
+                    .toSet(),
+            )
+
+            vm.setShowPlannedPlants(false)
+            vm.setShowHistoricalPlants(true)
+            testScheduler.advanceUntilIdle()
+            val toggled = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(
+                setOf("pi_act", "pi_old"),
+                toggled.shapes
+                    .filter { it.kind is MapShapeKind.Plant }
+                    .map { it.id }
+                    .toSet(),
+            )
+
+            vm.switchGarden("garden_2")
+            testScheduler.advanceUntilIdle()
+            val switched = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals("garden_2", switched.gardenId)
+            assertEquals("Front Verge", switched.gardenName)
+            assertEquals(2, switched.gardens.size)
+            job1.cancel()
+            job2.cancel()
+        }
+
+    private fun sampleInstance(
+        id: String,
+        plantId: String,
+        lifecycle: com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle,
+    ) = com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+        id = id,
+        gardenId = "garden_1",
+        plantId = plantId,
+        status = RecordStatus.ACTIVE,
+        cultivarId = null,
+        growingSpaceId = "space_1",
+        spatialObjectId = null,
+        name = id,
+        quantity = 1,
+        plannedDate = null,
+        plantedDate = null,
+        expectedEndDate = null,
+        removedDate = null,
+        plantingStock = null,
+        lifecycle = lifecycle,
+        geometry = null,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 }

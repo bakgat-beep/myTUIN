@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.model.garden
 
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
@@ -44,4 +45,5 @@ data class Plan(
     val unit: QuantityUnit?,
     val priority: PlanningPriority?,
     val notes: String?,
+    val recurrence: PlanRecurrence? = null,
 )

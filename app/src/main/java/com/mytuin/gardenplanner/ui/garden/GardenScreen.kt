@@ -1,15 +1,27 @@
 package com.mytuin.gardenplanner.ui.garden
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 
 @Composable
 fun GardenScreen(
     onNavigateToHistory: () -> Unit,
+    onNavigateToCreateGarden: () -> Unit = {},
+    onNavigateToGrowingSpaces: () -> Unit = {},
+    onNavigateToCreateGrowingSpace: () -> Unit = {},
+    onAddPlantAtLocation: (spaceId: String, coordX: Double, coordY: Double) -> Unit = { _, _, _ -> },
+    onNavigateToGrowingSpaceDetail: (spaceId: String) -> Unit = {},
+    onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit = {},
+    onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
+    onSelectionContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: GardenMapViewModel = hiltViewModel(),
     editViewModel: GardenMapEditViewModel = hiltViewModel(),
@@ -17,36 +29,125 @@ fun GardenScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val editState by editViewModel.uiState.collectAsStateWithLifecycle()
+    val activeGardenId by viewModel.activeGardenId.collectAsStateWithLifecycle()
+    val gardens by viewModel.gardens.collectAsStateWithLifecycle()
+    val unplacedSpaces by viewModel.unplacedSpaces.collectAsStateWithLifecycle()
+    var pendingPlaceSpace by remember { mutableStateOf<GrowingSpace?>(null) }
 
-    val filterCallbacks =
-        remember(viewModel) {
-            MapLayersCallbacks(
-                onShowAreasChange = viewModel::setShowAreas,
-                onShowGrowingSpacesChange = viewModel::setShowGrowingSpaces,
-                onShowSpatialObjectsChange = viewModel::setShowSpatialObjects,
-                onToggleGrowingSpaceType = viewModel::toggleHiddenGrowingSpaceType,
-                onToggleInfrastructureType = viewModel::toggleHiddenInfrastructureType,
-                onReset = viewModel::resetFilters,
-            )
+    LaunchedEffect(editState.selectedShapeId, uiState) {
+        val selectedId = editState.selectedShapeId
+        val ready = uiState as? GardenMapUiState.Ready
+        val shape = if (selectedId != null && ready != null) ready.shapes.firstOrNull { it.id == selectedId } else null
+        when (val kind = shape?.kind) {
+            is MapShapeKind.GrowingSpace -> onSelectionContextChanged(shape.id, null)
+            is MapShapeKind.Plant -> onSelectionContextChanged(kind.growingSpaceId, shape.id)
+            else -> onSelectionContextChanged(null, null)
         }
+    }
+
+    val filterCallbacks = rememberFilterCallbacks(viewModel)
     val callbacks =
-        remember(editViewModel, filterCallbacks, onNavigateToHistory) {
-            GardenMapScreenCallbacks(
-                onSelectShape = editViewModel::selectShape,
-                onClearSelection = editViewModel::clearSelection,
-                onSaveGeometry = editViewModel::saveGeometry,
-                onArchiveSelected = editViewModel::archiveSelected,
-                onUndoSelected = editViewModel::undoLastEdit,
-                onNavigateToHistory = onNavigateToHistory,
-                filterCallbacks = filterCallbacks,
-            )
-        }
+        rememberScreenCallbacks(
+            viewModel = viewModel,
+            editViewModel = editViewModel,
+            filterCallbacks = filterCallbacks,
+            pendingPlaceSpace = pendingPlaceSpace,
+            onRequestPlaceSpace = { space -> pendingPlaceSpace = space },
+            onNavigateToHistory = onNavigateToHistory,
+            onNavigateToCreateGarden = onNavigateToCreateGarden,
+            onNavigateToGrowingSpaces = onNavigateToGrowingSpaces,
+            onNavigateToCreateGrowingSpace = onNavigateToCreateGrowingSpace,
+            onAddPlantAtLocation = onAddPlantAtLocation,
+            onNavigateToGrowingSpaceDetail = onNavigateToGrowingSpaceDetail,
+            onNavigateToPlantInstanceDetail = onNavigateToPlantInstanceDetail,
+            onNavigateToSpatialObjectDetail = onNavigateToSpatialObjectDetail,
+        )
 
     GardenMapScreen(
         uiState = uiState,
         filterState = filterState,
         editState = editState,
         callbacks = callbacks,
+        activeGardenId = activeGardenId,
+        gardens = gardens,
+        unplacedSpaces = unplacedSpaces,
         modifier = modifier,
     )
 }
+
+@Composable
+private fun rememberFilterCallbacks(viewModel: GardenMapViewModel): MapLayersCallbacks =
+    remember(viewModel) {
+        MapLayersCallbacks(
+            onShowAreasChange = viewModel::setShowAreas,
+            onShowGrowingSpacesChange = viewModel::setShowGrowingSpaces,
+            onShowSpatialObjectsChange = viewModel::setShowSpatialObjects,
+            onShowPlantsChange = viewModel::setShowPlants,
+            onToggleGrowingSpaceType = viewModel::toggleHiddenGrowingSpaceType,
+            onToggleInfrastructureType = viewModel::toggleHiddenInfrastructureType,
+            onReset = viewModel::resetFilters,
+            onShowPlannedPlantsChange = viewModel::setShowPlannedPlants,
+            onShowActivePlantsChange = viewModel::setShowActivePlants,
+            onShowHistoricalPlantsChange = viewModel::setShowHistoricalPlants,
+            onSelectOverlay = viewModel::setThematicOverlay,
+        )
+    }
+
+@Suppress("LongParameterList")
+@Composable
+private fun rememberScreenCallbacks(
+    viewModel: GardenMapViewModel,
+    editViewModel: GardenMapEditViewModel,
+    filterCallbacks: MapLayersCallbacks,
+    pendingPlaceSpace: GrowingSpace?,
+    onRequestPlaceSpace: (GrowingSpace?) -> Unit,
+    onNavigateToHistory: () -> Unit,
+    onNavigateToCreateGarden: () -> Unit,
+    onNavigateToGrowingSpaces: () -> Unit,
+    onNavigateToCreateGrowingSpace: () -> Unit,
+    onAddPlantAtLocation: (spaceId: String, coordX: Double, coordY: Double) -> Unit,
+    onNavigateToGrowingSpaceDetail: (spaceId: String) -> Unit,
+    onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit,
+    onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit,
+): GardenMapScreenCallbacks =
+    remember(
+        viewModel,
+        editViewModel,
+        filterCallbacks,
+        onNavigateToHistory,
+        onNavigateToCreateGarden,
+        onNavigateToGrowingSpaces,
+        onNavigateToCreateGrowingSpace,
+        onAddPlantAtLocation,
+        onNavigateToGrowingSpaceDetail,
+        onNavigateToPlantInstanceDetail,
+        onNavigateToSpatialObjectDetail,
+        pendingPlaceSpace,
+    ) {
+        GardenMapScreenCallbacks(
+            onSelectShape = editViewModel::selectShape,
+            onClearSelection = editViewModel::clearSelection,
+            onSaveGeometry = { shape, geometry, spaces ->
+                editViewModel.saveGeometry(shape, geometry, spaces)
+            },
+            onArchiveSelected = editViewModel::archiveSelected,
+            onUndoSelected = editViewModel::undoLastEdit,
+            onNavigateToHistory = onNavigateToHistory,
+            onNavigateToCreateGarden = onNavigateToCreateGarden,
+            onNavigateToGrowingSpaces = onNavigateToGrowingSpaces,
+            onNavigateToCreateGrowingSpace = onNavigateToCreateGrowingSpace,
+            onAddPlantAtLocation = onAddPlantAtLocation,
+            onNavigateToGrowingSpaceDetail = onNavigateToGrowingSpaceDetail,
+            onNavigateToPlantInstanceDetail = onNavigateToPlantInstanceDetail,
+            onNavigateToSpatialObjectDetail = onNavigateToSpatialObjectDetail,
+            onPlaceExistingSpace = editViewModel::placeExistingSpace,
+            onCreateSpaceOnMap = editViewModel::createSpaceOnMap,
+            onAutoPlaceUnplacedSpaces = editViewModel::autoPlaceUnplacedSpaces,
+            pendingPlaceSpace = pendingPlaceSpace,
+            onRequestPlaceSpace = onRequestPlaceSpace,
+            onUndoArchive = editViewModel::undoArchive,
+            onDismissArchiveUndo = editViewModel::dismissArchiveUndo,
+            onSelectGarden = viewModel::switchGarden,
+            filterCallbacks = filterCallbacks,
+        )
+    }

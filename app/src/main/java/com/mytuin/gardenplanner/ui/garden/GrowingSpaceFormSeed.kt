@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 
@@ -32,18 +34,47 @@ data class GrowingSpaceFormSeed(
     val rectY2: String = "",
 ) {
     companion object {
-        fun fromSpace(space: GrowingSpace): GrowingSpaceFormSeed =
+        fun fromSpace(
+            space: GrowingSpace,
+            unitSystem: UnitSystem = UnitSystem.DEFAULT,
+        ): GrowingSpaceFormSeed =
             GrowingSpaceFormSeed(
                 name = space.name,
                 spaceType = space.spaceType,
                 description = space.description ?: "",
-                lengthText = space.lengthMetres?.toString() ?: "",
-                widthText = space.widthMetres?.toString() ?: "",
-                heightText = space.heightMetres?.toString() ?: "",
-                diameterText = space.diameterMetres?.toString() ?: "",
-                areaText = space.areaSquareMetres?.toString() ?: "",
-                volumeText = space.volumeCubicMetres?.toString() ?: "",
+                lengthText = formatLen(space.lengthMetres, unitSystem),
+                widthText = formatLen(space.widthMetres, unitSystem),
+                heightText = formatLen(space.heightMetres, unitSystem),
+                diameterText = formatLen(space.diameterMetres, unitSystem),
+                areaText =
+                    space.areaSquareMetres?.let {
+                        if (unitSystem == UnitSystem.METRIC) {
+                            it.toString()
+                        } else {
+                            UnitConverter.formatNumber(UnitConverter.areaToDisplay(it, unitSystem))
+                        }
+                    } ?: "",
+                volumeText =
+                    space.volumeCubicMetres?.let {
+                        if (unitSystem == UnitSystem.METRIC) {
+                            it.toString()
+                        } else {
+                            UnitConverter.formatNumber(UnitConverter.volumeToDisplay(it, unitSystem))
+                        }
+                    } ?: "",
                 notes = space.notes ?: "",
             )
+
+        private fun formatLen(
+            metres: Double?,
+            unitSystem: UnitSystem,
+        ): String =
+            metres?.let {
+                if (unitSystem == UnitSystem.METRIC) {
+                    it.toString()
+                } else {
+                    UnitConverter.formatNumber(UnitConverter.lengthToDisplay(it, unitSystem))
+                }
+            } ?: ""
     }
 }

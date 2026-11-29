@@ -79,6 +79,24 @@ class FakeSpatialObjectRepository : SpatialObjectRepository {
             }
     }
 
+    override suspend fun revertGeometryWithoutHistory(
+        id: String,
+        geometry: Geometry,
+        updatedAt: Long,
+    ) {
+        if (store.value.none { it.id == id }) {
+            throw NotFoundError("SpatialObject", id)
+        }
+        store.value =
+            store.value.map { obj ->
+                if (obj.id == id) {
+                    obj.copy(geometry = geometry, updatedAt = updatedAt)
+                } else {
+                    obj
+                }
+            }
+    }
+
     override suspend fun archive(
         id: String,
         archivedAt: Long,

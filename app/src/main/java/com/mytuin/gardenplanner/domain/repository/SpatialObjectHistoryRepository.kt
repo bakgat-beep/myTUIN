@@ -24,4 +24,10 @@ interface SpatialObjectHistoryRepository {
         spatialObjectId: String,
         atMillis: Long,
     ): SpatialObjectHistory?
+
+    suspend fun getHistoryById(id: String): SpatialObjectHistory?
+
+    suspend fun insert(history: SpatialObjectHistory)
+
+    suspend fun deleteById(id: String)
 }
