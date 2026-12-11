@@ -41,7 +41,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -74,17 +73,20 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
+import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.harvestSizeCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantInstanceLifecycleLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
 import com.mytuin.gardenplanner.ui.problem.ProblemListSection
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlantInstanceDetailScreen(
     onNavigateBack: () -> Unit,
@@ -100,10 +102,10 @@ fun PlantInstanceDetailScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
     var editingLogRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
-    val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
 
     PlantInstanceOverlays(
         uiState = uiState,
+        viewModel = viewModel,
         showArchiveDialog = showArchiveDialog,
         showLocationDialog = showLocationDialog,
         showEditDialog = showEditDialog,
@@ -111,26 +113,11 @@ fun PlantInstanceDetailScreen(
         editingLogRecord = editingLogRecord,
         snackbarHostState = snackbarHostState,
         onNavigateBack = onNavigateBack,
-        onArchiveConfirm = {
-            showArchiveDialog = false
-            viewModel.archive()
-        },
         onArchiveDismiss = { showArchiveDialog = false },
         onLocationDismiss = { showLocationDialog = false },
-        onLocationSelect = { newSpaceId, clearCoordinates ->
-            showLocationDialog = false
-            viewModel.updateLocation(newSpaceId, clearCoordinates)
-        },
-        onEditDismiss = {
-            viewModel.clearDetailError()
-            showEditDialog = false
-        },
-        onEditSave = { name, qty, cultivarId, isPlanted, date, stock, notes ->
-            viewModel.saveDetails(name, qty, cultivarId, isPlanted, date, stock, notes) { showEditDialog = false }
-        },
+        onEditDismiss = { showEditDialog = false },
         onDismissQuickLog = { activeQuickLogMode = null },
         onDismissEditLog = { editingLogRecord = null },
-        onLogEdited = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
     )
 
     PlantInstanceDetailScaffold(
@@ -198,6 +185,7 @@ private fun PlantInstanceDetailScaffold(
 @Composable
 private fun PlantInstanceOverlays(
     uiState: PlantInstanceDetailUiState,
+    viewModel: PlantInstanceDetailViewModel,
     showArchiveDialog: Boolean,
     showLocationDialog: Boolean,
     showEditDialog: Boolean,
@@ -205,50 +193,87 @@ private fun PlantInstanceOverlays(
     editingLogRecord: EditableLogRecord?,
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
-    onArchiveConfirm: () -> Unit,
     onArchiveDismiss: () -> Unit,
     onLocationDismiss: () -> Unit,
-    onLocationSelect: (String?, Boolean) -> Unit,
     onEditDismiss: () -> Unit,
-    onEditSave: (
-        name: String,
-        quantityText: String,
-        cultivarId: String?,
-        isPlanted: Boolean,
-        date: java.time.LocalDate,
-        stock: com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType?,
-        notes: String,
-    ) -> Unit,
     onDismissQuickLog: () -> Unit,
     onDismissEditLog: () -> Unit,
-    onLogEdited: () -> Unit,
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
 
+    LaunchedEffect(uiState.actionError) {
+        val message = uiState.actionError ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearActionError()
+    }
     LaunchedEffect(uiState.isArchived) {
         if (uiState.isArchived) onNavigateBack()
     }
-
     QuickLogSnackbarEffect(
         event = lastSavedEvent,
         snackbarHostState = snackbarHostState,
         onHandled = { lastSavedEvent = null },
     )
 
-    if (showArchiveDialog) {
-        ArchivePlantConfirmDialog(onConfirm = onArchiveConfirm, onDismiss = onArchiveDismiss)
-    }
+    PlantInstanceDialogs(
+        uiState = uiState,
+        viewModel = viewModel,
+        showArchiveDialog = showArchiveDialog,
+        showLocationDialog = showLocationDialog,
+        showEditDialog = showEditDialog,
+        activeQuickLogMode = activeQuickLogMode,
+        editingLogRecord = editingLogRecord,
+        onArchiveDismiss = onArchiveDismiss,
+        onLocationDismiss = onLocationDismiss,
+        onEditDismiss = onEditDismiss,
+        onDismissQuickLog = onDismissQuickLog,
+        onDismissEditLog = onDismissEditLog,
+        onQuickLogSaved = { result, undo -> lastSavedEvent = QuickLogSavedEvent(result, undo) },
+        onLogEdited = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
+    )
+}
 
+@Suppress("LongParameterList")
+@Composable
+private fun PlantInstanceDialogs(
+    uiState: PlantInstanceDetailUiState,
+    viewModel: PlantInstanceDetailViewModel,
+    showArchiveDialog: Boolean,
+    showLocationDialog: Boolean,
+    showEditDialog: Boolean,
+    activeQuickLogMode: QuickLogMode?,
+    editingLogRecord: EditableLogRecord?,
+    onArchiveDismiss: () -> Unit,
+    onLocationDismiss: () -> Unit,
+    onEditDismiss: () -> Unit,
+    onDismissQuickLog: () -> Unit,
+    onDismissEditLog: () -> Unit,
+    onQuickLogSaved: (com.mytuin.gardenplanner.ui.activity.QuickLogSavedResult, () -> Unit) -> Unit,
+    onLogEdited: () -> Unit,
+) {
+    if (showArchiveDialog) {
+        ArchivePlantConfirmDialog(
+            onConfirm = {
+                onArchiveDismiss()
+                viewModel.archive()
+            },
+            onDismiss = onArchiveDismiss,
+        )
+    }
     if (showLocationDialog) {
         ChangeLocationDialog(
             currentSpaceId = uiState.instance?.growingSpaceId,
             hasCoordinates = uiState.instance?.geometry != null,
             availableSpaces = uiState.availableSpaces,
             onDismiss = onLocationDismiss,
-            onSelectLocation = onLocationSelect,
+            onSelectLocation = { newSpaceId, clearCoordinates ->
+                onLocationDismiss()
+                viewModel.updateLocation(newSpaceId, clearCoordinates)
+            },
         )
     }
-
     val loadedInstance = uiState.instance
     if (showEditDialog && loadedInstance != null) {
         EditPlantInstanceDialog(
@@ -256,27 +281,28 @@ private fun PlantInstanceOverlays(
             availableCultivars = uiState.availableCultivars,
             isSaving = uiState.isSavingDetails,
             errorMessage = uiState.detailError,
-            onDismiss = onEditDismiss,
-            onSave = onEditSave,
+            onDismiss = {
+                viewModel.clearDetailError()
+                onEditDismiss()
+            },
+            onSave = { name, qty, cultivarId, isPlanted, date, stock, notes ->
+                viewModel.saveDetails(name, qty, cultivarId, isPlanted, date, stock, notes, onEditDismiss)
+            },
+            defaultDate =
+                uiState.defaultDate.takeIf { it != java.time.LocalDate.EPOCH } ?: java.time.LocalDate.now(java.time.ZoneOffset.UTC),
         )
     }
-
     activeQuickLogMode?.let { mode ->
         QuickLogDialog(
             mode = mode,
             onDismiss = onDismissQuickLog,
             initialSpaceId = uiState.instance?.growingSpaceId,
             initialPlantInstanceId = uiState.instance?.id,
-            onSavedResult = { result, undo -> lastSavedEvent = QuickLogSavedEvent(result, undo) },
+            onSavedResult = onQuickLogSaved,
         )
     }
-
     editingLogRecord?.let { record ->
-        EditLogDialog(
-            record = record,
-            onDismiss = onDismissEditLog,
-            onSaved = onLogEdited,
-        )
+        EditLogDialog(record = record, onDismiss = onDismissEditLog, onSaved = onLogEdited)
     }
 }
 
@@ -394,6 +420,7 @@ private fun PlantInstanceDetailContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlantInstanceHeader(
     primaryTitle: String,
@@ -405,19 +432,19 @@ private fun PlantInstanceHeader(
     if (subtext.isNotBlank()) {
         Text(text = subtext, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
     }
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
         instance.lifecycle?.let { lc ->
-            SuggestionChip(onClick = {}, label = { Text(stringResource(plantInstanceLifecycleLabelRes(lc))) })
+            StatusPill(text = stringResource(plantInstanceLifecycleLabelRes(lc)))
         }
         instance.quantity?.let { qty ->
-            SuggestionChip(onClick = {}, label = { Text(stringResource(R.string.plant_instance_quantity_format, qty)) })
+            StatusPill(text = stringResource(R.string.plant_instance_quantity_format, qty))
         }
         instance.plantingStock?.let { stock ->
-            SuggestionChip(onClick = {}, label = { Text(stringResource(plantingStockTypeLabelRes(stock))) })
+            StatusPill(text = stringResource(plantingStockTypeLabelRes(stock)))
         }
     }
 }
@@ -587,7 +614,11 @@ private fun PlantHistorySection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(plantHistoryTitle(item), style = MaterialTheme.typography.bodyMedium)
-                        Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            plantHistorySubtitle(item),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     item.editableRecord?.let { record ->
                         IconButton(
@@ -607,7 +638,15 @@ private fun PlantHistorySection(
 private fun plantHistoryTitle(item: PlantInstanceHistoryItem): String =
     when (val kind = item.kind) {
         PlantHistoryKind.MovedSpot -> stringResource(R.string.timeline_moved_spot)
-        is PlantHistoryKind.ActivityEvent -> stringResource(activityTypeLabelRes(kind.type))
+        is PlantHistoryKind.ActivityEvent -> {
+            val typeLabel = stringResource(activityTypeLabelRes(kind.type))
+            val methodLabel = activityDetailMethodLabelRes(kind.detail)?.let { stringResource(it) }
+            if (methodLabel != null) {
+                stringResource(R.string.timeline_activity_with_method_format, typeLabel, methodLabel)
+            } else {
+                typeLabel
+            }
+        }
         is PlantHistoryKind.ObservationEvent ->
             stringResource(R.string.timeline_observation_format, stringResource(observationTypeLabelRes(kind.type)))
         is PlantHistoryKind.HarvestEvent ->
@@ -620,6 +659,21 @@ private fun plantHistoryTitle(item: PlantInstanceHistoryItem): String =
         }
         null -> item.title
     }
+
+@Composable
+private fun plantHistorySubtitle(item: PlantInstanceHistoryItem): String {
+    val kind = item.kind
+    val extras =
+        if (kind is PlantHistoryKind.HarvestEvent) {
+            listOfNotNull(
+                kind.sizeCategory?.let { stringResource(harvestSizeCategoryLabelRes(it)) },
+                kind.preservationMethod?.let { stringResource(preservationMethodLabelRes(it)) },
+            )
+        } else {
+            emptyList()
+        }
+    return (extras + item.subtitle).filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 @Composable
 private fun DetailItem(

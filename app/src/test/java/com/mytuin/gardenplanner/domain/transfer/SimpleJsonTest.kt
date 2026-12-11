@@ -36,4 +36,20 @@ class SimpleJsonTest {
         assertEquals(1, atLimit.count { it == '1' })
         SimpleJson.parse(atLimit)
     }
+
+    @Test
+    fun `parse and toJson reject non-finite and overflowing numbers`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("1e400")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("-1e400")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Double.NaN.toJson()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Double.POSITIVE_INFINITY.toJson()
+        }
+    }
 }

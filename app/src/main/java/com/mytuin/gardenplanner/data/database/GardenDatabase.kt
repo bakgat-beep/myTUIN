@@ -84,7 +84,7 @@ import com.mytuin.gardenplanner.data.entities.SpatialObjectEntity
 import com.mytuin.gardenplanner.data.entities.SpatialObjectHistoryEntity
 import com.mytuin.gardenplanner.data.entities.UserDecisionEntity
 
-const val GARDEN_DATABASE_VERSION: Int = 30
+const val GARDEN_DATABASE_VERSION: Int = 31
 
 /**
  * The V1 Room database.
@@ -121,6 +121,7 @@ const val GARDEN_DATABASE_VERSION: Int = 30
  *   v28 — adds spatial_object_history companion table (Phase 2 step 9g, DEC-051).
  *   v29 — adds recurrence column to plan (structured recurring cadence).
  *   v30 — adds plant/cultivar provenance columns and cultivar_override table.
+ *   v31 — adds Activity.intervention_type and Harvest.preservation_method.
  *
  * All migrations are @AutoMigration. Room derives the SQL from the
  * schema diff at compile time.
@@ -201,6 +202,7 @@ const val GARDEN_DATABASE_VERSION: Int = 30
         AutoMigration(from = 27, to = 28),
         AutoMigration(from = 28, to = 29),
         AutoMigration(from = 29, to = 30),
+        AutoMigration(from = 30, to = 31),
     ],
 )
 @TypeConverters(VocabularyConverters::class)

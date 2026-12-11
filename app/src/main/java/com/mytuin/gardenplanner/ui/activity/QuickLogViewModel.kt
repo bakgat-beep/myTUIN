@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.activity
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,7 +19,6 @@ import com.mytuin.gardenplanner.domain.model.garden.NewObservation
 import com.mytuin.gardenplanner.domain.model.garden.ObservationStructuredValues
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
-import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
@@ -33,16 +33,24 @@ import com.mytuin.gardenplanner.domain.usecases.harvest.CreateHarvestLoss
 import com.mytuin.gardenplanner.domain.usecases.harvest.DeleteHarvestLoss
 import com.mytuin.gardenplanner.domain.usecases.observation.ArchiveObservation
 import com.mytuin.gardenplanner.domain.usecases.observation.CreateObservation
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
+import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
+import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
+import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalDate
@@ -146,6 +154,7 @@ data class QuickLogSavedResult(
     val spaceId: String? = null,
     val plantInstanceId: String? = null,
     val linkedPlanId: String? = null,
+    val areaId: String? = null,
 )
 
 data class QuickLogUiState(
@@ -154,6 +163,7 @@ data class QuickLogUiState(
     val growingSpaces: List<GrowingSpace> = emptyList(),
     val plantInstances: List<PlantInstance> = emptyList(),
     val plantLabels: Map<String, String> = emptyMap(),
+    val selectedAreaId: String? = null,
     val selectedSpaceId: String? = null,
     val selectedPlantInstanceId: String? = null,
     val linkedPlanId: String? = null,
@@ -167,6 +177,13 @@ data class QuickLogUiState(
     val observationFindings: Set<ObservationQuickFinding> = emptySet(),
     val observationConfidence: Confidence = Confidence.NOT_ASSESSED,
     val harvestSizeCategory: HarvestSizeCategory? = null,
+    val harvestPreservationMethod: PreservationMethod? = null,
+    val plantingMethod: PlantingMethod? = null,
+    val wateringMethod: WateringMethod? = null,
+    val feedingMethod: FeedingMethod? = null,
+    val pruningMethod: PruningMethod? = null,
+    val soilWorkMethod: SoilWorkMethod? = null,
+    val interventionType: InterventionType? = null,
     val lossCause: HarvestLossCause = HarvestLossCause.PEST,
     val lossSeverity: HarvestLossSeverity = HarvestLossSeverity.MODERATE,
     val isSaving: Boolean = false,
@@ -229,39 +246,35 @@ class QuickLogViewModel
 
         private fun loadData() {
             viewModelScope.launch {
-                observeActiveGarden().collect { garden ->
-                    _uiState.update { it.copy(currentGarden = garden) }
-                }
-            }
-            viewModelScope.launch {
-                observeActiveGarden()
-                    .flatMapLatest { garden ->
-                        if (garden == null) flowOf(emptyList()) else growingSpaceRepository.observeGrowingSpacesInGarden(garden.id)
-                    }.collect { spaces ->
-                        _uiState.update { it.copy(growingSpaces = spaces) }
-                    }
-            }
-            viewModelScope.launch {
                 observeActiveGarden()
                     .flatMapLatest { garden ->
                         if (garden == null) {
-                            flowOf(emptyList<PlantInstance>() to emptyMap<String, Plant>())
+                            flowOf(QuickLogLoadedData(null, emptyList(), emptyList(), emptyMap()))
                         } else {
                             combine(
+                                growingSpaceRepository.observeGrowingSpacesInGarden(garden.id),
                                 plantInstanceRepository.observePlantInstancesInGarden(garden.id),
                                 plantRepository.observePlants(),
-                            ) { instances, plants ->
-                                instances to plants.associateBy { it.id }
+                            ) { spaces, instances, plants ->
+                                val plantsById = plants.associateBy { it.id }
+                                val activeInstances = instances.filter { it.status == RecordStatus.ACTIVE }
+                                val labels =
+                                    activeInstances.associate { instance ->
+                                        val canonical = plantsById[instance.plantId]?.canonicalName
+                                        instance.id to (instance.name ?: canonical ?: "Crop #${instance.id.takeLast(ID_SUFFIX_CHARS)}")
+                                    }
+                                QuickLogLoadedData(garden, spaces, activeInstances, labels)
                             }
                         }
-                    }.collect { (instances, plantsById) ->
-                        val activeInstances = instances.filter { it.status == RecordStatus.ACTIVE }
-                        val labels =
-                            activeInstances.associate { instance ->
-                                val canonical = plantsById[instance.plantId]?.canonicalName
-                                instance.id to (instance.name ?: canonical ?: "Crop #${instance.id.takeLast(ID_SUFFIX_CHARS)}")
-                            }
-                        _uiState.update { it.copy(plantInstances = activeInstances, plantLabels = labels) }
+                    }.collect { loaded ->
+                        _uiState.update { state ->
+                            state.copy(
+                                currentGarden = loaded.garden,
+                                growingSpaces = loaded.spaces,
+                                plantInstances = loaded.instances,
+                                plantLabels = loaded.labels,
+                            )
+                        }
                     }
             }
         }
@@ -271,10 +284,12 @@ class QuickLogViewModel
             spaceId: String?,
             plantInstanceId: String?,
             planId: String? = null,
+            areaId: String? = null,
         ) {
             setMode(mode)
             _uiState.update {
                 it.copy(
+                    selectedAreaId = areaId,
                     selectedSpaceId = spaceId,
                     selectedPlantInstanceId = plantInstanceId,
                     linkedPlanId = planId,
@@ -288,6 +303,7 @@ class QuickLogViewModel
             _uiState.update {
                 it.copy(
                     mode = mode,
+                    selectedAreaId = null,
                     linkedPlanId = null,
                     selectedDisplayUnit = defaultOption,
                     selectedUnit = defaultOption?.canonicalUnit,
@@ -299,6 +315,13 @@ class QuickLogViewModel
                         },
                     recordDate = todayForGarden(it.currentGarden),
                     harvestSizeCategory = null,
+                    harvestPreservationMethod = null,
+                    plantingMethod = null,
+                    wateringMethod = null,
+                    feedingMethod = null,
+                    pruningMethod = null,
+                    soilWorkMethod = null,
+                    interventionType = null,
                     observationFindings = emptySet(),
                     observationConfidence = Confidence.NOT_ASSESSED,
                     errorMessage = null,
@@ -409,6 +432,34 @@ class QuickLogViewModel
             _uiState.update { it.copy(harvestSizeCategory = category) }
         }
 
+        fun setHarvestPreservationMethod(method: PreservationMethod?) {
+            _uiState.update { it.copy(harvestPreservationMethod = method) }
+        }
+
+        fun setPlantingMethod(method: PlantingMethod?) {
+            _uiState.update { it.copy(plantingMethod = method) }
+        }
+
+        fun setWateringMethod(method: WateringMethod?) {
+            _uiState.update { it.copy(wateringMethod = method) }
+        }
+
+        fun setFeedingMethod(method: FeedingMethod?) {
+            _uiState.update { it.copy(feedingMethod = method) }
+        }
+
+        fun setPruningMethod(method: PruningMethod?) {
+            _uiState.update { it.copy(pruningMethod = method) }
+        }
+
+        fun setSoilWorkMethod(method: SoilWorkMethod?) {
+            _uiState.update { it.copy(soilWorkMethod = method) }
+        }
+
+        fun setInterventionType(type: InterventionType?) {
+            _uiState.update { it.copy(interventionType = type) }
+        }
+
         fun setLossCause(cause: HarvestLossCause) {
             _uiState.update { it.copy(lossCause = cause) }
         }
@@ -423,6 +474,7 @@ class QuickLogViewModel
 
         fun saveWithResult(onSuccess: (QuickLogSavedResult) -> Unit) {
             val state = _uiState.value
+            if (state.isSaving) return
             val garden = state.currentGarden ?: return setNoGardenError()
             val validationErrorRes = validateQuantity(state)
             if (validationErrorRes != null) {
@@ -439,6 +491,13 @@ class QuickLogViewModel
                             notes = "",
                             observationFindings = emptySet(),
                             harvestSizeCategory = null,
+                            harvestPreservationMethod = null,
+                            plantingMethod = null,
+                            wateringMethod = null,
+                            feedingMethod = null,
+                            pruningMethod = null,
+                            soilWorkMethod = null,
+                            interventionType = null,
                         )
                     }
                     onSuccess(
@@ -448,12 +507,16 @@ class QuickLogViewModel
                             spaceId = state.selectedSpaceId,
                             plantInstanceId = state.selectedPlantInstanceId,
                             linkedPlanId = state.linkedPlanId,
+                            areaId = state.selectedAreaId,
                         ),
                     )
                 } catch (e: DomainError) {
                     setSaveFailureError(e.message)
                 } catch (e: IllegalArgumentException) {
                     setSaveFailureError(e.message)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to save quick log entry", e)
+                    setSaveFailureError(null)
                 }
             }
         }
@@ -503,8 +566,12 @@ class QuickLogViewModel
                         QuickLogMode.Harvest -> archiveHarvest(id)
                         QuickLogMode.HarvestLoss -> deleteHarvestLoss(id)
                     }
-                } catch (_: DomainError) {
-                    // Record may already be archived or removed.
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to undo quick log entry $id", e)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to undo quick log entry $id", e)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to undo quick log entry $id", e)
                 }
             }
         }
@@ -517,8 +584,8 @@ class QuickLogViewModel
             if (trimmed.isEmpty()) {
                 return if (requiresQuantity) R.string.quick_log_error_quantity_required else null
             }
-            val parsed = trimmed.toDoubleOrNull()
-            return if (parsed == null || !parsed.isFinite() || parsed <= 0.0) {
+            val parsed = NumberInputParser.parsePositiveDouble(state.quantity)
+            return if (parsed == null) {
                 R.string.quick_log_error_quantity_positive
             } else {
                 null
@@ -560,11 +627,7 @@ class QuickLogViewModel
         }
 
         private fun convertedQuantity(state: QuickLogUiState): Double? {
-            val raw =
-                state.quantity
-                    .trim()
-                    .toDoubleOrNull()
-                    ?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+            val raw = NumberInputParser.parsePositiveDouble(state.quantity) ?: return null
             return state.selectedDisplayUnit?.toCanonicalValue(raw) ?: raw
         }
 
@@ -578,12 +641,13 @@ class QuickLogViewModel
                     gardenId = gardenId,
                     activityType = ActivityType.WATERING,
                     occurredAt = occurredAtMillis,
+                    areaId = state.selectedAreaId,
                     growingSpaceId = state.selectedSpaceId,
                     plantInstanceId = state.selectedPlantInstanceId,
                     planId = state.linkedPlanId,
                     quantity = convertedQuantity(state),
                     unit = state.selectedDisplayUnit?.canonicalUnit ?: state.selectedUnit ?: QuantityUnit.LITRE,
-                    detail = ActivityDetail.Watering(method = null),
+                    detail = ActivityDetail.Watering(method = state.wateringMethod),
                     notes = state.notes.ifBlank { null },
                 ),
             )
@@ -602,6 +666,7 @@ class QuickLogViewModel
                     plantInstanceId = state.selectedPlantInstanceId,
                     growingSpaceId = state.selectedSpaceId,
                     sizeCategory = state.harvestSizeCategory,
+                    preservationMethod = state.harvestPreservationMethod,
                     notes = state.notes.ifBlank { null },
                 ),
             )
@@ -644,6 +709,7 @@ class QuickLogViewModel
                     observedAt = observedAtMillis,
                     observationType = state.observationType,
                     confidence = state.observationConfidence,
+                    areaId = state.selectedAreaId,
                     growingSpaceId = state.selectedSpaceId,
                     plantInstanceId = state.selectedPlantInstanceId,
                     structuredValues = structured.toJsonString(),
@@ -675,8 +741,12 @@ class QuickLogViewModel
         ): String {
             val detail =
                 when (mode.activityType) {
-                    ActivityType.FEEDING -> ActivityDetail.Feeding(method = null)
-                    ActivityType.PRUNING -> ActivityDetail.Pruning(method = null)
+                    ActivityType.PLANTING -> ActivityDetail.Planting(method = state.plantingMethod)
+                    ActivityType.WATERING -> ActivityDetail.Watering(method = state.wateringMethod)
+                    ActivityType.FEEDING -> ActivityDetail.Feeding(method = state.feedingMethod)
+                    ActivityType.PRUNING -> ActivityDetail.Pruning(method = state.pruningMethod)
+                    ActivityType.SOIL_WORK -> ActivityDetail.SoilWork(method = state.soilWorkMethod)
+                    ActivityType.INTERVENTION -> ActivityDetail.Intervention(method = state.interventionType)
                     else -> ActivityDetail.Plain
                 }
             return createActivity(
@@ -684,6 +754,7 @@ class QuickLogViewModel
                     gardenId = gardenId,
                     activityType = mode.activityType,
                     occurredAt = occurredAtMillis,
+                    areaId = state.selectedAreaId,
                     growingSpaceId = state.selectedSpaceId,
                     plantInstanceId = state.selectedPlantInstanceId,
                     planId = state.linkedPlanId,
@@ -695,7 +766,15 @@ class QuickLogViewModel
             )
         }
 
+        private data class QuickLogLoadedData(
+            val garden: Garden?,
+            val spaces: List<GrowingSpace>,
+            val instances: List<PlantInstance>,
+            val labels: Map<String, String>,
+        )
+
         private companion object {
+            const val TAG = "QuickLogViewModel"
             const val ID_SUFFIX_CHARS = 4
             const val NOON_HOUR = 12
             val DEFAULT_WATER_STRINGS = setOf("", "5.0", "1.5")

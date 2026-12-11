@@ -32,8 +32,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.model.garden.NewSource
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
+import com.mytuin.gardenplanner.ui.sources.SourceCitationPickerRow
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 @Composable
@@ -42,10 +45,11 @@ fun RecordSoilDialog(
     modifier: Modifier = Modifier,
     initialSpaceId: String? = null,
     initialTab: SoilEntryTab? = null,
+    initialAreaId: String? = null,
     viewModel: RecordSoilViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(initialSpaceId, initialTab) {
-        viewModel.initialize(initialSpaceId, initialTab)
+    LaunchedEffect(initialSpaceId, initialTab, initialAreaId) {
+        viewModel.initialize(initialSpaceId, initialTab, initialAreaId)
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -91,6 +95,9 @@ private fun RecordSoilDialogBody(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
+        if (uiState.areas.isNotEmpty()) {
+            AreaTargetSelector(uiState = uiState, onSelectArea = viewModel::selectArea)
+        }
         if (uiState.growingSpaces.isNotEmpty()) {
             SpaceTargetSelector(uiState = uiState, onSelectSpace = viewModel::selectSpace)
         }
@@ -105,8 +112,13 @@ private fun RecordSoilDialogBody(
                 selectedOption = uiState.selectedMeasurement,
                 value = uiState.measurementValue,
                 unitSystem = uiState.unitSystem,
+                availableSources = uiState.availableSources,
+                selectedSourceId = uiState.selectedSourceId,
                 onSelectOption = viewModel::selectMeasurement,
                 onValueChange = viewModel::setMeasurementValue,
+                onSelectSource = { source -> viewModel.selectSource(source.id) },
+                onClearSource = { viewModel.selectSource(null) },
+                onCreateNewSource = viewModel::createAndSelectSource,
             )
         } else {
             ObservationEntrySection(
@@ -127,6 +139,33 @@ private fun RecordSoilDialogBody(
         val resolvedError = uiState.errorMessage ?: uiState.errorMessageRes?.let { stringResource(it) }
         resolvedError?.let { err ->
             Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun AreaTargetSelector(
+    uiState: RecordSoilUiState,
+    onSelectArea: (String?) -> Unit,
+) {
+    Text(text = stringResource(R.string.soil_target_area_optional), style = MaterialTheme.typography.labelMedium)
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        FilterChip(
+            selected = uiState.selectedAreaId == null && uiState.selectedSpaceId == null,
+            onClick = { onSelectArea(null) },
+            label = { Text(stringResource(R.string.soil_target_whole_garden)) },
+            modifier = Modifier.testTag("soil_area_none"),
+        )
+        uiState.areas.forEach { area ->
+            FilterChip(
+                selected = uiState.selectedAreaId == area.id && uiState.selectedSpaceId == null,
+                onClick = { onSelectArea(area.id) },
+                label = { Text(area.name) },
+                modifier = Modifier.testTag("soil_area_${area.id}"),
+            )
         }
     }
 }
@@ -184,14 +223,20 @@ private fun SoilTabSelector(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MeasurementEntrySection(
     selectedOption: SoilMeasurementOption,
     value: String,
     unitSystem: UnitSystem,
+    availableSources: List<Source>,
+    selectedSourceId: String?,
     onSelectOption: (SoilMeasurementOption) -> Unit,
     onValueChange: (String) -> Unit,
+    onSelectSource: (Source) -> Unit,
+    onClearSource: () -> Unit,
+    onCreateNewSource: (NewSource) -> Unit,
 ) {
     Text(text = stringResource(R.string.soil_measurement_property_label), style = MaterialTheme.typography.labelMedium)
     FlowRow(
@@ -216,6 +261,17 @@ private fun MeasurementEntrySection(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("soil_measurement_value_input"),
+    )
+    SourceCitationPickerRow(
+        labelRes = R.string.measurement_source_optional_label,
+        pickActionRes = R.string.measurement_source_pick_action,
+        clearContentDescRes = R.string.measurement_source_clear_cd,
+        availableSources = availableSources,
+        selectedSourceId = selectedSourceId,
+        onSelectSource = onSelectSource,
+        onClearSelection = onClearSource,
+        onCreateNewSource = onCreateNewSource,
+        testTagPrefix = "soil_measurement_source",
     )
 }
 

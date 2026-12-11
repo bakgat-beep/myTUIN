@@ -684,4 +684,61 @@ class GardenMapViewModelTest {
         createdAt = 1L,
         updatedAt = 1L,
     )
+
+    @Test
+    fun `areas populate MapShapeKind Area, unplacedAreas, and selectAreaFilter`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val area1 =
+                com.mytuin.gardenplanner.domain.model.garden.Area(
+                    id = "area_1",
+                    gardenId = "garden_1",
+                    name = "Patio",
+                    areaType = com.mytuin.gardenplanner.domain.vocabulary.AreaType.ZONE,
+                    description = "Sunny corner",
+                    geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 5.0, 5.0),
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val areaUnplaced =
+                area1.copy(
+                    id = "area_2",
+                    name = "Back Hedge",
+                    geometry = null,
+                )
+            val areaRepo =
+                FakeAreaRepository().apply {
+                    insert(area1)
+                    insert(areaUnplaced)
+                }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(sampleSpace("space_in").copy(areaId = "area_1"))
+                    insert(sampleSpace("space_out").copy(areaId = "area_2"))
+                }
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo, areaRepo = areaRepo)
+            val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            val job2 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.unplacedAreas.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val ready = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(listOf("area_2"), vm.unplacedAreas.value.map { it.id })
+            val areaShape = ready.shapes.first { it.id == "area_1" }.kind as MapShapeKind.Area
+            assertEquals("Patio", areaShape.name)
+            assertEquals(1, areaShape.spaceCount)
+
+            vm.selectAreaFilter("area_1")
+            testScheduler.advanceUntilIdle()
+            val filtered = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(setOf("area_1", "space_in"), filtered.shapes.map { it.id }.toSet())
+
+            vm.selectAreaFilter(null)
+            testScheduler.advanceUntilIdle()
+            val unfiltered = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(setOf("area_1", "space_in", "space_out"), unfiltered.shapes.map { it.id }.toSet())
+
+            job1.cancel()
+            job2.cancel()
+        }
 }

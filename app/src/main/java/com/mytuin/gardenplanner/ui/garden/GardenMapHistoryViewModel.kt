@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
@@ -142,13 +143,14 @@ class GardenMapHistoryViewModel
                             name = obj.name ?: obj.objectType.id,
                         )
                     }
+                val zoneId = garden.resolvedZoneId()
                 val plantingSnapshots =
                     plantInstances.map { instance ->
-                        buildPlantingSnapshot(instance, plantMap, spaceMap)
+                        buildPlantingSnapshot(instance, plantMap, spaceMap, zoneId)
                     }
 
                 val now = clock.nowMillis()
-                val timeline = GardenHistoryTimeline.build(now, spaceSnapshots, objectSnapshots, plantingSnapshots)
+                val timeline = GardenHistoryTimeline.build(now, spaceSnapshots, objectSnapshots, plantingSnapshots, zoneId)
                 when {
                     timeline == null -> GardenMapHistoryUiState.NoShapes
                     !timeline.hasAnyHistory -> GardenMapHistoryUiState.NoHistory
@@ -162,6 +164,7 @@ class GardenMapHistoryViewModel
                             viewport = timeline.viewport,
                             plantingsAtTime = timeline.plantingsAt(timeline.maxTime),
                             spaceFilterOptions = spaces.map { it.id to it.name }.sortedBy { it.second },
+                            zoneId = zoneId,
                         )
                 }
             }
@@ -170,39 +173,14 @@ class GardenMapHistoryViewModel
             instance: PlantInstance,
             plantMap: Map<String, Plant>,
             spaceMap: Map<String, GrowingSpace>,
+            zoneId: ZoneId,
         ): PlantingHistorySnapshot {
-            val activeFrom =
-                instance.plantedDate?.date?.let(::localDateToStartOfDayMillis)
-                    ?: instance.plannedDate?.date?.let(::localDateToStartOfDayMillis)
-                    ?: instance.createdAt
-            val startMillis = minOf(activeFrom, instance.createdAt)
-            val isMarkedEnded = instance.status == RecordStatus.ARCHIVED || instance.lifecycle in PAST_LIFECYCLES
-            val removedDate = instance.removedDate?.date
-            val removedMillis =
-                when {
-                    removedDate != null -> {
-                        val endOfDay = localDateToEndOfDayMillis(removedDate)
-                        val updatedLocalDate =
-                            Instant
-                                .ofEpochMilli(instance.updatedAt)
-                                .atZone(ZoneId.systemDefault())
-                                .toLocalDate()
-                        if (isMarkedEnded && removedDate == updatedLocalDate) {
-                            minOf(endOfDay, instance.updatedAt)
-                        } else {
-                            endOfDay
-                        }
-                    }
-                    isMarkedEnded -> instance.updatedAt
-                    else -> null
-                }
-            val effectiveEnd = removedMillis?.let { maxOf(it, startMillis) }
+            val startMillis = resolvePlantingStartMillis(instance, zoneId)
+            val effectiveEnd = resolvePlantingEndMillis(instance, zoneId, startMillis)
             val species = plantMap[instance.plantId]
-            val plantName = instance.name ?: species?.canonicalName ?: "Plant"
-            val dateSummary = instance.plantedDate?.date?.toString() ?: instance.plannedDate?.date?.toString()
             return PlantingHistorySnapshot(
                 id = instance.id,
-                plantName = plantName,
+                plantName = instance.name ?: species?.canonicalName ?: "Plant",
                 cultivarName = null,
                 activeFromMillis = startMillis,
                 activeUntilMillis = effectiveEnd,
@@ -212,23 +190,58 @@ class GardenMapHistoryViewModel
                 currentGeometry = instance.geometry,
                 locationHistory = plantInstanceHistoryRepository.getHistoryFor(instance.id),
                 lifecycle = instance.lifecycle,
-                dateSummary = dateSummary,
+                dateSummary = instance.plantedDate?.date?.toString() ?: instance.plannedDate?.date?.toString(),
                 plantId = instance.plantId,
                 canonicalPlantName = species?.canonicalName,
                 plantFamily = species?.family,
             )
         }
 
-        private fun localDateToStartOfDayMillis(date: LocalDate): Long =
+        private fun resolvePlantingStartMillis(
+            instance: PlantInstance,
+            zoneId: ZoneId,
+        ): Long {
+            val activeDate = instance.plantedDate?.date ?: instance.plannedDate?.date
+            val activeFrom = activeDate?.let { localDateToStartOfDayMillis(it, zoneId) } ?: instance.createdAt
+            return minOf(activeFrom, instance.createdAt)
+        }
+
+        private fun resolvePlantingEndMillis(
+            instance: PlantInstance,
+            zoneId: ZoneId,
+            startMillis: Long,
+        ): Long? {
+            val isMarkedEnded = instance.status == RecordStatus.ARCHIVED || instance.lifecycle in PAST_LIFECYCLES
+            val removedDate = instance.removedDate?.date
+            val removedMillis =
+                when {
+                    removedDate != null -> {
+                        val endOfDay = localDateToEndOfDayMillis(removedDate, zoneId)
+                        val updatedLocalDate = Instant.ofEpochMilli(instance.updatedAt).atZone(zoneId).toLocalDate()
+                        if (isMarkedEnded && removedDate == updatedLocalDate) minOf(endOfDay, instance.updatedAt) else endOfDay
+                    }
+                    isMarkedEnded -> instance.updatedAt
+                    else -> null
+                }
+            return removedMillis?.let { maxOf(it, startMillis) }
+        }
+
+        private fun localDateToStartOfDayMillis(
+            date: LocalDate,
+            zoneId: ZoneId,
+        ): Long =
             date
-                .atStartOfDay(ZoneId.systemDefault())
+                .atStartOfDay(zoneId)
                 .toInstant()
                 .toEpochMilli()
 
-        private fun localDateToEndOfDayMillis(date: LocalDate): Long =
+        private fun localDateToEndOfDayMillis(
+            date: LocalDate,
+            zoneId: ZoneId,
+        ): Long =
             date
                 .plusDays(1)
-                .atStartOfDay(ZoneId.systemDefault())
+                .atStartOfDay(zoneId)
                 .toInstant()
                 .toEpochMilli() - 1L
 

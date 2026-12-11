@@ -19,9 +19,11 @@ import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemEvidenceDirection
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemPriority
@@ -177,6 +179,10 @@ internal object BackupRecordParsers {
             "feeding" -> ActivityDetail.Feeding(BackupParseHelpers.optVocab("$path.method", methodId, FeedingMethod::fromId, issues))
             "pruning" -> ActivityDetail.Pruning(BackupParseHelpers.optVocab("$path.method", methodId, PruningMethod::fromId, issues))
             "soil_work" -> ActivityDetail.SoilWork(BackupParseHelpers.optVocab("$path.method", methodId, SoilWorkMethod::fromId, issues))
+            "intervention" ->
+                ActivityDetail.Intervention(
+                    BackupParseHelpers.optVocab("$path.method", methodId, InterventionType::fromId, issues),
+                )
             else -> ActivityDetail.Plain
         }
     }
@@ -210,6 +216,13 @@ internal object BackupRecordParsers {
                     "$path.sizeCategory",
                     obj.fields["sizeCategory"].asStringOrNull(),
                     HarvestSizeCategory::fromId,
+                    issues,
+                ),
+            preservationMethod =
+                BackupParseHelpers.optVocab(
+                    "$path.preservationMethod",
+                    obj.fields["preservationMethod"].asStringOrNull(),
+                    PreservationMethod::fromId,
                     issues,
                 ),
             plantInstanceId = obj.fields["plantInstanceId"].asStringOrNull(),

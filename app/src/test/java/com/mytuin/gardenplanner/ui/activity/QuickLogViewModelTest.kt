@@ -25,10 +25,15 @@ import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
+import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
+import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
@@ -552,6 +557,71 @@ class QuickLogViewModelTest {
 
             vm.setMode(QuickLogMode.Observe)
             assertEquals(LocalDate.of(2026, 6, 16), vm.uiState.value.recordDate)
+        }
+
+    @Test
+    fun activity_methods_and_harvest_preservation_save_and_reset_correctly() =
+        runTest(testDispatcher) {
+            val vm = createViewModel()
+            advanceUntilIdle()
+
+            // Watering with method
+            vm.setMode(QuickLogMode.Water)
+            vm.selectGrowingSpace("space-1")
+            vm.setWateringMethod(WateringMethod.DRIP)
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+            assertEquals(
+                ActivityDetail.Watering(WateringMethod.DRIP),
+                activityRepo.snapshot().last().detail,
+            )
+            assertEquals(null, vm.uiState.value.wateringMethod)
+
+            // GeneralActivity PLANTING (verifies detail matches activityType cleanly)
+            vm.setMode(QuickLogMode.GeneralActivity(ActivityType.PLANTING))
+            vm.selectGrowingSpace("space-1")
+            vm.setPlantingMethod(PlantingMethod.DIRECT_SOW)
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+            assertEquals(
+                ActivityDetail.Planting(PlantingMethod.DIRECT_SOW),
+                activityRepo.snapshot().last().detail,
+            )
+
+            // GeneralActivity SOIL_WORK
+            vm.setMode(QuickLogMode.GeneralActivity(ActivityType.SOIL_WORK))
+            vm.selectGrowingSpace("space-1")
+            vm.setSoilWorkMethod(SoilWorkMethod.MULCHING)
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+            assertEquals(
+                ActivityDetail.SoilWork(SoilWorkMethod.MULCHING),
+                activityRepo.snapshot().last().detail,
+            )
+
+            // GeneralActivity INTERVENTION
+            vm.setMode(QuickLogMode.GeneralActivity(ActivityType.INTERVENTION))
+            vm.selectGrowingSpace("space-1")
+            vm.setInterventionType(InterventionType.PEST_CONTROL)
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+            assertEquals(
+                ActivityDetail.Intervention(InterventionType.PEST_CONTROL),
+                activityRepo.snapshot().last().detail,
+            )
+
+            // Harvest with size category and preservation method + mode switch reset
+            vm.setMode(QuickLogMode.Harvest)
+            vm.selectGrowingSpace("space-1")
+            vm.setQuantity("3.0")
+            vm.setHarvestSizeCategory(HarvestSizeCategory.REGULAR)
+            vm.setHarvestPreservationMethod(PreservationMethod.FERMENTING)
+            vm.save(onSuccess = {})
+            advanceUntilIdle()
+            val savedHarvest = harvestRepo.snapshot().single()
+            assertEquals(HarvestSizeCategory.REGULAR, savedHarvest.sizeCategory)
+            assertEquals(PreservationMethod.FERMENTING, savedHarvest.preservationMethod)
+            assertEquals(null, vm.uiState.value.harvestPreservationMethod)
         }
 
     private fun sampleCatalogPlant(

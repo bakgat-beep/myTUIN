@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,6 +63,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.InboxItem
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.usecases.inbox.RefreshInboxItems
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
@@ -70,13 +73,11 @@ import com.mytuin.gardenplanner.ui.components.labels.inboxEntityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.inboxItemTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.inboxItemTypeLabelResById
 import com.mytuin.gardenplanner.ui.components.labels.planningPriorityLabelRes
-import com.mytuin.gardenplanner.ui.theme.Clay
-import com.mytuin.gardenplanner.ui.theme.Forest
-import com.mytuin.gardenplanner.ui.theme.Ochre
-import com.mytuin.gardenplanner.ui.theme.SlateBlue
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val FAB_CLEARANCE = 88.dp
@@ -96,6 +97,7 @@ fun InboxScreen(
     onNavigateToSoil: (spaceId: String?) -> Unit = {},
     onNavigateToExperiments: () -> Unit = {},
     onNavigateToSpaceDetail: (spaceId: String) -> Unit = {},
+    onNavigateToPreferences: () -> Unit = {},
     viewModel: InboxViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -131,6 +133,7 @@ fun InboxScreen(
             )
         },
         modifier = modifier,
+        onNavigateToPreferences = onNavigateToPreferences,
         onClearError = viewModel::clearError,
     )
 }
@@ -246,11 +249,13 @@ fun InboxContent(
     onUnmuteCategory: (String) -> Unit = {},
     onMuteSpace: (String) -> Unit = {},
     onUnmuteSpace: (String) -> Unit = {},
+    onNavigateToPreferences: () -> Unit = {},
     onClearError: () -> Unit = {},
 ) {
     var muteTargetId by remember { mutableStateOf<String?>(null) }
     var showDatePickerForId by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val gardenZoneId = remember(uiState.garden) { uiState.garden.resolvedZoneId() }
 
     LaunchedEffect(uiState.errorMessage) {
         val message = uiState.errorMessage ?: return@LaunchedEffect
@@ -261,6 +266,7 @@ fun InboxContent(
     InboxMuteDialogs(
         muteTargetId = muteTargetId,
         showDatePickerForId = showDatePickerForId,
+        gardenZoneId = gardenZoneId,
         onDismissMute = { muteTargetId = null },
         onDismissDatePicker = { showDatePickerForId = null },
         onPickDate = { id ->
@@ -289,6 +295,7 @@ fun InboxContent(
             onUnmuteSpace = onUnmuteSpace,
             onCreateGarden = onCreateGarden,
             onActionRoute = onActionRoute,
+            onNavigateToPreferences = onNavigateToPreferences,
             modifier = Modifier.fillMaxSize(),
         )
         SnackbarHost(
@@ -303,6 +310,7 @@ fun InboxContent(
 private fun InboxMuteDialogs(
     muteTargetId: String?,
     showDatePickerForId: String?,
+    gardenZoneId: ZoneId,
     onDismissMute: () -> Unit,
     onDismissDatePicker: () -> Unit,
     onPickDate: (String) -> Unit,
@@ -331,6 +339,7 @@ private fun InboxMuteDialogs(
     }
     showDatePickerForId?.let { id ->
         MuteDatePickerModal(
+            gardenZoneId = gardenZoneId,
             onDismiss = onDismissDatePicker,
             onConfirmDate = { millis ->
                 onDismissDatePicker()
@@ -357,6 +366,7 @@ private fun InboxMainScaffold(
     onUnmuteSpace: (String) -> Unit,
     onCreateGarden: () -> Unit,
     onActionRoute: (InboxItem) -> Unit,
+    onNavigateToPreferences: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -385,6 +395,7 @@ private fun InboxMainScaffold(
                 onMuteSpace = onMuteSpace,
                 onUnmuteSpace = onUnmuteSpace,
                 onActionRoute = onActionRoute,
+                onNavigateToPreferences = onNavigateToPreferences,
                 modifier = modifier,
             )
     }
@@ -406,6 +417,7 @@ private fun InboxPopulatedBody(
     onMuteSpace: (String) -> Unit,
     onUnmuteSpace: (String) -> Unit,
     onActionRoute: (InboxItem) -> Unit,
+    onNavigateToPreferences: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shownItems =
@@ -415,7 +427,12 @@ private fun InboxPopulatedBody(
             InboxTab.HISTORY -> uiState.historyItems
         }
     Column(modifier = modifier.fillMaxSize().testTag("inbox_screen")) {
-        InboxHeader(uiState = uiState, onSelectTab = onSelectTab, onRefresh = onRefresh)
+        InboxHeader(
+            uiState = uiState,
+            onSelectTab = onSelectTab,
+            onRefresh = onRefresh,
+            onNavigateToPreferences = onNavigateToPreferences,
+        )
         if (uiState.mutedCategoryIds.isNotEmpty() || uiState.mutedSpaceIds.isNotEmpty()) {
             MutedFiltersBanner(
                 mutedCategoryIds = uiState.mutedCategoryIds,
@@ -463,6 +480,7 @@ private fun InboxItemsList(
     onMuteSpace: (String) -> Unit,
     onActionRoute: (InboxItem) -> Unit,
 ) {
+    val gardenZoneId = remember(uiState.garden) { uiState.garden.resolvedZoneId() }
     val sections =
         remember(items, uiState.selectedTab) {
             if (uiState.selectedTab == InboxTab.ACTIVE) {
@@ -494,6 +512,7 @@ private fun InboxItemsList(
                     item = item,
                     tab = uiState.selectedTab,
                     spaceName = spaceName,
+                    gardenZoneId = gardenZoneId,
                     callbacks =
                         InboxCardCallbacks(
                             onComplete = { onComplete(item.id) },
@@ -626,17 +645,48 @@ private fun MuteOptionsDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MuteDatePickerModal(
+    gardenZoneId: ZoneId,
     onDismiss: () -> Unit,
     onConfirmDate: (Long) -> Unit,
 ) {
-    val state = rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis() + MUTE_SEVEN_DAYS * MILLIS_IN_DAY)
+    val todayInGarden =
+        remember(gardenZoneId) {
+            Instant.ofEpochMilli(System.currentTimeMillis()).atZone(gardenZoneId).toLocalDate()
+        }
+    val todayUtcMillis =
+        remember(todayInGarden) {
+            todayInGarden.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+    val defaultUtcMillis =
+        remember(todayInGarden) {
+            todayInGarden
+                .plusDays(MUTE_SEVEN_DAYS.toLong())
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        }
+    val state =
+        rememberDatePickerState(
+            initialSelectedDateMillis = defaultUtcMillis,
+            selectableDates =
+                object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayUtcMillis
+                },
+        )
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
                 onClick = {
-                    val chosen = state.selectedDateMillis ?: (System.currentTimeMillis() + MUTE_SEVEN_DAYS * MILLIS_IN_DAY)
-                    onConfirmDate(chosen + MILLIS_IN_DAY - 1L)
+                    val chosen = state.selectedDateMillis ?: defaultUtcMillis
+                    val pickedDate = Instant.ofEpochMilli(chosen).atZone(ZoneOffset.UTC).toLocalDate()
+                    val endOfDay =
+                        pickedDate
+                            .plusDays(1)
+                            .atStartOfDay(gardenZoneId)
+                            .toInstant()
+                            .toEpochMilli() - 1L
+                    onConfirmDate(endOfDay)
                 },
             ) {
                 Text(stringResource(R.string.form_action_save))
@@ -655,6 +705,7 @@ private fun InboxHeader(
     uiState: InboxUiState,
     onSelectTab: (InboxTab) -> Unit,
     onRefresh: () -> Unit,
+    onNavigateToPreferences: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
@@ -666,8 +717,19 @@ private fun InboxHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.nav_inbox), style = MaterialTheme.typography.headlineSmall)
-            IconButton(onClick = onRefresh, modifier = Modifier.testTag("inbox_refresh_button")) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.inbox_refresh_action))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onNavigateToPreferences,
+                    modifier = Modifier.testTag("inbox_reminder_settings_button"),
+                ) {
+                    Icon(
+                        Icons.Filled.Notifications,
+                        contentDescription = stringResource(R.string.inbox_reminder_settings_cd),
+                    )
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.testTag("inbox_refresh_button")) {
+                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.inbox_refresh_action))
+                }
             }
         }
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -703,11 +765,17 @@ private fun InboxItemCard(
     item: InboxItem,
     tab: InboxTab,
     spaceName: String?,
+    gardenZoneId: ZoneId,
     callbacks: InboxCardCallbacks,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val (icon, tint) = itemVisuals(item.itemType, item.priority)
-    Card(modifier = Modifier.fillMaxWidth().testTag("inbox_item_card_${item.id}")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("inbox_item_card_${item.id}"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             InboxItemHeaderRow(
                 item = item,
@@ -720,13 +788,13 @@ private fun InboxItemCard(
                 onMuteSpace = callbacks.onMuteSpace,
             )
             if (tab == InboxTab.MUTED && item.mutedUntil != null) {
-                InboxMutedBadge(mutedUntilMillis = item.mutedUntil, createdAtMillis = item.createdAt)
+                InboxMutedBadge(mutedUntilMillis = item.mutedUntil, createdAtMillis = item.createdAt, zoneId = gardenZoneId)
             }
             item.description?.let { desc ->
                 Text(text = desc, style = MaterialTheme.typography.bodyMedium)
             }
             if (expanded) {
-                InboxItemDetailsBox(item = item)
+                InboxItemDetailsBox(item = item, zoneId = gardenZoneId)
             }
             InboxCardActionsRow(itemId = item.id, tab = tab, callbacks = callbacks)
         }
@@ -808,12 +876,13 @@ private fun InboxItemHeaderRow(
 private fun InboxMutedBadge(
     mutedUntilMillis: Long,
     createdAtMillis: Long,
+    zoneId: ZoneId = ZoneOffset.UTC,
 ) {
     val text =
         if (mutedUntilMillis - createdAtMillis > PERMANENT_THRESHOLD_MILLIS) {
             stringResource(R.string.inbox_muted_permanently)
         } else {
-            stringResource(R.string.inbox_muted_until_format, formatInboxDate(mutedUntilMillis))
+            stringResource(R.string.inbox_muted_until_format, formatInboxDate(mutedUntilMillis, zoneId))
         }
     Text(
         text = text,
@@ -823,8 +892,11 @@ private fun InboxMutedBadge(
 }
 
 @Composable
-private fun InboxItemDetailsBox(item: InboxItem) {
-    val dateLabel = remember(item.createdAt) { formatInboxDate(item.createdAt) }
+private fun InboxItemDetailsBox(
+    item: InboxItem,
+    zoneId: ZoneId = ZoneOffset.UTC,
+) {
+    val dateLabel = remember(item.createdAt, zoneId) { formatInboxDate(item.createdAt, zoneId) }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(
             text = stringResource(R.string.inbox_why_title),
@@ -841,7 +913,7 @@ private fun InboxItemDetailsBox(item: InboxItem) {
         )
         item.dueAt?.let { dueMillis ->
             Text(
-                text = stringResource(R.string.inbox_due_date_format, formatInboxDate(dueMillis)),
+                text = stringResource(R.string.inbox_due_date_format, formatInboxDate(dueMillis, zoneId)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -941,19 +1013,35 @@ private fun ignoredRiskByLegacyTitle(
     }
 }
 
-private fun formatInboxDate(millis: Long): String =
+private fun formatInboxDate(
+    millis: Long,
+    zoneId: ZoneId = ZoneOffset.UTC,
+): String =
     Instant
         .ofEpochMilli(millis)
-        .atZone(ZoneId.systemDefault())
+        .atZone(zoneId)
         .toLocalDate()
         .format(DateTimeFormatter.ISO_LOCAL_DATE)
 
+@Composable
 private fun itemVisuals(
     type: InboxItemType,
     priority: PlanningPriority,
 ): Pair<ImageVector, Color> =
     when (type) {
-        InboxItemType.WARNING -> Icons.Filled.Warning to if (priority == PlanningPriority.CRITICAL) Clay else Ochre
-        InboxItemType.INFORMATION_REQUEST -> Icons.Filled.Info to SlateBlue
-        else -> Icons.Filled.CheckCircle to if (priority == PlanningPriority.HIGH) Ochre else Forest
+        InboxItemType.WARNING ->
+            Icons.Filled.Warning to
+                if (priority == PlanningPriority.CRITICAL) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                }
+        InboxItemType.INFORMATION_REQUEST -> Icons.Filled.Info to MaterialTheme.colorScheme.secondary
+        else ->
+            Icons.Filled.CheckCircle to
+                if (priority == PlanningPriority.HIGH) {
+                    MaterialTheme.colorScheme.tertiary
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
     }

@@ -30,6 +30,7 @@ class VocabularyValidatorTest {
             FeedingMethod.entries,
             PruningMethod.entries,
             SoilWorkMethod.entries,
+            InterventionType.entries,
             DataOrigin.entries,
             ObservationType.entries,
             Confidence.entries,

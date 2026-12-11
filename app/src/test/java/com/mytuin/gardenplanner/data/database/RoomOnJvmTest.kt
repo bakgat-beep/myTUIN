@@ -3,14 +3,21 @@ package com.mytuin.gardenplanner.data.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mytuin.gardenplanner.data.entities.ActivityEntity
 import com.mytuin.gardenplanner.data.entities.CultivarEntity
 import com.mytuin.gardenplanner.data.entities.CultivarOverrideEntity
 import com.mytuin.gardenplanner.data.entities.GardenEntity
+import com.mytuin.gardenplanner.data.entities.HarvestEntity
 import com.mytuin.gardenplanner.data.entities.PlantEntity
+import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -147,6 +154,44 @@ class RoomOnJvmTest {
 
             val listForPlant = db.cultivarOverrideDao().observeForPlant(plant.id).first()
             assertEquals(listOf(overrideEntity), listForPlant)
+        }
+
+    @Test
+    fun insert_and_read_activity_intervention_type_and_harvest_preservation_method_on_jvm() =
+        runBlocking {
+            val garden = sampleGarden()
+            db.gardenDao().insert(garden)
+
+            val activity =
+                ActivityEntity(
+                    id = "activity_v31_test",
+                    garden_id = garden.id,
+                    activity_type = ActivityType.INTERVENTION,
+                    occurred_at = 2_000L,
+                    created_at = 2_000L,
+                    intervention_type = InterventionType.SHADE_OR_FROST_COVER,
+                    status = RecordStatus.ACTIVE,
+                )
+            db.activityDao().insert(activity)
+            val retrievedActivity = db.activityDao().getById(activity.id)
+            assertEquals(InterventionType.SHADE_OR_FROST_COVER, retrievedActivity?.intervention_type)
+
+            val harvest =
+                HarvestEntity(
+                    id = "harvest_v31_test",
+                    garden_id = garden.id,
+                    activity_id = activity.id,
+                    date_epoch_day = 20_600,
+                    quantity = 3.5,
+                    unit = QuantityUnit.KILOGRAM,
+                    created_at = 2_000L,
+                    size_category = HarvestSizeCategory.LARGE,
+                    preservation_method = PreservationMethod.PICKLING,
+                )
+            db.harvestDao().insert(harvest)
+            val retrievedHarvest = db.harvestDao().getById(harvest.id)
+            assertEquals(PreservationMethod.PICKLING, retrievedHarvest?.preservation_method)
+            assertEquals(HarvestSizeCategory.LARGE, retrievedHarvest?.size_category)
         }
 
     private fun sampleGarden(): GardenEntity =

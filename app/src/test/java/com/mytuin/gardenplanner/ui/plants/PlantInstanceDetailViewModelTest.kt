@@ -21,6 +21,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestLossRepository
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestRepository
@@ -28,6 +29,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +106,7 @@ class PlantInstanceDetailViewModelTest {
                     savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_INSTANCE_DETAIL_ARG_ID to instanceId)),
                     observePlantInstance = ObservePlantInstance(piRepo),
                     plantRepository = plantRepo,
+                    gardenRepository = FakeGardenRepository(),
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     archivePlantInstance = ArchivePlantInstance(piRepo, clock),
                     updatePlantInstanceLocation = UpdatePlantInstanceLocation(piRepo, clock),
@@ -115,6 +118,8 @@ class PlantInstanceDetailViewModelTest {
                     harvestRepository = FakeHarvestRepository(),
                     harvestLossRepository = FakeHarvestLossRepository(),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             advanceUntilIdle()
         }

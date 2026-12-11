@@ -1,16 +1,22 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -21,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.NewSource
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
@@ -47,7 +57,11 @@ import com.mytuin.gardenplanner.ui.components.labels.problemCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.sourceRelationshipLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.sourceTypeLabelRes
+import com.mytuin.gardenplanner.ui.sources.SourceCitationPickerRow
+import com.mytuin.gardenplanner.ui.sources.SourcePickerDialog
+import com.mytuin.gardenplanner.ui.sources.SourceStatusPill
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,8 +154,9 @@ fun SoilPhAndTemperatureFields(
 @Composable
 fun RelationshipsAuthoringSection(
     uiState: PlantEditorUiState,
-    onAddRelationship: (Plant, PlantRelationshipType, String) -> Unit,
+    onAddRelationship: (Plant, PlantRelationshipType, String, String?) -> Unit,
     onRemoveRelationship: (Int) -> Unit,
+    onCreateSource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -163,38 +178,60 @@ fun RelationshipsAuthoringSection(
             }
         }
         uiState.relationships.forEachIndexed { index, rel ->
-            Card(modifier = Modifier.fillMaxWidth().testTag("plant_editor_relationship_item_$index")) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(Spacing.s),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${stringResource(plantRelationshipTypeLabelRes(rel.relationshipType))}: ${rel.relatedPlantName}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        if (rel.reason.isNotBlank()) {
-                            Text(rel.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    IconButton(onClick = { onRemoveRelationship(index) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_editor_remove_item))
-                    }
-                }
-            }
+            RelationshipAuthoringItemCard(
+                index = index,
+                rel = rel,
+                onRemove = { onRemoveRelationship(index) },
+            )
         }
     }
 
     if (showAddDialog) {
         AddRelationshipDialog(
             availablePlants = uiState.availableRelatedPlants,
+            availableSources = uiState.availableSources,
+            onCreateSource = onCreateSource,
             onDismiss = { showAddDialog = false },
-            onConfirm = { target, type, reason ->
-                onAddRelationship(target, type, reason)
+            onConfirm = { target, type, reason, sourceId ->
+                onAddRelationship(target, type, reason, sourceId)
                 showAddDialog = false
             },
         )
+    }
+}
+
+@Composable
+private fun RelationshipAuthoringItemCard(
+    index: Int,
+    rel: EditableRelationshipItem,
+    onRemove: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth().testTag("plant_editor_relationship_item_$index")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(Spacing.s),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${stringResource(plantRelationshipTypeLabelRes(rel.relationshipType))}: ${rel.relatedPlantName}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (rel.reason.isNotBlank()) {
+                    Text(rel.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                rel.sourceTitle?.let { srcTitle ->
+                    Text(
+                        text = stringResource(R.string.plant_editor_selected_source_format, srcTitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_editor_remove_item))
+            }
+        }
     }
 }
 
@@ -202,54 +239,53 @@ fun RelationshipsAuthoringSection(
 @Composable
 private fun AddRelationshipDialog(
     availablePlants: List<Plant>,
+    availableSources: List<Source>,
+    onCreateSource: (NewSource, (Source) -> Unit) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (Plant, PlantRelationshipType, String) -> Unit,
+    onConfirm: (Plant, PlantRelationshipType, String, String?) -> Unit,
 ) {
     var selectedPlant by remember { mutableStateOf(availablePlants.firstOrNull()) }
     var selectedType by remember { mutableStateOf(PlantRelationshipType.COMPANION) }
     var reason by remember { mutableStateOf("") }
+    var selectedSourceId by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plant_editor_relationships_add)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Text(stringResource(R.string.plant_editor_relationships_pick_target), style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    availablePlants.take(MAX_PICKABLE_PLANTS).forEach { plant ->
-                        FilterChip(
-                            selected = selectedPlant?.id == plant.id,
-                            onClick = { selectedPlant = plant },
-                            label = { Text(plant.canonicalName) },
-                        )
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    listOf(
-                        PlantRelationshipType.COMPANION,
-                        PlantRelationshipType.AVOID,
-                        PlantRelationshipType.POLLINATION_PARTNER,
-                        PlantRelationshipType.SUPPORTS,
-                    ).forEach { relType ->
-                        FilterChip(
-                            selected = selectedType == relType,
-                            onClick = { selectedType = relType },
-                            label = { Text(stringResource(plantRelationshipTypeLabelRes(relType))) },
-                        )
-                    }
-                }
+                RelationshipTargetPlantPicker(
+                    availablePlants = availablePlants,
+                    selectedPlant = selectedPlant,
+                    onSelectPlant = { selectedPlant = it },
+                )
+                RelationshipTypeChips(
+                    selectedType = selectedType,
+                    onSelectType = { selectedType = it },
+                )
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
                     label = { Text(stringResource(R.string.plant_editor_relationships_reason_label)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SourceCitationPickerRow(
+                    labelRes = R.string.plant_editor_citation_optional_label,
+                    pickActionRes = R.string.plant_editor_pick_existing_source,
+                    clearContentDescRes = R.string.plant_editor_citation_clear_cd,
+                    availableSources = availableSources,
+                    selectedSourceId = selectedSourceId,
+                    onSelectSource = { selectedSourceId = it.id },
+                    onClearSelection = { selectedSourceId = null },
+                    onCreateNewSource = { newSrc -> onCreateSource(newSrc) { created -> selectedSourceId = created.id } },
+                    testTagPrefix = "plant_editor_rel_source",
+                )
             }
         },
         confirmButton = {
             Button(
                 enabled = selectedPlant != null,
-                onClick = { selectedPlant?.let { onConfirm(it, selectedType, reason) } },
+                onClick = { selectedPlant?.let { onConfirm(it, selectedType, reason, selectedSourceId) } },
             ) {
                 Text(stringResource(R.string.form_action_save))
             }
@@ -260,11 +296,92 @@ private fun AddRelationshipDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RelationshipTypeChips(
+    selectedType: PlantRelationshipType,
+    onSelectType: (PlantRelationshipType) -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        listOf(
+            PlantRelationshipType.COMPANION,
+            PlantRelationshipType.AVOID,
+            PlantRelationshipType.POLLINATION_PARTNER,
+            PlantRelationshipType.SUPPORTS,
+        ).forEach { relType ->
+            FilterChip(
+                selected = selectedType == relType,
+                onClick = { onSelectType(relType) },
+                label = { Text(stringResource(plantRelationshipTypeLabelRes(relType))) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RelationshipTargetPlantPicker(
+    availablePlants: List<Plant>,
+    selectedPlant: Plant?,
+    onSelectPlant: (Plant) -> Unit,
+) {
+    var plantQuery by remember { mutableStateOf("") }
+    val filteredPlants =
+        remember(availablePlants, plantQuery) {
+            val query = plantQuery.trim()
+            if (query.isEmpty()) {
+                availablePlants
+            } else {
+                availablePlants.filter { plant ->
+                    plant.canonicalName.contains(query, ignoreCase = true) ||
+                        plant.scientificName?.contains(query, ignoreCase = true) == true
+                }
+            }
+        }
+    Text(stringResource(R.string.plant_editor_relationships_pick_target), style = MaterialTheme.typography.labelMedium)
+    OutlinedTextField(
+        value = plantQuery,
+        onValueChange = { plantQuery = it },
+        placeholder = { Text(stringResource(R.string.plant_picker_search_hint)) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("plant_editor_relationship_search_input"),
+    )
+    if (filteredPlants.isEmpty()) {
+        Text(
+            text = stringResource(R.string.plant_picker_empty_results),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+            items(filteredPlants, key = { it.id }) { plant ->
+                val isSelected = selectedPlant?.id == plant.id
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TouchTarget.minimum)
+                            .clickable { onSelectPlant(plant) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = isSelected, onClick = { onSelectPlant(plant) })
+                    Text(
+                        text = plant.canonicalName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ProblemsAuthoringSection(
     uiState: PlantEditorUiState,
-    onAddProblem: (String, ProblemCategory, PlantProblemRelationshipType, ProblemSeverity, String) -> Unit,
+    onAddProblem: (String, ProblemCategory, PlantProblemRelationshipType, ProblemSeverity, String, String?) -> Unit,
     onRemoveProblem: (Int) -> Unit,
+    onCreateSource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -298,9 +415,11 @@ fun ProblemsAuthoringSection(
 
     if (showAddDialog) {
         AddProblemLinkDialog(
+            availableSources = uiState.availableSources,
+            onCreateSource = onCreateSource,
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, cat, relType, severity, prevention ->
-                onAddProblem(title, cat, relType, severity, prevention)
+            onConfirm = { title, cat, relType, severity, prevention, sourceId ->
+                onAddProblem(title, cat, relType, severity, prevention, sourceId)
                 showAddDialog = false
             },
         )
@@ -331,6 +450,13 @@ private fun ProblemLinkItemCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                item.sourceTitle?.let { srcTitle ->
+                    Text(
+                        text = stringResource(R.string.plant_editor_selected_source_format, srcTitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             IconButton(onClick = onRemove) {
                 Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_editor_remove_item))
@@ -341,14 +467,17 @@ private fun ProblemLinkItemCard(
 
 @Composable
 private fun AddProblemLinkDialog(
+    availableSources: List<Source>,
+    onCreateSource: (NewSource, (Source) -> Unit) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (String, ProblemCategory, PlantProblemRelationshipType, ProblemSeverity, String) -> Unit,
+    onConfirm: (String, ProblemCategory, PlantProblemRelationshipType, ProblemSeverity, String, String?) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(ProblemCategory.PEST) }
     var relType by remember { mutableStateOf(PlantProblemRelationshipType.SUSCEPTIBLE_TO) }
     var severity by remember { mutableStateOf(ProblemSeverity.MODERATE) }
     var prevention by remember { mutableStateOf("") }
+    var selectedSourceId by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -376,10 +505,24 @@ private fun AddProblemLinkDialog(
                     label = { Text(stringResource(R.string.plant_editor_problems_prevention_label)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SourceCitationPickerRow(
+                    labelRes = R.string.plant_editor_citation_optional_label,
+                    pickActionRes = R.string.plant_editor_pick_existing_source,
+                    clearContentDescRes = R.string.plant_editor_citation_clear_cd,
+                    availableSources = availableSources,
+                    selectedSourceId = selectedSourceId,
+                    onSelectSource = { selectedSourceId = it.id },
+                    onClearSelection = { selectedSourceId = null },
+                    onCreateNewSource = { newSrc -> onCreateSource(newSrc) { created -> selectedSourceId = created.id } },
+                    testTagPrefix = "plant_editor_prob_source",
+                )
             }
         },
         confirmButton = {
-            Button(enabled = title.isNotBlank(), onClick = { onConfirm(title, category, relType, severity, prevention) }) {
+            Button(
+                enabled = title.isNotBlank(),
+                onClick = { onConfirm(title, category, relType, severity, prevention, selectedSourceId) },
+            ) {
                 Text(stringResource(R.string.form_action_save))
             }
         },
@@ -438,50 +581,38 @@ fun SourcesAuthoringSection(
     uiState: PlantEditorUiState,
     onAddSource: (String, String, SourceType, SourceRelationship, String) -> Unit,
     onRemoveSource: (Int) -> Unit,
+    onAddExistingSource: (Source) -> Unit = {},
+    onUpdateSourceRelationship: (Int, SourceRelationship) -> Unit = { _, _ -> },
+    onCreateLibrarySource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    var showLibraryPicker by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.plant_editor_sources_title), style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(
-                onClick = { showAddDialog = true },
-                modifier = Modifier.testTag("plant_editor_add_source_button"),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
-                Text(stringResource(R.string.plant_editor_sources_add))
-            }
-        }
+        SourcesAuthoringHeader(
+            onPickExisting = { showLibraryPicker = true },
+            onAddNew = { showAddDialog = true },
+        )
         uiState.sourceAttributions.forEachIndexed { index, src ->
-            Card(modifier = Modifier.fillMaxWidth().testTag("plant_editor_source_item_$index")) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(Spacing.s),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(src.title.ifBlank { src.authorOrOrganisation }, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text =
-                                listOfNotNull(
-                                    src.authorOrOrganisation.takeIf { it.isNotBlank() && src.title.isNotBlank() },
-                                    stringResource(sourceTypeLabelRes(src.sourceType)),
-                                    stringResource(sourceRelationshipLabelRes(src.sourceRelationship)),
-                                ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { onRemoveSource(index) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_editor_remove_item))
-                    }
-                }
-            }
+            SourceAuthoringItemCard(
+                index = index,
+                src = src,
+                onRemoveSource = { onRemoveSource(index) },
+                onUpdateSourceRelationship = { rel -> onUpdateSourceRelationship(index, rel) },
+            )
         }
+    }
+
+    if (showLibraryPicker) {
+        SourcePickerDialog(
+            sources = uiState.availableSources,
+            selectedSourceId = null,
+            onSelectSource = onAddExistingSource,
+            onCreateNewSourceAction = { newSrc ->
+                onCreateLibrarySource(newSrc) { created -> onAddExistingSource(created) }
+            },
+            onDismiss = { showLibraryPicker = false },
+        )
     }
 
     if (showAddDialog) {
@@ -492,6 +623,99 @@ fun SourcesAuthoringSection(
                 showAddDialog = false
             },
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourcesAuthoringHeader(
+    onPickExisting: () -> Unit,
+    onAddNew: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.plant_editor_sources_title), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            OutlinedButton(
+                onClick = onPickExisting,
+                modifier = Modifier.testTag("plant_editor_pick_source_button"),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = Spacing.xs),
+                )
+                Text(stringResource(R.string.plant_editor_pick_existing_source))
+            }
+            OutlinedButton(
+                onClick = onAddNew,
+                modifier = Modifier.testTag("plant_editor_add_source_button"),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+                Text(stringResource(R.string.plant_editor_sources_add))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourceAuthoringItemCard(
+    index: Int,
+    src: EditableSourceItem,
+    onRemoveSource: () -> Unit,
+    onUpdateSourceRelationship: (SourceRelationship) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth().testTag("plant_editor_source_item_$index")) {
+        Column(modifier = Modifier.fillMaxWidth().padding(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    ) {
+                        Text(src.title.ifBlank { src.authorOrOrganisation }, style = MaterialTheme.typography.bodyMedium)
+                        SourceStatusPill(status = src.status)
+                    }
+                    Text(
+                        text =
+                            listOfNotNull(
+                                src.authorOrOrganisation.takeIf { it.isNotBlank() && src.title.isNotBlank() },
+                                stringResource(sourceTypeLabelRes(src.sourceType)),
+                                stringResource(sourceRelationshipLabelRes(src.sourceRelationship)),
+                            ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onRemoveSource) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.plant_editor_remove_item))
+                }
+            }
+            if (src.existingSourceId != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    listOf(
+                        SourceRelationship.DIRECT,
+                        SourceRelationship.ADAPTED,
+                        SourceRelationship.DERIVED,
+                        SourceRelationship.SUMMARISED,
+                    ).forEach { rel ->
+                        FilterChip(
+                            selected = src.sourceRelationship == rel,
+                            onClick = { onUpdateSourceRelationship(rel) },
+                            label = { Text(stringResource(sourceRelationshipLabelRes(rel))) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -583,5 +807,3 @@ private fun SourceChipPickers(
             }
     }
 }
-
-private const val MAX_PICKABLE_PLANTS = 12

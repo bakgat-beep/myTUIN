@@ -73,10 +73,7 @@ object CultivarTraitResolver {
         override: CultivarTraitOverride?,
         parentFact: PlantNumericFact?,
     ): ResolvedTrait<DaysToMaturityRange> {
-        val hasOverride =
-            override != null &&
-                (override.daysToMaturityMin != null || override.daysToMaturityMax != null || override.daysToMaturityTypical != null)
-        if (hasOverride && override != null) {
+        if (override != null && override.hasDaysToMaturityOverride()) {
             return ResolvedTrait(
                 value =
                     DaysToMaturityRange(
@@ -97,6 +94,9 @@ object CultivarTraitResolver {
             }
         return ResolvedTrait(value = parentValue, isOverridden = false)
     }
+
+    private fun CultivarTraitOverride.hasDaysToMaturityOverride(): Boolean =
+        daysToMaturityMin != null || daysToMaturityMax != null || daysToMaturityTypical != null
 
     private fun resolveLengthCm(
         overrideCm: Double?,

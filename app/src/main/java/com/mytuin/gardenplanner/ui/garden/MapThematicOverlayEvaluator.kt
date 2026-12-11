@@ -25,6 +25,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 
 data class MapOverlayLegendItem(
@@ -49,6 +51,7 @@ data class MapOverlayContext(
     val problems: List<Problem>,
     val experiments: List<Experiment>,
     val experimentLinks: List<ExperimentLink>,
+    val zoneId: ZoneId = ZoneOffset.UTC,
 )
 
 @Suppress("TooManyFunctions")
@@ -83,6 +86,7 @@ object MapThematicOverlayEvaluator {
                 hemisphere = context.hemisphere,
                 nowMillis = context.nowMillis,
                 activities = context.activities,
+                zoneId = context.zoneId,
             )
         }
         return when (overlay) {

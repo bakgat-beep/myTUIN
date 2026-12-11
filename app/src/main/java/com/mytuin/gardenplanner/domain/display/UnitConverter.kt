@@ -12,6 +12,7 @@ private const val KG_PER_POUND = 0.45359237
 private const val GRAMS_PER_OUNCE = 28.349523125
 private const val FAHRENHEIT_SCALE = 9.0 / 5.0
 private const val FAHRENHEIT_OFFSET = 32.0
+private const val IMPERIAL_WHOLE_INCHES_THRESHOLD = 10.0
 
 /**
  * Pure presentation-layer unit conversion & formatting helpers (DEC-042).
@@ -140,6 +141,27 @@ object UnitConverter {
         val (converted, label) = convertForDisplay(value, unit, unitSystem)
         return "${formatNumber(converted)} $label"
     }
+
+    fun formatSpacingCm(
+        spacingCm: Double,
+        unitSystem: UnitSystem,
+    ): String =
+        when (unitSystem) {
+            UnitSystem.METRIC -> "${kotlin.math.round(spacingCm).toInt()} cm"
+            UnitSystem.IMPERIAL -> {
+                val inches = cmToInches(spacingCm)
+                if (inches >= IMPERIAL_WHOLE_INCHES_THRESHOLD) {
+                    "${kotlin.math.round(inches).toInt()} in"
+                } else {
+                    "${formatNumber(inches)} in"
+                }
+            }
+        }
+
+    fun formatArea(
+        sqMetres: Double,
+        unitSystem: UnitSystem,
+    ): String = "${formatNumber(areaToDisplay(sqMetres, unitSystem))} ${areaUnitLabel(unitSystem)}"
 
     fun formatNumber(value: Double): String = "%.1f".format(Locale.US, value)
 

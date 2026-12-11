@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -78,7 +79,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30])
+@Config(sdk = [30], qualifiers = "w411dp-h915dp")
 class PlantsPreferencesAndTransferCujTest {
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -105,8 +106,8 @@ class PlantsPreferencesAndTransferCujTest {
                 initialPlants = listOf(tomato, basil),
                 initialMultiValues =
                     listOf(
-                        PlantMultiValue.Role(tomato.id, PlantRole.VEGETABLE),
-                        PlantMultiValue.Role(basil.id, PlantRole.CULINARY_HERB),
+                        PlantMultiValue.Role(tomato.id, PlantRole.FOOD_CROP, notes = null),
+                        PlantMultiValue.Role(basil.id, PlantRole.HERB, notes = null),
                     ),
             )
         val gardenRepo = FakeGardenRepository()
@@ -178,7 +179,8 @@ class PlantsPreferencesAndTransferCujTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("plants_search_field").performTextInput("Basil")
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Basil").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plant_card_${basil.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plant_card_${tomato.id}").assertDoesNotExist()
     }
 
     @Test
@@ -241,7 +243,7 @@ class PlantsPreferencesAndTransferCujTest {
     }
 
     @Test
-    fun importExportContent_showsSelectiveWarning_andPlantImportBodyConfirmsPreview() {
+    fun importExportContent_showsSelectiveWarningAndTogglesSection() {
         val garden = sampleGarden()
         var toggledSection: BackupSection? = null
         composeTestRule.setContent {
@@ -266,27 +268,30 @@ class PlantsPreferencesAndTransferCujTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText(context.getString(R.string.backup_selective_warning)).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("export_section_preferences").performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.backup_selective_warning)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("export_section_preferences").performScrollTo().performClick()
         assertEquals(BackupSection.PREFERENCES, toggledSection)
+    }
 
+    @Test
+    fun plantImportExportBody_confirmsPreviewAndPersistsImportedPlant() {
         val plantRepo = FakePlantRepository()
         val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
         val clock = FakeClock(1_778_371_200_000L)
         val fileAccess =
             object : FileAccess {
-                override fun readText(uriString: String): String =
+                override suspend fun readText(uri: String): String =
                     """
                     {
                       "format": "mytuin_plant_pack",
                       "version": 1,
                       "packName": "Spring Pack",
-                      "entries": [
+                      "plants": [
                         {
                           "plant": {
                             "id": "plant_kale_pack",
                             "canonicalName": "Lacinato Kale",
-                            "status": "ACTIVE",
+                            "status": "active",
                             "createdAt": 1,
                             "updatedAt": 1
                           }
@@ -295,8 +300,8 @@ class PlantsPreferencesAndTransferCujTest {
                     }
                     """.trimIndent()
 
-                override fun writeText(
-                    uriString: String,
+                override suspend fun writeText(
+                    uri: String,
                     content: String,
                 ) = Unit
             }
@@ -339,11 +344,11 @@ class PlantsPreferencesAndTransferCujTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("plant_import_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("plant_import_preview_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("plant_import_confirm_button").performClick()
+        composeTestRule.onNodeWithTag("plant_import_preview_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plant_import_confirm_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("plant_import_report_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plant_import_report_card").performScrollTo().assertIsDisplayed()
         var imported: Plant? = null
         runTest { imported = plantRepo.getPlant("plant_kale_pack") }
         assertNotNull(imported)

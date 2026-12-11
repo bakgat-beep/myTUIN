@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.garden
 
 import androidx.lifecycle.SavedStateHandle
+import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -9,10 +10,13 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.recommendations.RecommendationEngine
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGrowingSpace
@@ -24,9 +28,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository
@@ -123,6 +131,7 @@ class GrowingSpaceDetailViewModelTest {
         return GrowingSpaceDetailViewModel(
             savedStateHandle = handle,
             observeGrowingSpace = ObserveGrowingSpace(repository),
+            observeArea = ObserveArea(FakeAreaRepository()),
             archiveGrowingSpace = ArchiveGrowingSpace(repository, clock),
             restoreGrowingSpace = RestoreGrowingSpace(repository, clock),
             observePlantInstancesInGrowingSpace = ObservePlantInstancesInGrowingSpace(plantInstanceRepo),
@@ -490,6 +499,117 @@ class GrowingSpaceDetailViewModelTest {
                     ?.drainage
                     ?.value != null,
             )
+        }
+
+    @Test
+    fun `bedCapacity tracks active and planned plantings using spacing facts`() =
+        runTest {
+            repository.insert(sampleSpace()) // 3.0m x 1.2m = 3.6 m²
+            val tomato =
+                Plant(
+                    id = "p_tomato",
+                    canonicalName = "Tomato",
+                    scientificName = null,
+                    genus = null,
+                    species = null,
+                    family = null,
+                    lifecycle = PlantLifecycle.ANNUAL,
+                    description = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = LightRequirement.FULL_SUN,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = null,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = true,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                    dataOrigin = com.mytuin.gardenplanner.domain.vocabulary.DataOrigin.BUILT_IN,
+                )
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(tomato),
+                    initialNumericFacts =
+                        listOf(
+                            PlantNumericFact(
+                                plantId = "p_tomato",
+                                factKind = PlantNumericFactKind.SPACING,
+                                minValue = 50.0,
+                                maxValue = 70.0,
+                                typicalValue = 60.0, // 0.36 m² each
+                                unit = QuantityUnit.CENTIMETRE,
+                                notes = null,
+                            ),
+                        ),
+                )
+            val piRepo =
+                FakePlantInstanceRepository().apply {
+                    insert(
+                        PlantInstance(
+                            id = "pi_1",
+                            gardenId = gardenId,
+                            plantId = "p_tomato",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = spaceId,
+                            spatialObjectId = null,
+                            name = null,
+                            quantity = 4, // 1.44 m² active (40%)
+                            plannedDate = null,
+                            plantedDate = KnownDate(LocalDate.of(2026, 3, 1)),
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = PlantInstanceLifecycle.PLANTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                    insert(
+                        PlantInstance(
+                            id = "pi_2",
+                            gardenId = gardenId,
+                            plantId = "p_tomato",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = spaceId,
+                            spatialObjectId = null,
+                            name = null,
+                            quantity = 1, // 0.36 m² planned (10%)
+                            plannedDate = KnownDate(LocalDate.of(2026, 4, 1)),
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = PlantInstanceLifecycle.PLANNED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val vm = buildViewModel(plantInstanceRepo = piRepo, plantRepo = plantRepo)
+            advanceUntilIdle()
+
+            val capacity = vm.uiState.value.bedCapacity!!
+            assertEquals(3.6, capacity.dimensions.areaSquareMetres ?: 0.0, 1e-4)
+            assertEquals(1.44, capacity.activeOccupiedSqM, 1e-4)
+            assertEquals(0.36, capacity.plannedOccupiedSqM, 1e-4)
+            assertEquals(50.0, capacity.utilizationPercent ?: 0.0, 1e-2)
+            assertEquals(OccupancyStatus.PLENTY_OF_ROOM, capacity.status)
         }
 
     private fun sampleSpace(): GrowingSpace =

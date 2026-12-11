@@ -415,6 +415,7 @@
     <string name="create_plant_spot_header">Spot inside %1$s</string>
     <string name="create_plant_spot_tap_hint">Tap inside the bed preview to choose a specific spot (optional)</string>
     <string name="create_plant_spot_selected_format">Pinned at (%1$.2f m, %2$.2f m)</string>
+    <string name="create_plant_spot_selected_feet_format">Pinned at (%1$.2f ft, %2$.2f ft)</string>
     <string name="create_plant_spot_clear">Clear spot</string>
     <string name="plant_instance_coordinates_format">Spot: (%1$.2f m, %2$.2f m)</string>
 
@@ -1709,6 +1710,415 @@
     <string name="backup_section_preferences">Garden &amp; plant preferences</string>
     <string name="backup_missing_plant_count_format">%1$s · %2$d record(s)</string>
     <string name="backup_import_skipped_format">- Skipped %1$s: %2$d</string>
+
+    <!-- Validation & Bounds Errors -->
+    <string name="measurement_error_invalid_percent">Value must be between 0 and 100%%.</string>
+    <string name="measurement_error_invalid_sunlight">Sunlight hours must be between 0 and 24.</string>
+    <string name="measurement_error_invalid_temp_c">Temperature must be between -60°C and 80°C.</string>
+    <string name="measurement_error_invalid_temp_f">Temperature must be between -76°F and 176°F.</string>
+    <string name="measurement_error_must_be_positive">Value must be greater than zero.</string>
+    <string name="measurement_error_non_negative">Value cannot be negative.</string>
+    <string name="cultivar_error_dtm_min_positive">Min days to maturity must be a positive whole number.</string>
+    <string name="cultivar_error_dtm_max_positive">Max days to maturity must be a positive whole number.</string>
+    <string name="cultivar_error_dtm_order">Min days to maturity cannot exceed max days to maturity.</string>
+    <string name="cultivar_error_spacing_positive">Spacing must be a positive number.</string>
+    <string name="cultivar_error_height_positive">Mature height must be a positive number.</string>
+
+    <!-- Searchable Plant Pickers -->
+    <string name="plant_picker_search_hint">Search plants…</string>
+    <string name="plant_picker_empty_results">No matching plants found.</string>
+    <string name="plant_picker_dialog_title">Select Catalog Plant</string>
+
+    <!-- Priority 1: Garden Areas -->
+    <string name="growing_spaces_list_filter_empty">No spaces in this area yet.</string>
+    <string name="growing_spaces_area_filter_all">All areas</string>
+    <string name="growing_spaces_area_filter_unassigned">Unassigned</string>
+    <string name="growing_space_area_badge_format">Area: %1$s</string>
+    <string name="growing_spaces_add_action">Add space</string>
+    <string name="soil_target_area_optional">Target area (optional)</string>
+    <string name="areas_show_archived_chip">Show archived</string>
+    <string name="area_on_map_badge">On map</string>
+    <string name="area_not_on_map_badge">Not on map</string>
+    <string name="area_child_counts_format">%1$d spaces · %2$d objects</string>
+    <string name="area_edit_action">Edit</string>
+    <string name="area_restore_action">Restore</string>
+    <string name="area_edit_title">Edit area</string>
+    <string name="area_detail_title">Garden area</string>
+    <string name="area_detail_load_error">We couldn\'t load this garden area.</string>
+    <string name="area_view_on_map_action">View on map</string>
+    <string name="area_detail_spaces_empty">No growing spaces assigned to this area yet.</string>
+    <string name="area_detail_objects_empty">No garden objects assigned to this area yet.</string>
+    <string name="area_detail_history_section">Area history</string>
+    <string name="area_detail_history_empty">No area-level activities, observations, or soil records yet.</string>
+    <string name="problems_empty_area">No open issues recorded for this area.</string>
+    <string name="area_archive_confirm_title">Archive this area?</string>
+    <string name="area_archive_confirm_message">Archiving hides %1$s while preserving its history and linked records.</string>
+    <string name="area_archive_confirm_action">Archive</string>
+    <string name="map_tool_new_area">New area</string>
+    <string name="map_mode_place_existing_area">Tap on the map to place %1$s</string>
+    <string name="map_mode_place_new_area">Tap on the map where you want the new area</string>
+    <string name="map_unplaced_areas_header">Unplaced areas</string>
+    <string name="map_layers_area_filter_header">Filter by area</string>
+    <string name="map_layers_area_filter_all">All areas</string>
+    <string name="map_filter_area_chip_format">Area: %1$s</string>
+    <string name="map_area_card_spaces_format">%1$d spaces</string>
+    <string name="map_area_filter_action">Focus area</string>
+    <string name="map_area_clear_filter_action">Show all</string>
+    <string name="map_quick_create_area_title">New area at tap</string>
+    <string name="map_quick_create_area_name_hint">e.g. North Courtyard</string>
+
+    <!-- Priority 2: Bed Capacity & Plant Spacing Math -->
+    <string name="bed_capacity_card_title">Bed Capacity</string>
+    <string name="bed_capacity_no_dimensions_hint">Add width and length, diameter, or area dimensions to calculate capacity and plant fit counts.</string>
+    <string name="bed_capacity_set_dimensions_action">Set dimensions</string>
+    <string name="bed_capacity_over_format">Over by %1$s</string>
+    <string name="bed_capacity_free_format">%1$s free</string>
+    <string name="bed_capacity_usage_format">%1$d%% used · %2$s / %3$s</string>
+    <string name="bed_capacity_active_planned_breakdown_format">Active: %1$s · Planned: %2$s</string>
+    <string name="bed_capacity_crop_breakdown_title">Space breakdown by crop</string>
+    <string name="bed_capacity_fit_estimator_title">How many fit</string>
+    <string name="bed_capacity_overcrowded_warning">Committed plantings exceed bed area. Consider thinning or moving excess plants.</string>
+    <string name="bed_capacity_estimated_spacing_short">est.</string>
+    <string name="bed_capacity_crop_spacing_line_format">Spacing %1$s%2$s</string>
+    <string name="bed_capacity_fit_none">Bed full</string>
+    <string name="bed_capacity_fit_grid_format">Fits %1$d (%2$d × %3$d)</string>
+    <string name="bed_capacity_fit_remaining_format">Fits %1$d more</string>
+    <string name="bed_capacity_status_empty">Empty</string>
+    <string name="bed_capacity_status_room">Room available</string>
+    <string name="bed_capacity_status_near_full">Near full</string>
+    <string name="bed_capacity_status_full">Full</string>
+    <string name="bed_capacity_status_overcrowded">Overcrowded</string>
+    <string name="bed_capacity_status_unknown">No dimensions</string>
+    <string name="form_growing_space_calculated_area_volume_format">Calculated area: %1$s · Volume: %2$s</string>
+    <string name="form_growing_space_calculated_area_format">Calculated area: %1$s</string>
+    <string name="growing_space_dimension_computed_tag">computed</string>
+    <string name="planner_bed_capacity_strip_format">Bed capacity: %1$d%% occupied · %2$s</string>
+    <string name="planner_spacing_only_format">Spacing: %1$s</string>
+    <string name="planner_spacing_and_remaining_fit_format">Spacing: %1$s · %2$d more fit (max %3$d)</string>
+    <string name="planner_spacing_and_max_fit_format">Spacing: %1$s · Fits up to %2$d</string>
+    <string name="planner_forward_fit_short_format">Fits %1$d</string>
+    <string name="create_plant_spacing_guide_title">Spacing &amp; Bed Fit</string>
+    <string name="create_plant_row_spacing_format">Rows %1$s</string>
+    <string name="create_plant_spacing_value_format">Recommended spacing: %1$s</string>
+    <string name="create_plant_space_no_dimensions_hint">Add dimensions to %1$s to see bed fit and capacity estimates.</string>
+    <string name="create_plant_max_fit_format">Up to %1$d plants</string>
+    <string name="create_plant_bed_capacity_line_format">%1$s capacity: %2$s</string>
+    <string name="create_plant_staggered_fit_hint_format">Staggered offset rows can fit up to %1$d</string>
+    <string name="create_plant_remaining_fit_format">Room for %1$d more · Projected occupancy %2$d%%</string>
+    <string name="create_plant_bed_full_format">Bed is full · Projected occupancy %1$d%%</string>
+    <string name="create_plant_exceeds_capacity_warning">%1$d plants exceeds the remaining %2$d recommended in this bed.</string>
+    <string name="create_plant_fill_remaining_action">Fill remaining (%1$d)</string>
+
+    <!-- Priority 3: Detailed Activity Methods, Propagation & Harvest Preservation -->
+    <string name="quick_log_method_label">Method (optional)</string>
+    <string name="quick_log_harvest_preservation_label">Preservation plan (optional)</string>
+
+    <string name="planting_method_direct_sow">Direct sow</string>
+    <string name="planting_method_transplant">Transplant</string>
+    <string name="planting_method_bare_root">Bare root</string>
+    <string name="planting_method_container">Container planting</string>
+    <string name="planting_method_division">Division</string>
+    <string name="planting_method_propagation">Propagation</string>
+
+    <string name="watering_method_hand_watered">Hand watered</string>
+    <string name="watering_method_hose">Hose</string>
+    <string name="watering_method_watering_can">Watering can</string>
+    <string name="watering_method_drip">Drip</string>
+    <string name="watering_method_sprinkler">Sprinkler</string>
+    <string name="watering_method_irrigation_system">Irrigation system</string>
+    <string name="watering_method_rain">Rain</string>
+
+    <string name="feeding_method_surface_application">Surface application</string>
+    <string name="feeding_method_incorporated">Incorporated</string>
+    <string name="feeding_method_liquid_feed">Liquid feed</string>
+    <string name="feeding_method_foliar_feed">Foliar feed</string>
+    <string name="feeding_method_compost_application">Compost application</string>
+
+    <string name="pruning_method_deadheading">Deadheading</string>
+    <string name="pruning_method_thinning">Thinning</string>
+    <string name="pruning_method_heading_back">Heading back</string>
+    <string name="pruning_method_shaping">Shaping</string>
+    <string name="pruning_method_damaged_growth">Remove damaged growth</string>
+    <string name="pruning_method_rejuvenation">Rejuvenation</string>
+
+    <string name="soil_work_method_digging">Digging</string>
+    <string name="soil_work_method_loosening">Loosening</string>
+    <string name="soil_work_method_cultivation">Cultivation</string>
+    <string name="soil_work_method_bed_preparation">Bed preparation</string>
+    <string name="soil_work_method_amendment">Amendment incorporation</string>
+    <string name="soil_work_method_mulching">Mulching</string>
+    <string name="soil_work_method_drainage_work">Drainage work</string>
+
+    <string name="intervention_type_pest_control">Pest control</string>
+    <string name="intervention_type_disease_management">Disease management</string>
+    <string name="intervention_type_weed_control">Weed control</string>
+    <string name="intervention_type_physical_protection">Physical protection</string>
+    <string name="intervention_type_shade_or_frost_cover">Shade or frost cover</string>
+    <string name="intervention_type_support_or_staking">Support or staking</string>
+    <string name="intervention_type_soil_amendment">Soil amendment</string>
+    <string name="intervention_type_corrective_treatment">Corrective treatment</string>
+
+    <string name="preservation_method_canning">Canning</string>
+    <string name="preservation_method_freezing">Freezing</string>
+    <string name="preservation_method_drying">Drying</string>
+    <string name="preservation_method_fermenting">Fermenting</string>
+    <string name="preservation_method_pickling">Pickling</string>
+    <string name="preservation_method_storing">Fresh storage</string>
+
+    <string name="propagation_method_seed">Seed</string>
+    <string name="propagation_method_division">Division</string>
+    <string name="propagation_method_cutting">Cutting</string>
+    <string name="propagation_method_layering">Layering</string>
+    <string name="propagation_method_grafting">Grafting</string>
+    <string name="propagation_method_budding">Budding</string>
+    <string name="propagation_method_offset">Offset / clove</string>
+    <string name="propagation_method_runner">Runner</string>
+    <string name="propagation_method_tissue_culture">Tissue culture</string>
+
+    <string name="plant_detail_propagation_label">Propagation</string>
+    <string name="plant_detail_preservation_label">Preservation</string>
+    <string name="plant_editor_propagation_label">Propagation methods</string>
+    <string name="plant_editor_preservation_label">Preservation methods</string>
+    <string name="timeline_activity_with_method_format">%1$s (%2$s)</string>
+
+    <!-- Priority 4: Decision History, Recommendation Snapshots & Personal Findings -->
+    <string name="decision_type_accepted">Accepted</string>
+    <string name="decision_type_rejected">Declined</string>
+    <string name="decision_type_modified">Modified</string>
+    <string name="decision_type_overridden">Overridden</string>
+    <string name="decision_type_deferred">Deferred</string>
+    <string name="decision_type_cancelled">Cancelled</string>
+
+    <string name="rec_subject_plant">Plant</string>
+    <string name="rec_subject_cultivar">Cultivar</string>
+    <string name="rec_subject_plant_instance">Planting</string>
+    <string name="rec_subject_growing_space">Growing space</string>
+    <string name="rec_subject_area">Area</string>
+    <string name="rec_subject_spatial_object">Garden feature</string>
+
+    <string name="rec_factor_result_excellent">Excellent</string>
+    <string name="rec_factor_result_good">Good</string>
+    <string name="rec_factor_result_marginal">Marginal</string>
+    <string name="rec_factor_result_poor">Poor</string>
+
+    <string name="rec_evidence_role_supports">Supports</string>
+    <string name="rec_evidence_role_weakly_supports">Weakly supports</string>
+    <string name="rec_evidence_role_neutral">Neutral</string>
+    <string name="rec_evidence_role_weakly_contradicts">Weakly contradicts</string>
+    <string name="rec_evidence_role_contradicts">Contradicts</string>
+
+    <string name="rec_reason_light_match">Light matches</string>
+    <string name="rec_reason_water_match">Moisture matches</string>
+    <string name="rec_reason_soil_match">Soil texture matches</string>
+    <string name="rec_reason_ph_match">Soil pH matches</string>
+    <string name="rec_reason_fertility_match">Soil fertility matches</string>
+    <string name="rec_reason_temperature_match">Temperature fits</string>
+    <string name="rec_reason_timing_match">In seasonal window</string>
+    <string name="rec_reason_space_available">Space available</string>
+    <string name="rec_reason_rotation_compatible">Rotation compatible</string>
+    <string name="rec_reason_infrastructure_available">Support infrastructure ready</string>
+    <string name="rec_reason_positive_history">Positive garden history</string>
+    <string name="rec_reason_relationship_support">Companion plant support</string>
+    <string name="rec_reason_user_preference">Matches preference</string>
+    <string name="rec_reason_rotation_risk">Rotation conflict</string>
+    <string name="rec_reason_space_constraint">Space constraint</string>
+    <string name="rec_reason_soil_constraint">Soil constraint</string>
+    <string name="rec_reason_timing_constraint">Outside timing window</string>
+    <string name="rec_reason_temperature_constraint">Temperature risk</string>
+    <string name="rec_reason_water_constraint">Moisture constraint</string>
+    <string name="rec_reason_perennial_maturity_constraint">Long-term maturity window</string>
+    <string name="rec_reason_environmental_constraint">Environmental constraint</string>
+    <string name="rec_reason_negative_history">Negative garden history</string>
+    <string name="rec_reason_missing_information">Missing information</string>
+
+    <string name="finding_cat_yield_success">Yield success</string>
+    <string name="finding_cat_crop_struggle">Crop challenge</string>
+    <string name="finding_cat_space_pattern">Space pattern</string>
+    <string name="finding_cat_soil_trend">Soil trend</string>
+    <string name="finding_cat_experiment_conclusion">Experiment insight</string>
+    <string name="finding_cat_decision_pattern">Decision pattern</string>
+
+    <string name="unified_history_cat_decisions">Decisions</string>
+    <string name="unified_history_cat_experiments">Experiments</string>
+    <string name="unified_history_decision_format">%1$s decision</string>
+    <string name="unified_history_rec_format">Assessment: %1$s</string>
+    <string name="unified_history_decisions_link">Findings</string>
+    <string name="unified_history_findings_banner_format">%1$d personal garden finding(s) derived from your records</string>
+    <string name="unified_history_open_findings_action">Review</string>
+
+    <string name="decision_history_title">Decisions &amp; Findings</string>
+    <string name="decision_history_tab_findings">Findings</string>
+    <string name="decision_history_tab_decisions">Decisions</string>
+    <string name="decision_history_tab_assessments">Assessments</string>
+    <string name="decision_history_filter_all">All</string>
+    <string name="decision_history_filter_overridden">Overridden</string>
+    <string name="decision_history_filter_accepted">Accepted</string>
+    <string name="decision_history_filter_declined_deferred">Deferred &amp; Declined</string>
+    <string name="decision_history_findings_provenance_badge">Based on your garden history</string>
+    <string name="decision_history_supporting_records_label">Supporting records</string>
+    <string name="decision_history_no_findings_title">No personal findings yet</string>
+    <string name="decision_history_no_findings_desc">Harvests, losses, soil readings, problems, experiments, and planning choices will appear here as personal patterns.</string>
+    <string name="decision_history_no_decisions_title">No planning decisions yet</string>
+    <string name="decision_history_no_decisions_desc">Accept, defer, decline, or override crop recommendations in the Planner to keep a record of your choices.</string>
+    <string name="decision_history_no_assessments_title">No saved assessments yet</string>
+    <string name="decision_history_no_assessments_desc">When you act on a Planner recommendation, the suitability snapshot and factors are preserved here.</string>
+    <string name="decision_history_no_garden_title">No garden selected</string>
+    <string name="decision_history_no_garden_desc">Create or select a garden to inspect decision history and personal findings.</string>
+    <string name="decision_history_error">Could not load decision history</string>
+    <string name="decision_history_override_reason_format">Your reason: %1$s</string>
+    <string name="decision_history_open_snapshot_action">Inspect snapshot</string>
+    <string name="decision_history_open_plan_action">Open plan</string>
+    <string name="decision_history_expired_badge">Expired</string>
+
+    <string name="rec_snapshot_title">Recommendation Snapshot</string>
+    <string name="rec_snapshot_created_format">Assessed %1$s</string>
+    <string name="rec_snapshot_expires_format">Valid until %1$s</string>
+    <string name="rec_snapshot_summary_label">Summary</string>
+    <string name="rec_snapshot_factors_title">Persisted Suitability Factors</string>
+    <string name="rec_snapshot_factors_empty">No factors stored for this snapshot.</string>
+    <string name="rec_snapshot_evidence_title">Supporting Evidence Snapshot</string>
+    <string name="rec_snapshot_decisions_title">Your Decisions</string>
+    <string name="rec_snapshot_open_space_action">Open space</string>
+    <string name="rec_snapshot_close_action">Close</string>
+
+    <string name="plan_detail_provenance_title">Planning Decision &amp; Recommendation</string>
+    <string name="plan_detail_override_note_format">Override rationale: %1$s</string>
+    <string name="plan_detail_recommendation_status_format">Original assessment: %1$s · %2$s confidence</string>
+    <string name="plan_detail_inspect_rec_action">View assessment factors</string>
+    <string name="planner_history_action">Decisions &amp; Findings</string>
+    <string name="rec_sheet_personal_findings_title">Findings from your garden history</string>
+    <string name="rec_sheet_past_decisions_title">Past decisions for this crop</string>
+
+    <!-- Priority 5: Evidence & Citation Sources -->
+    <string name="source_status_unverified">Unverified</string>
+    <string name="source_status_verified">Verified</string>
+    <string name="source_status_partially_verified">Partially verified</string>
+    <string name="source_status_outdated">Outdated</string>
+    <string name="source_status_superseded">Superseded</string>
+    <string name="source_status_disputed">Disputed</string>
+    <string name="source_status_unavailable">Unavailable</string>
+
+    <string name="geo_scope_global">Global</string>
+    <string name="geo_scope_hemisphere">Hemisphere</string>
+    <string name="geo_scope_country">Country</string>
+    <string name="geo_scope_region">Region</string>
+    <string name="geo_scope_climate_zone">Climate zone</string>
+    <string name="geo_scope_locality">Locality</string>
+    <string name="geo_scope_garden">This garden</string>
+
+    <string name="sources_screen_title">Sources &amp; Citations</string>
+    <string name="sources_nav_cd_back">Back</string>
+    <string name="sources_add_action">Add source</string>
+    <string name="sources_search_hint">Search titles, authors, notes…</string>
+    <string name="sources_filter_all_types">All types</string>
+    <string name="sources_filter_all_status">All statuses</string>
+    <string name="sources_empty_title">No citation sources yet</string>
+    <string name="sources_empty_desc">Add books, extension guides, local trials, or field notes so your plant facts, soil tests, and decisions stay traceable.</string>
+    <string name="sources_filtered_empty_title">No matching sources</string>
+    <string name="sources_filtered_empty_desc">Try clearing the search query or type/status filters.</string>
+    <string name="sources_clear_filters_action">Clear filters</string>
+    <string name="sources_error_load">Could not load sources library</string>
+    <string name="sources_retry_action">Retry</string>
+    <string name="sources_untitled">Untitled source</string>
+    <string name="sources_citation_count_format">%1$d citation(s)</string>
+
+    <string name="source_detail_title">Source Details</string>
+    <string name="source_detail_status_section">Verification Status</string>
+    <string name="source_detail_metadata_section">Citation Metadata</string>
+    <string name="source_detail_author_label">Author / Organisation</string>
+    <string name="source_detail_type_label">Source type</string>
+    <string name="source_detail_scope_label">Geographic scope</string>
+    <string name="source_detail_hemisphere_label">Hemisphere</string>
+    <string name="source_detail_pub_date_label">Published</string>
+    <string name="source_detail_access_date_label">Accessed</string>
+    <string name="source_detail_url_label">Reference / URL</string>
+    <string name="source_detail_context_label">Context</string>
+    <string name="source_detail_notes_label">Notes</string>
+    <string name="source_detail_usages_section">Cited In (%1$d)</string>
+    <string name="source_detail_usages_empty">Not cited in any plant, soil test, or recommendation yet.</string>
+    <string name="source_detail_usage_plant_format">Plant profile · %1$s</string>
+    <string name="source_detail_usage_rel_format">Relationship · %1$s ↔ %2$s (%3$s)</string>
+    <string name="source_detail_usage_problem_format">Problem link · %1$s — %2$s</string>
+    <string name="source_detail_usage_meas_format">Soil / measurement · %1$s (%2$s)</string>
+    <string name="source_detail_usage_rec_format">Assessment · %1$s</string>
+    <string name="source_detail_usage_exp_format">Linked experiment · %1$s</string>
+    <string name="source_detail_edit_action">Edit</string>
+    <string name="source_detail_close_action">Close</string>
+
+    <string name="source_editor_create_title">Add Source</string>
+    <string name="source_editor_edit_title">Edit Source</string>
+    <string name="source_editor_title_label">Title</string>
+    <string name="source_editor_author_label">Author or organisation</string>
+    <string name="source_editor_type_label">Source type</string>
+    <string name="source_editor_status_label">Verification status</string>
+    <string name="source_editor_pub_date_label">Publication date</string>
+    <string name="source_editor_access_date_label">Access date</string>
+    <string name="source_editor_pick_date_action">Set date</string>
+    <string name="source_editor_clear_date_action">Clear date</string>
+    <string name="source_editor_scope_label">Geographic scope (optional)</string>
+    <string name="source_editor_hemisphere_label">Hemisphere (optional)</string>
+    <string name="source_editor_none_selected">Unspecified</string>
+    <string name="source_editor_url_label">Reference URL, ISBN, or page ref (optional)</string>
+    <string name="source_editor_context_label">Applicability context (optional)</string>
+    <string name="source_editor_notes_label">Citation notes (optional)</string>
+    <string name="source_editor_save_action">Save source</string>
+    <string name="source_editor_cancel_action">Cancel</string>
+    <string name="source_editor_error_title_or_author">Enter a source title or author/organisation.</string>
+
+    <string name="source_picker_title">Choose Source</string>
+    <string name="source_picker_search_hint">Filter library sources…</string>
+    <string name="source_picker_empty">No matching sources in your library yet.</string>
+    <string name="source_picker_new_action">Create new source</string>
+    <string name="source_picker_clear_action">Clear selection</string>
+
+    <string name="plant_detail_open_sources_library">Manage library</string>
+    <string name="plant_editor_pick_existing_source">Link from library</string>
+    <string name="plant_editor_citation_optional_label">Supporting source (optional)</string>
+    <string name="plant_editor_citation_clear_cd">Remove linked source</string>
+    <string name="plant_editor_selected_source_format">Source: %1$s</string>
+    <string name="measurement_source_optional_label">Measurement source / kit (optional)</string>
+    <string name="measurement_source_pick_action">Link source</string>
+    <string name="measurement_source_clear_cd">Clear measurement source</string>
+    <string name="measurement_source_badge_format">Source: %1$s</string>
+    <string name="rec_evidence_open_source_hint">Tap to inspect source</string>
+
+    <string name="home_tool_sources">Sources</string>
+    <string name="add_sheet_sources_title">Sources &amp; Citations</string>
+    <string name="add_sheet_sources_desc">Manage references, status &amp; backlinks</string>
+
+    <!-- Priority 6: Background Reminders & Notifications -->
+    <string name="notification_channel_name">Garden Reminders</string>
+    <string name="notification_channel_description">Offline reminders for overdue plans, sowing windows, and garden issues</string>
+    <string name="notification_summary_title">myTUIN Garden Updates</string>
+    <string name="notification_summary_text">%1$d reminder(s) for %2$s</string>
+    <string name="notification_summary_overflow_text">%1$d notification(s) for %2$s (+%3$d more in Inbox)</string>
+
+    <string name="inbox_reminder_settings_cd">Reminder settings</string>
+
+    <string name="preferences_reminders_header">Notifications &amp; Reminders</string>
+    <string name="preferences_reminders_title">Background reminders</string>
+    <string name="preferences_reminders_subtitle">Check your garden offline and send helpful local notifications when tasks or windows need attention.</string>
+    <string name="preferences_reminders_frequency_label">Reminder cadence</string>
+    <string name="preferences_reminders_freq_daily">Daily</string>
+    <string name="preferences_reminders_freq_every_three_days">Every 3 days</string>
+    <string name="preferences_reminders_freq_weekly">Weekly</string>
+    <string name="preferences_reminders_quiet_hours_title">Quiet hours</string>
+    <string name="preferences_reminders_quiet_hours_off">No quiet hours — notifications may arrive anytime</string>
+    <string name="preferences_reminders_quiet_hours_format">Paused between %1$s and %2$s</string>
+    <string name="preferences_reminders_quiet_hours_edit">Edit</string>
+    <string name="preferences_reminders_quiet_dialog_title">Quiet hours window</string>
+    <string name="preferences_reminders_quiet_start_label">Start hour</string>
+    <string name="preferences_reminders_quiet_end_label">End hour</string>
+    <string name="preferences_reminders_categories_label">Reminder categories</string>
+    <string name="preferences_reminders_permission_blocked">Notifications are currently blocked in Android settings.</string>
+    <string name="preferences_reminders_open_settings">Open Settings</string>
+    <string name="preferences_reminders_check_now">Check reminders now</string>
+    <string name="preferences_reminders_status_sent">%1$d reminder(s) sent to notifications.</string>
+    <string name="preferences_reminders_status_quiet">Quiet hours are active — no notifications sent.</string>
+    <string name="preferences_reminders_status_no_candidates">No new unread garden updates to notify right now.</string>
+    <string name="preferences_reminders_status_no_garden">Create or select a garden before checking reminders.</string>
+    <string name="preferences_reminders_status_no_permission">Allow notification permission to receive reminders.</string>
+    <string name="preferences_reminders_status_cooldown">Reminder cooldown is active — check Inbox for current items.</string>
 </resources>
 
 

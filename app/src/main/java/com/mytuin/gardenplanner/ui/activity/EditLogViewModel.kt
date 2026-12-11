@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.activity
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,10 +10,14 @@ import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
+import com.mytuin.gardenplanner.domain.model.garden.NewSource
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.GardenRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.usecases.activity.UpdateActivity
 import com.mytuin.gardenplanner.domain.usecases.activity.UpdateActivityInput
 import com.mytuin.gardenplanner.domain.usecases.harvest.UpdateHarvest
@@ -23,18 +28,29 @@ import com.mytuin.gardenplanner.domain.usecases.measurement.UpdateMeasurement
 import com.mytuin.gardenplanner.domain.usecases.measurement.UpdateMeasurementInput
 import com.mytuin.gardenplanner.domain.usecases.observation.UpdateObservation
 import com.mytuin.gardenplanner.domain.usecases.observation.UpdateObservationInput
+import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
+import com.mytuin.gardenplanner.domain.validation.MeasurementValidator
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
+import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
+import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import javax.inject.Inject
@@ -58,15 +74,27 @@ class EditLogViewModel
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val plantInstanceRepository: PlantInstanceRepository,
         private val plantRepository: PlantRepository,
+        private val gardenRepository: GardenRepository,
         private val displayPreferencesRepository: DisplayPreferencesRepository,
+        private val sourceRepository: SourceRepository,
+        private val createSource: CreateSource,
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(EditLogUiState())
         val uiState: StateFlow<EditLogUiState> = _uiState.asStateFlow()
+
+        init {
+            viewModelScope.launch {
+                sourceRepository.observeAllSources().collect { sources ->
+                    _uiState.update { it.copy(availableSources = sources) }
+                }
+            }
+        }
 
         fun initialize(record: EditableLogRecord) {
             viewModelScope.launch {
                 val unitSystem = displayPreferencesRepository.preferences.firstOrNull()?.unitSystem ?: UnitSystem.DEFAULT
                 val gardenId = gardenIdFor(record)
+                val zoneId = gardenRepository.getGarden(gardenId)?.resolvedZoneId() ?: ZoneOffset.UTC
                 val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(gardenId).firstOrNull().orEmpty()
                 val instances =
                     plantInstanceRepository
@@ -85,8 +113,10 @@ class EditLogViewModel
                         val plantName = plants[inst.plantId]?.canonicalName
                         inst.id to (inst.name ?: plantName ?: inst.id)
                     }
+                val currentSources = _uiState.value.availableSources
                 _uiState.value =
-                    initialStateFor(record, unitSystem, spaces, instances, labels)
+                    initialStateFor(record, unitSystem, zoneId, spaces, instances, labels)
+                        .copy(availableSources = currentSources)
             }
         }
 
@@ -97,6 +127,18 @@ class EditLogViewModel
         fun selectPlantInstance(plantId: String?) = updateWithMaterialCheck { it.copy(selectedPlantInstanceId = plantId) }
 
         fun setActivityType(type: ActivityType) = updateWithMaterialCheck { it.copy(activityType = type) }
+
+        fun setPlantingMethod(method: PlantingMethod?) = updateWithMaterialCheck { it.copy(plantingMethod = method) }
+
+        fun setWateringMethod(method: WateringMethod?) = updateWithMaterialCheck { it.copy(wateringMethod = method) }
+
+        fun setFeedingMethod(method: FeedingMethod?) = updateWithMaterialCheck { it.copy(feedingMethod = method) }
+
+        fun setPruningMethod(method: PruningMethod?) = updateWithMaterialCheck { it.copy(pruningMethod = method) }
+
+        fun setSoilWorkMethod(method: SoilWorkMethod?) = updateWithMaterialCheck { it.copy(soilWorkMethod = method) }
+
+        fun setInterventionType(type: InterventionType?) = updateWithMaterialCheck { it.copy(interventionType = type) }
 
         fun setObservationType(type: ObservationType) = updateWithMaterialCheck { it.copy(observationType = type) }
 
@@ -123,6 +165,8 @@ class EditLogViewModel
 
         fun setHarvestSize(size: HarvestSizeCategory?) = updateWithMaterialCheck { it.copy(harvestSizeCategory = size) }
 
+        fun setPreservationMethod(method: PreservationMethod?) = updateWithMaterialCheck { it.copy(preservationMethod = method) }
+
         fun setLossCause(cause: HarvestLossCause) = updateWithMaterialCheck { it.copy(lossCause = cause) }
 
         fun setLossSeverity(severity: HarvestLossSeverity) = updateWithMaterialCheck { it.copy(lossSeverity = severity) }
@@ -135,8 +179,18 @@ class EditLogViewModel
             _uiState.update { it.copy(correctionReason = reason) }
         }
 
+        fun selectMeasurementSource(sourceId: String?) = updateWithMaterialCheck { it.copy(selectedSourceId = sourceId) }
+
+        fun createAndSelectMeasurementSource(input: NewSource) {
+            viewModelScope.launch {
+                val createdId = createSource(input)
+                updateWithMaterialCheck { it.copy(selectedSourceId = createdId) }
+            }
+        }
+
         fun save(onSaved: () -> Unit) {
             val state = _uiState.value
+            if (state.isSaving) return
             val source = state.source ?: return
             val errorRes = validateState(source, state)
             if (errorRes != null) {
@@ -153,6 +207,15 @@ class EditLogViewModel
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message) }
                 } catch (e: IllegalArgumentException) {
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message) }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update log entry", e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = null,
+                            errorMessageRes = R.string.quick_log_error_save_failed,
+                        )
+                    }
                 }
             }
         }
@@ -167,13 +230,12 @@ class EditLogViewModel
                 source !is EditableLogRecord.ObservationRecord &&
                     (source !is EditableLogRecord.ActivityRecord || trimmed.isNotEmpty())
             if (!requiresValue) return null
-            val parsed = trimmed.toDoubleOrNull()
+            val parsed = NumberInputParser.parseFiniteDouble(state.quantityText)
             return when {
-                parsed == null || !parsed.isFinite() -> R.string.soil_error_invalid_number
+                parsed == null -> R.string.soil_error_invalid_number
                 source !is EditableLogRecord.MeasurementRecord && parsed <= 0.0 -> R.string.quick_log_error_quantity_positive
-                source is EditableLogRecord.MeasurementRecord &&
-                    state.measurementProperty == MeasurementProperty.PH &&
-                    (parsed < MIN_PH || parsed > MAX_PH) -> R.string.soil_error_invalid_ph
+                source is EditableLogRecord.MeasurementRecord ->
+                    MeasurementValidator.validateValue(state.measurementProperty, parsed, state.unitSystem)
                 else -> null
             }
         }
@@ -201,19 +263,14 @@ class EditLogViewModel
         ) {
             val qty = convertedQuantity(state)
             val unit = if (qty != null) state.selectedDisplayUnit?.canonicalUnit ?: state.selectedUnit ?: QuantityUnit.COUNT else null
-            val detail =
-                if (source.activity.activityType == state.activityType) {
-                    source.activity.detail
-                } else {
-                    defaultDetailForType(state.activityType)
-                }
+            val detail = selectedActivityDetail(state)
             val occurredMillis =
-                if (state.recordDate == epochToLocalDate(source.activity.occurredAt)) {
+                if (state.recordDate == epochToLocalDate(source.activity.occurredAt, state.gardenZoneId)) {
                     source.activity.occurredAt
                 } else {
                     state.recordDate
                         .atTime(NOON_HOUR, 0)
-                        .atZone(ZoneOffset.UTC)
+                        .atZone(state.gardenZoneId)
                         .toInstant()
                         .toEpochMilli()
                 }
@@ -232,6 +289,7 @@ class EditLogViewModel
                     planId = source.activity.planId,
                     notes = notes,
                     correctionReason = reason,
+                    zoneId = state.gardenZoneId,
                 ),
             )
         }
@@ -243,12 +301,12 @@ class EditLogViewModel
             reason: String?,
         ) {
             val observedMillis =
-                if (state.recordDate == epochToLocalDate(source.observation.observedAt)) {
+                if (state.recordDate == epochToLocalDate(source.observation.observedAt, state.gardenZoneId)) {
                     source.observation.observedAt
                 } else {
                     state.recordDate
                         .atTime(NOON_HOUR, 0)
-                        .atZone(ZoneOffset.UTC)
+                        .atZone(state.gardenZoneId)
                         .toInstant()
                         .toEpochMilli()
                 }
@@ -265,6 +323,7 @@ class EditLogViewModel
                     structuredValues = source.observation.structuredValues,
                     notes = notes,
                     correctionReason = reason,
+                    zoneId = state.gardenZoneId,
                 ),
             )
         }
@@ -275,7 +334,7 @@ class EditLogViewModel
             notes: String?,
             reason: String?,
         ) {
-            val raw = state.quantityText.trim().toDouble()
+            val raw = requireNotNull(NumberInputParser.parseFiniteDouble(state.quantityText))
             val canonicalUnit = state.selectedUnit ?: source.measurement.unit
             val canonicalVal =
                 if (state.unitSystem == UnitSystem.IMPERIAL && canonicalUnit == QuantityUnit.CELSIUS) {
@@ -298,6 +357,9 @@ class EditLogViewModel
                     plantInstanceId = state.selectedPlantInstanceId,
                     notes = notes,
                     correctionReason = reason,
+                    sourceId = state.selectedSourceId,
+                    preserveExistingSourceId = false,
+                    zoneId = state.gardenZoneId,
                 ),
             )
         }
@@ -317,10 +379,12 @@ class EditLogViewModel
                     quantity = qty,
                     unit = unit,
                     sizeCategory = state.harvestSizeCategory,
+                    preservationMethod = state.preservationMethod,
                     plantInstanceId = state.selectedPlantInstanceId,
                     growingSpaceId = state.selectedSpaceId,
                     notes = notes,
                     correctionReason = reason,
+                    zoneId = state.gardenZoneId,
                 ),
             )
         }
@@ -345,6 +409,7 @@ class EditLogViewModel
                     growingSpaceId = state.selectedSpaceId,
                     notes = notes,
                     correctionReason = reason,
+                    zoneId = state.gardenZoneId,
                 ),
             )
         }
@@ -370,8 +435,9 @@ class EditLogViewModel
             state: EditLogUiState,
             act: com.mytuin.gardenplanner.domain.model.garden.Activity,
         ): Boolean =
-            state.recordDate != epochToLocalDate(act.occurredAt) ||
+            state.recordDate != epochToLocalDate(act.occurredAt, state.gardenZoneId) ||
                 state.activityType != act.activityType ||
+                selectedActivityDetail(state) != act.detail ||
                 state.selectedSpaceId != act.growingSpaceId ||
                 state.selectedPlantInstanceId != act.plantInstanceId ||
                 convertedQuantity(state) != act.quantity
@@ -380,7 +446,7 @@ class EditLogViewModel
             state: EditLogUiState,
             obs: com.mytuin.gardenplanner.domain.model.garden.Observation,
         ): Boolean =
-            state.recordDate != epochToLocalDate(obs.observedAt) ||
+            state.recordDate != epochToLocalDate(obs.observedAt, state.gardenZoneId) ||
                 state.observationType != obs.observationType ||
                 state.confidence != obs.confidence ||
                 state.selectedSpaceId != obs.growingSpaceId ||
@@ -395,7 +461,8 @@ class EditLogViewModel
                 state.confidence != meas.confidence ||
                 state.selectedSpaceId != meas.growingSpaceId ||
                 state.selectedPlantInstanceId != meas.plantInstanceId ||
-                state.quantityText.trim().toDoubleOrNull() != displayNumericValue(meas.value, meas.unit, state.unitSystem)
+                state.selectedSourceId != meas.sourceId ||
+                NumberInputParser.parseFiniteDouble(state.quantityText) != displayNumericValue(meas.value, meas.unit, state.unitSystem)
 
         private fun isHarvestChanged(
             state: EditLogUiState,
@@ -403,6 +470,7 @@ class EditLogViewModel
         ): Boolean =
             state.recordDate != har.date.date ||
                 state.harvestSizeCategory != har.sizeCategory ||
+                state.preservationMethod != har.preservationMethod ||
                 state.selectedSpaceId != har.growingSpaceId ||
                 state.selectedPlantInstanceId != har.plantInstanceId ||
                 convertedQuantity(state) != har.quantity
@@ -421,6 +489,7 @@ class EditLogViewModel
         private fun initialStateFor(
             record: EditableLogRecord,
             unitSystem: UnitSystem,
+            zoneId: ZoneId,
             spaces: List<com.mytuin.gardenplanner.domain.model.garden.GrowingSpace>,
             instances: List<com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
             labels: Map<String, String>,
@@ -432,10 +501,11 @@ class EditLogViewModel
                     plantInstances = instances,
                     plantLabels = labels,
                     unitSystem = unitSystem,
+                    gardenZoneId = zoneId,
                 )
             return when (record) {
-                is EditableLogRecord.ActivityRecord -> initialActivityState(base, record.activity, unitSystem)
-                is EditableLogRecord.ObservationRecord -> initialObservationState(base, record.observation)
+                is EditableLogRecord.ActivityRecord -> initialActivityState(base, record.activity, unitSystem, zoneId)
+                is EditableLogRecord.ObservationRecord -> initialObservationState(base, record.observation, zoneId)
                 is EditableLogRecord.MeasurementRecord -> initialMeasurementState(base, record.measurement, unitSystem)
                 is EditableLogRecord.HarvestRecord -> initialHarvestState(base, record.harvest, unitSystem)
                 is EditableLogRecord.HarvestLossRecord -> initialLossState(base, record.loss, unitSystem)
@@ -446,13 +516,20 @@ class EditLogViewModel
             base: EditLogUiState,
             act: com.mytuin.gardenplanner.domain.model.garden.Activity,
             unitSystem: UnitSystem,
+            zoneId: ZoneId,
         ): EditLogUiState {
             val (displayQty, displayOpt) = displayQuantityAndUnit(act.quantity, act.unit, unitSystem)
             return base.copy(
-                recordDate = epochToLocalDate(act.occurredAt),
+                recordDate = epochToLocalDate(act.occurredAt, zoneId),
                 selectedSpaceId = act.growingSpaceId,
                 selectedPlantInstanceId = act.plantInstanceId,
                 activityType = act.activityType,
+                plantingMethod = (act.detail as? ActivityDetail.Planting)?.method,
+                wateringMethod = (act.detail as? ActivityDetail.Watering)?.method,
+                feedingMethod = (act.detail as? ActivityDetail.Feeding)?.method,
+                pruningMethod = (act.detail as? ActivityDetail.Pruning)?.method,
+                soilWorkMethod = (act.detail as? ActivityDetail.SoilWork)?.method,
+                interventionType = (act.detail as? ActivityDetail.Intervention)?.method,
                 quantityText = displayQty,
                 selectedDisplayUnit = displayOpt,
                 selectedUnit = displayOpt?.canonicalUnit ?: act.unit,
@@ -463,9 +540,10 @@ class EditLogViewModel
         private fun initialObservationState(
             base: EditLogUiState,
             obs: com.mytuin.gardenplanner.domain.model.garden.Observation,
+            zoneId: ZoneId,
         ): EditLogUiState =
             base.copy(
-                recordDate = epochToLocalDate(obs.observedAt),
+                recordDate = epochToLocalDate(obs.observedAt, zoneId),
                 selectedSpaceId = obs.growingSpaceId,
                 selectedPlantInstanceId = obs.plantInstanceId,
                 observationType = obs.observationType,
@@ -487,6 +565,7 @@ class EditLogViewModel
                 confidence = meas.confidence,
                 quantityText = formatNumeric(shown),
                 selectedUnit = meas.unit,
+                selectedSourceId = meas.sourceId,
                 notes = meas.notes.orEmpty(),
             )
         }
@@ -505,6 +584,7 @@ class EditLogViewModel
                 selectedDisplayUnit = displayOpt,
                 selectedUnit = displayOpt?.canonicalUnit ?: har.unit,
                 harvestSizeCategory = har.sizeCategory,
+                preservationMethod = har.preservationMethod,
                 notes = har.notes.orEmpty(),
             )
         }
@@ -558,21 +638,18 @@ class EditLogViewModel
             }
 
         private fun convertedQuantity(state: EditLogUiState): Double? {
-            val raw =
-                state.quantityText
-                    .trim()
-                    .toDoubleOrNull()
-                    ?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+            val raw = NumberInputParser.parsePositiveDouble(state.quantityText) ?: return null
             return state.selectedDisplayUnit?.toCanonicalValue(raw) ?: raw
         }
 
-        private fun defaultDetailForType(type: ActivityType): ActivityDetail =
-            when (type) {
-                ActivityType.PLANTING -> ActivityDetail.Planting(null)
-                ActivityType.WATERING -> ActivityDetail.Watering(null)
-                ActivityType.FEEDING -> ActivityDetail.Feeding(null)
-                ActivityType.PRUNING -> ActivityDetail.Pruning(null)
-                ActivityType.SOIL_WORK -> ActivityDetail.SoilWork(null)
+        private fun selectedActivityDetail(state: EditLogUiState): ActivityDetail =
+            when (state.activityType) {
+                ActivityType.PLANTING -> ActivityDetail.Planting(state.plantingMethod)
+                ActivityType.WATERING -> ActivityDetail.Watering(state.wateringMethod)
+                ActivityType.FEEDING -> ActivityDetail.Feeding(state.feedingMethod)
+                ActivityType.PRUNING -> ActivityDetail.Pruning(state.pruningMethod)
+                ActivityType.SOIL_WORK -> ActivityDetail.SoilWork(state.soilWorkMethod)
+                ActivityType.INTERVENTION -> ActivityDetail.Intervention(state.interventionType)
                 else -> ActivityDetail.Plain
             }
 
@@ -596,13 +673,15 @@ class EditLogViewModel
                 is EditableLogRecord.HarvestLossRecord -> record.loss.gardenId
             }
 
-        private fun epochToLocalDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+        private fun epochToLocalDate(
+            millis: Long,
+            zoneId: ZoneId,
+        ): LocalDate = Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate()
 
         private fun formatNumeric(value: Double): String = "%.2f".format(Locale.US, value).trimEnd('0').trimEnd('.')
 
         private companion object {
+            const val TAG = "EditLogViewModel"
             const val NOON_HOUR = 12
-            const val MIN_PH = 0.0
-            const val MAX_PH = 14.0
         }
     }

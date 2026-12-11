@@ -1,20 +1,32 @@
 package com.mytuin.gardenplanner
 
 import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 import org.maplibre.android.MapLibre
 
 /**
  * Application entry point.
  *
- * MapLibre.getInstance is a one-time initialisation (step 6h, A152=a).
- * It registers the application context and connectivity state with the
- * MapLibre SDK. It must run before any MapView is constructed.
- *
- * PHASE_0_PROJECT_FOUNDATION §22; DEC-039.
+ * Configures MapLibre and WorkManager with HiltWorkerFactory for
+ * offline background reminder execution.
  */
 @HiltAndroidApp
-class GardenPlannerApplication : Application() {
+class GardenPlannerApplication :
+    Application(),
+    Configuration.Provider {
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    override val workManagerConfiguration: Configuration
+        get() =
+            Configuration
+                .Builder()
+                .setWorkerFactory(workerFactory)
+                .build()
+
     override fun onCreate() {
         super.onCreate()
         MapLibre.getInstance(this)

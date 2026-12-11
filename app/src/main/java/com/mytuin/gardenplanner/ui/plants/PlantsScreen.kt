@@ -15,18 +15,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Yard
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +66,7 @@ import com.mytuin.gardenplanner.ui.components.PlantIcon
 import com.mytuin.gardenplanner.ui.components.PlantIconKind
 import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.dataOriginLabelRes
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 @Suppress("LongParameterList")
@@ -74,6 +79,7 @@ fun PlantsScreen(
     onAddPlantClick: () -> Unit = {},
     onCreateCustomPlantClick: () -> Unit = {},
     onPlantImportExportClick: () -> Unit = {},
+    onSourcesClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlantsViewModel = hiltViewModel(),
 ) {
@@ -82,8 +88,10 @@ fun PlantsScreen(
 
     Scaffold(
         modifier = modifier.testTag("plants_screen"),
+        containerColor = Color.Transparent,
         topBar = {
             PlantsTopBar(
+                onSourcesClick = onSourcesClick,
                 onCreateCustomPlantClick = onCreateCustomPlantClick,
                 onPlantImportExportClick = onPlantImportExportClick,
                 onAddPlantClick = onAddPlantClick,
@@ -132,18 +140,31 @@ fun PlantsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlantsTopBar(
+    onSourcesClick: () -> Unit,
     onCreateCustomPlantClick: () -> Unit,
     onPlantImportExportClick: () -> Unit,
     onAddPlantClick: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(stringResource(R.string.nav_plants)) },
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
         actions = {
+            IconButton(
+                onClick = onSourcesClick,
+                modifier = Modifier.testTag("plants_sources_button"),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = stringResource(R.string.sources_screen_title))
+            }
             IconButton(
                 onClick = onCreateCustomPlantClick,
                 modifier = Modifier.testTag("plants_create_custom_button"),
             ) {
-                Icon(Icons.Filled.NoteAdd, contentDescription = stringResource(R.string.plants_create_custom_cd))
+                Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = stringResource(R.string.plants_create_custom_cd))
             }
             IconButton(
                 onClick = onPlantImportExportClick,
@@ -168,25 +189,30 @@ private fun PlantsTabRow(
     myPlantsCount: Int,
     onSelectTab: (PlantsTab) -> Unit,
 ) {
-    SecondaryTabRow(
-        selectedTabIndex = selectedTab.ordinal,
-        modifier = Modifier.testTag("plants_tab_row"),
-    ) {
-        Tab(
-            selected = selectedTab == PlantsTab.LIBRARY,
-            onClick = { onSelectTab(PlantsTab.LIBRARY) },
-            text = { Text(stringResource(R.string.tab_plant_library)) },
-            modifier = Modifier.testTag("tab_plant_library"),
-        )
-        Tab(
-            selected = selectedTab == PlantsTab.MY_PLANTS,
-            onClick = { onSelectTab(PlantsTab.MY_PLANTS) },
-            text = {
-                val baseLabel = stringResource(R.string.tab_my_plants)
-                Text(text = if (myPlantsCount > 0) "$baseLabel ($myPlantsCount)" else baseLabel)
-            },
-            modifier = Modifier.testTag("tab_my_plants"),
-        )
+    Column {
+        SecondaryTabRow(
+            selectedTabIndex = selectedTab.ordinal,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("plants_tab_row"),
+        ) {
+            Tab(
+                selected = selectedTab == PlantsTab.LIBRARY,
+                onClick = { onSelectTab(PlantsTab.LIBRARY) },
+                text = { Text(stringResource(R.string.tab_plant_library)) },
+                modifier = Modifier.testTag("tab_plant_library"),
+            )
+            Tab(
+                selected = selectedTab == PlantsTab.MY_PLANTS,
+                onClick = { onSelectTab(PlantsTab.MY_PLANTS) },
+                text = {
+                    val baseLabel = stringResource(R.string.tab_my_plants)
+                    Text(text = if (myPlantsCount > 0) "$baseLabel ($myPlantsCount)" else baseLabel)
+                },
+                modifier = Modifier.testTag("tab_my_plants"),
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -420,8 +446,9 @@ private fun CultivarSearchCard(
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().testTag("cultivar_search_card_${result.cultivar.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m)) {
             PlantCardHeader(
@@ -461,7 +488,7 @@ private fun PlantCategoryChipsRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs),
     ) {
-        items(PlantCategory.entries) { category ->
+        items(PlantCategory.entries, key = { it.name }) { category ->
             val label =
                 when (category) {
                     PlantCategory.ALL -> stringResource(R.string.filter_all)
@@ -489,8 +516,9 @@ private fun PlantLibraryCard(
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m)) {
             PlantCardHeader(
@@ -506,6 +534,7 @@ private fun PlantLibraryCard(
                     Text(
                         text = sci,
                         style = MaterialTheme.typography.bodySmall,
+                        fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -617,7 +646,7 @@ private fun MyPlantsFilterRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs),
     ) {
-        items(MyPlantsFilter.entries) { filter ->
+        items(MyPlantsFilter.entries, key = { it.name }) { filter ->
             val label =
                 when (filter) {
                     MyPlantsFilter.ALL -> stringResource(R.string.my_plants_filter_all)
@@ -644,7 +673,9 @@ private fun MyPlantCard(
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m)) {
             PlantCardHeader(

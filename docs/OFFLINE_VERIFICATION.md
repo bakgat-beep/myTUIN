@@ -1,9 +1,9 @@
 # Offline verification
 
 **Document:** `docs/OFFLINE_VERIFICATION.md`
-**Version:** 0.1
-**Status:** Working specification
-**Last updated:** September 2026
+**Version:** 0.2
+**Status:** Active specification
+**Last updated:** December 2026
 
 ---
 
@@ -25,18 +25,20 @@ something the other cannot.
 
 ### Phase 1 — Structural
 
-The release build's merged manifest must not declare the `INTERNET`
-permission.
+Neither `app/src/main/AndroidManifest.xml` nor the release build's
+merged manifest may declare the `INTERNET` permission (and no
+debug-only `app/src/debug/AndroidManifest.xml` override exists).
 
 This is the strongest guarantee available: an app without the
 `INTERNET` permission cannot open a network socket, regardless of what
 its code attempts. The check confirms that a future commit has not
-silently added the permission to the release manifest.
+silently added the permission to the manifest or pulled it in via a
+dependency's manifest merger.
 
-The `INTERNET` permission is declared only in
-`app/src/debug/AndroidManifest.xml`, where it exists so the MapLibre
-proof of concept can fetch its demo style. It is absent from the main
-manifest and therefore from the release build.
+The Garden map (`GardenShapesCanvas.kt`, `GardenMapStyle.kt`) renders
+purely against MapLibre's inline background JSON
+(`MapLibreStyleConstants.LOCAL_STYLE_JSON`) and client-side GeoJSON
+sources, making zero tile or style network requests.
 
 ### Phase 2 — Behavioural
 
@@ -61,17 +63,18 @@ require connectivity tomorrow without any test noticing.
 | §19 requirement | Exercised by |
 | --- | --- |
 | 1. Launch without network access | App install and launch via `connectedDebugAndroidTest` |
-| 2. Open the local database | Every repository test, every migration test |
-| 3. Read local data | `PlantRepositoryTest`, `GardenRepositoryTest`, `GrowingSpaceRepositoryTest`, `GrowingSpaceHistoryRepositoryTest`, `GardenPreferenceRepositoryTest` |
-| 4. Create local data | Insert paths in the same suite |
-| 5. Update local data | `GardenRepositoryTest.updateLocation_*`, `GrowingSpaceHistoryRepositoryTest`, `GrowingSpaceRepositoryTest` |
-| 6. Display local data | `MapLibrePocTest`, `ShellAccessibilityTest`, `EmptyStateTest`, `ErrorStateTest`, `DiagnosticsFooterTest`, `DiagnosticsOnHomeTest` |
+| 2. Open the local database | Every repository test, `GardenDatabaseMigrationTest` (v1–v31), `SeedDataTest` |
+| 3. Read local data | `PlantRepositoryTest`, `GardenRepositoryTest`, `GrowingSpaceRepositoryTest`, `GrowingSpaceHistoryRepositoryTest`, `SpatialObjectRepositoryTest`, `PlanRepositoryTest`, `SoilRecordRepositoryTest`, `RecommendationRepositoryTest`, and sibling repository tests |
+| 4. Create local data | Insert paths across all 28 repository test suites, including `PlantKnowledgeWriteRepositoryTest` and `PlantRoundTripTest` |
+| 5. Update local data | `GardenRepositoryTest`, `GrowingSpaceHistoryRepositoryTest`, `SpatialObjectHistoryRepositoryTest`, `GrowingSpaceFieldsUpdateRepositoryTest`, `PlantInstanceHistoryRepositoryTest` |
+| 6. Display local data | `VerticalSliceTest` (instrumented end-to-end) and Robolectric Compose UI CUJ suites (`CoreShellAndGardenUiCujTest`, `GardenMapFallbackUiTest`, `PlantsUiCujTest`, `PlannerUiCujTest`, `InboxScreenRobolectricTest`, `SettingsScreensRobolectricTest`) |
 
-`TESTING_STRATEGY.md` §43 names further operations — Quick Add,
-observations, harvests, planning, recommendations, search, filtering.
-These features do not yet exist. When they do, their steps add
-instrumented tests, and those tests are covered by Phase 2 with no
-change to this procedure.
+`TESTING_STRATEGY.md` §43 names further V1 operations — Quick Add,
+activities, observations, measurements, harvests, losses, planning,
+recommendations, search, filtering, experiments, Inbox, and offline
+JSON/CSV plant pack import/export. Those features are now implemented
+and covered offline by the JVM/Robolectric CUJ suite (`testDebugUnitTest`)
+as well as the instrumented suite (`connectedDebugAndroidTest`).
 
 ---
 
@@ -79,7 +82,7 @@ change to this procedure.
 
 From the project root:
 
-.\tools\Verify-Offline.ps1
+`.\tools\Verify-Offline.ps1`
 
 The script performs both phases in sequence and prints a pass or fail
 for each. It restores the device's network state when it finishes,
@@ -106,27 +109,28 @@ Both phases are run by default.
 
 ## 5. Expected result
 
+```text
 Device: emulator-5554
 Prior network state: airplane_mode=0 wifi=1 data=1
 
 Phase 1 — structural
-Release manifest declares INTERNET permission: no
-Debug manifest declares INTERNET permission: yes
-PASS
+  Release manifest declares INTERNET permission: no
+  PASS: Release manifest has no INTERNET permission.
 
 Phase 2 — behavioural
-Disabling connectivity...
-Connectivity method: cmd connectivity airplane-mode
-Verifying connectivity is off... confirmed
-Running connectedDebugAndroidTest...
-All instrumented tests passed offline.
-PASS
+  Disabling connectivity...
+  Connectivity method: cmd connectivity airplane-mode
+  Verifying connectivity is off...
+    airplane_mode=1 wifi=0 data=0
+  Running connectedDebugAndroidTest...
+  PASS: All instrumented tests passed offline.
 
 Restoring network state...
-airplane_mode=0 wifi=1 data=1
-confirmed
+  airplane_mode=0 wifi=1 data=1
+  confirmed
 
 Both phases passed.
+```
 
 ---
 
@@ -138,10 +142,11 @@ The release manifest declares `INTERNET`. Most likely cause: a new
 dependency's manifest contributes it via manifest merging. Diagnose
 with:
 
+```powershell
 .\gradlew :app:processReleaseManifest
 Get-Content app\build\intermediates\merged_manifest\release\processReleaseManifest\AndroidManifest.xml |
 Select-String -Pattern 'INTERNET'
-
+```
 
 If the permission is present, either:
 - remove the dependency that requires it;
@@ -168,38 +173,20 @@ names itself. Diagnose by:
 
 ## 7. Known exceptions
 
-### MapLibre proof of concept
+### Resolved MapLibre POC demo-tile exception
 
-The current garden map implementation loads MapLibre's demo style from
-`https://demotiles.maplibre.org/style.json`. Offline, the fetch cannot
-succeed.
+The Phase 0 `MapLibrePoc` and provisional `DEC-050` demo-tile URL
+(`https://demotiles.maplibre.org/style.json`) have been removed and
+superseded by `DEC-052`. The Garden map now uses inline
+`MapLibreStyleConstants.LOCAL_STYLE_JSON` with zero network dependencies,
+and `app/src/debug/AndroidManifest.xml` has been removed. No offline map
+exception remains.
 
-**First-run finding (September 2026):** `MapLibrePocTest` passed with
-the device offline. MapLibre's `setStyle(url)` with an unreachable URL
-does not throw; the composable renders without error. The proof of
-concept degrades silently — a user with no connectivity would see a
-blank map with no explanation.
+### Release build APK inspection
 
-Implication for the real Garden screen: it must not rely on the
-MapLibre SDK to surface network failure. It needs either to bundle
-tiles for offline use, which `DEC-039` records as a supported MapLibre
-capability, or to detect style-load failure and present an unavailable
-state. Otherwise the release app — which cannot make network calls at
-all — would always render an empty map.
-
-This is not a Phase 0 blocker. `MapLibrePoc` is scheduled for deletion
-when the real Garden screen lands. It is recorded here so the future
-step inherits the finding rather than rediscovering it.
-
-**This is still to be resolved in the current garden map implementation.**
-
-### Release build
-
-Phase 1 checks the source manifest, not a built APK. Building and
-inspecting the release APK is a stronger check but requires a signing
-configuration that Phase 0 does not yet have. When a release signing
-config exists, Phase 1 can be strengthened to inspect the APK with
-`aapt2 dump permissions`. Recorded as a follow-up.
+Phase 1 in `tools/Verify-Offline.ps1` inspects the source manifests. When
+a production release signing config exists, Phase 1 can be strengthened
+to also inspect the built release APK via `aapt2 dump permissions`.
 
 ---
 

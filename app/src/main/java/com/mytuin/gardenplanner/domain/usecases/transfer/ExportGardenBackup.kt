@@ -69,6 +69,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
 import javax.inject.Inject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 
@@ -116,18 +119,59 @@ class ExportGardenBackup
         private suspend fun collectBundle(
             garden: Garden,
             sections: Set<BackupSection>,
+        ): GardenBackupBundle =
+            coroutineScope {
+                val gId = garden.id
+                val prefsDeferred = async { collectPreferences(gId, BackupSection.PREFERENCES in sections) }
+                val spatialDeferred = async { collectSpatial(gId, BackupSection.SPATIAL_LAYOUT in sections) }
+                val plantsDeferred = async { collectPlants(gId, BackupSection.PLANTS in sections) }
+                val recordsDeferred = async { collectRecords(gId, BackupSection.RECORDS_AND_SOIL in sections) }
+                val planningDeferred = async { collectPlanning(gId, BackupSection.PLANS_AND_DECISIONS in sections) }
+
+                val prefs = prefsDeferred.await()
+                val spatial = spatialDeferred.await()
+                val plants = plantsDeferred.await()
+                val records = recordsDeferred.await()
+                val planning = planningDeferred.await()
+
+                val sourcesDeferred = async { collectSources(records.measurements, planning.evidence) }
+                val customKnowledgeDeferred =
+                    async {
+                        collectCustomPlantKnowledge(
+                            instances = plants.instances,
+                            plantPrefs = prefs.second,
+                            planTargets = planning.targets,
+                            includeAllCustomCatalog = BackupSection.PLANTS in sections,
+                        )
+                    }
+
+                assembleBundle(
+                    garden = garden,
+                    sections = sections,
+                    prefs = prefs,
+                    spatial = spatial,
+                    plants = plants,
+                    records = records,
+                    planning = planning,
+                    sources = sourcesDeferred.await(),
+                    customKnowledge = customKnowledgeDeferred.await(),
+                )
+            }
+
+        @Suppress("LongParameterList")
+        private fun assembleBundle(
+            garden: Garden,
+            sections: Set<BackupSection>,
+            prefs: Pair<List<GardenPreference>, List<GardenPlantPreference>>,
+            spatial: SpatialBackupSlice,
+            plants: PlantsBackupSlice,
+            records: RecordsBackupSlice,
+            planning: PlanningBackupSlice,
+            sources: List<Source>,
+            customKnowledge: CustomPlantBackupSlice,
         ): GardenBackupBundle {
-            val gId = garden.id
             val isComplete = sections.containsAll(BackupSection.entries)
             val warning = if (isComplete) null else "Partial selective export — missing sections will not be included in backup."
-            val prefs = collectPreferences(gId, BackupSection.PREFERENCES in sections)
-            val spatial = collectSpatial(gId, BackupSection.SPATIAL_LAYOUT in sections)
-            val plants = collectPlants(gId, BackupSection.PLANTS in sections)
-            val records = collectRecords(gId, BackupSection.RECORDS_AND_SOIL in sections)
-            val planning = collectPlanning(gId, BackupSection.PLANS_AND_DECISIONS in sections)
-            val sources = collectSources(records.measurements, planning.evidence)
-            val includePlants = BackupSection.PLANTS in sections
-            val customKnowledge = collectCustomPlantKnowledge(plants.instances, prefs.second, planning.targets, includePlants)
             return GardenBackupBundle(
                 isComplete = isComplete,
                 exportedAt = clock.nowMillis(),
@@ -189,18 +233,26 @@ class ExportGardenBackup
             included: Boolean,
         ): SpatialBackupSlice {
             if (!included) return SpatialBackupSlice()
-            val areas = areaRepository.observeAreasInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val objects = spatialObjectRepository.observeSpatialObjectsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val spaceHistory = spaces.flatMap { growingSpaceHistoryRepository.getHistoryForSpace(it.id) }
-            val objectHistory = objects.flatMap { spatialObjectHistoryRepository.getHistoryForObject(it.id) }
-            return SpatialBackupSlice(
-                areas = areas,
-                spaces = spaces,
-                objects = objects,
-                spaceHistory = spaceHistory,
-                objectHistory = objectHistory,
-            )
+            return coroutineScope {
+                val areasDeferred = async { areaRepository.observeAreasInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty() }
+                val spacesDeferred =
+                    async { growingSpaceRepository.observeGrowingSpacesInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty() }
+                val objectsDeferred =
+                    async {
+                        spatialObjectRepository.observeSpatialObjectsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
+                    }
+                val spaces = spacesDeferred.await()
+                val objects = objectsDeferred.await()
+                val spaceHistoryDeferred = async { flattenAsync(spaces) { growingSpaceHistoryRepository.getHistoryForSpace(it.id) } }
+                val objectHistoryDeferred = async { flattenAsync(objects) { spatialObjectHistoryRepository.getHistoryForObject(it.id) } }
+                SpatialBackupSlice(
+                    areas = areasDeferred.await(),
+                    spaces = spaces,
+                    objects = objects,
+                    spaceHistory = spaceHistoryDeferred.await(),
+                    objectHistory = objectHistoryDeferred.await(),
+                )
+            }
         }
 
         private suspend fun collectPlants(
@@ -208,9 +260,12 @@ class ExportGardenBackup
             included: Boolean,
         ): PlantsBackupSlice {
             if (!included) return PlantsBackupSlice()
-            val instances = plantInstanceRepository.observePlantInstancesInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val history = instances.flatMap { plantInstanceHistoryRepository.getHistoryFor(it.id) }
-            return PlantsBackupSlice(instances = instances, history = history)
+            return coroutineScope {
+                val instances =
+                    plantInstanceRepository.observePlantInstancesInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
+                val history = flattenAsync(instances) { plantInstanceHistoryRepository.getHistoryFor(it.id) }
+                PlantsBackupSlice(instances = instances, history = history)
+            }
         }
 
         private suspend fun collectRecords(
@@ -218,24 +273,43 @@ class ExportGardenBackup
             included: Boolean,
         ): RecordsBackupSlice {
             if (!included) return RecordsBackupSlice()
-            val problems = problemRepository.observeProblemsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val experiments = experimentRepository.observeExperimentsInGarden(gardenId).firstOrNull().orEmpty()
-            val problemObservations =
-                problems.flatMap { problemRepository.observeLinkedObservations(it.id).firstOrNull().orEmpty() }
-            val experimentLinks =
-                experiments.flatMap { experimentRepository.observeLinksForExperiment(it.id).firstOrNull().orEmpty() }
-            return RecordsBackupSlice(
-                soilRecords = soilRecordRepository.observeSoilRecordsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty(),
-                measurements = measurementRepository.observeMeasurementsInGarden(gardenId).firstOrNull().orEmpty(),
-                observations = observationRepository.observeObservationsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty(),
-                activities = activityRepository.observeActivitiesInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty(),
-                harvests = harvestRepository.observeHarvestsInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty(),
-                losses = harvestLossRepository.observeHarvestLossesInGarden(gardenId).firstOrNull().orEmpty(),
-                problems = problems,
-                experiments = experiments,
-                problemObservations = problemObservations,
-                experimentLinks = experimentLinks,
-            )
+            return coroutineScope {
+                val problemsDeferred = async { problemRepository.observeProblemsInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val experimentsDeferred = async { experimentRepository.observeExperimentsInGarden(gardenId).firstOrNull().orEmpty() }
+                val soilDeferred = async { soilRecordRepository.observeSoilRecordsInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val measDeferred = async { measurementRepository.observeMeasurementsInGarden(gardenId).firstOrNull().orEmpty() }
+                val obsDeferred = async { observationRepository.observeObservationsInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val actDeferred = async { activityRepository.observeActivitiesInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val harvDeferred = async { harvestRepository.observeHarvestsInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val lossDeferred = async { harvestLossRepository.observeHarvestLossesInGarden(gardenId).firstOrNull().orEmpty() }
+
+                val problems = problemsDeferred.await()
+                val experiments = experimentsDeferred.await()
+                val problemObsDeferred =
+                    async {
+                        flattenAsync(problems) {
+                            problemRepository.observeLinkedObservations(it.id).firstOrNull().orEmpty()
+                        }
+                    }
+                val expLinksDeferred =
+                    async {
+                        flattenAsync(experiments) {
+                            experimentRepository.observeLinksForExperiment(it.id).firstOrNull().orEmpty()
+                        }
+                    }
+                RecordsBackupSlice(
+                    soilRecords = soilDeferred.await(),
+                    measurements = measDeferred.await(),
+                    observations = obsDeferred.await(),
+                    activities = actDeferred.await(),
+                    harvests = harvDeferred.await(),
+                    losses = lossDeferred.await(),
+                    problems = problems,
+                    experiments = experiments,
+                    problemObservations = problemObsDeferred.await(),
+                    experimentLinks = expLinksDeferred.await(),
+                )
+            }
         }
 
         private suspend fun collectPlanning(
@@ -243,39 +317,59 @@ class ExportGardenBackup
             included: Boolean,
         ): PlanningBackupSlice {
             if (!included) return PlanningBackupSlice()
-            val plans = planRepository.observePlansInGarden(gardenId, includeArchived = true).firstOrNull().orEmpty()
-            val targets = plans.flatMap { planRepository.observeTargetsForPlan(it.id).firstOrNull().orEmpty() }
-            val recs = recommendationRepository.observeRecommendationsInGarden(gardenId).firstOrNull().orEmpty()
-            val factors = mutableListOf<RecommendationFactor>()
-            val evidence = mutableListOf<RecommendationEvidence>()
-            recs.forEach { rec ->
-                factors += recommendationRepository.observeFactorsForRecommendation(rec.id).firstOrNull().orEmpty()
-                evidence += recommendationRepository.observeEvidenceForRecommendation(rec.id).firstOrNull().orEmpty()
+            return coroutineScope {
+                val plansDeferred = async { planRepository.observePlansInGarden(gardenId, true).firstOrNull().orEmpty() }
+                val recsDeferred = async { recommendationRepository.observeRecommendationsInGarden(gardenId).firstOrNull().orEmpty() }
+                val decisionsDeferred = async { userDecisionRepository.observeUserDecisionsInGarden(gardenId).firstOrNull().orEmpty() }
+                val inboxDeferred = async { inboxItemRepository.observeInboxItemsInGarden(gardenId, true).firstOrNull().orEmpty() }
+
+                val plans = plansDeferred.await()
+                val recs = recsDeferred.await()
+                val targetsDeferred = async { flattenAsync(plans) { planRepository.observeTargetsForPlan(it.id).firstOrNull().orEmpty() } }
+                val factorsDeferred =
+                    async {
+                        flattenAsync(recs) {
+                            recommendationRepository.observeFactorsForRecommendation(it.id).firstOrNull().orEmpty()
+                        }
+                    }
+                val evidenceDeferred =
+                    async {
+                        flattenAsync(recs) {
+                            recommendationRepository.observeEvidenceForRecommendation(it.id).firstOrNull().orEmpty()
+                        }
+                    }
+
+                PlanningBackupSlice(
+                    plans = plans,
+                    targets = targetsDeferred.await(),
+                    recommendations = recs,
+                    factors = factorsDeferred.await(),
+                    evidence = evidenceDeferred.await(),
+                    decisions = decisionsDeferred.await(),
+                    inboxItems = inboxDeferred.await(),
+                )
             }
-            return PlanningBackupSlice(
-                plans = plans,
-                targets = targets,
-                recommendations = recs,
-                factors = factors,
-                evidence = evidence,
-                decisions = userDecisionRepository.observeUserDecisionsInGarden(gardenId).firstOrNull().orEmpty(),
-                inboxItems = inboxItemRepository.observeInboxItemsInGarden(gardenId, includeClosed = true).firstOrNull().orEmpty(),
-            )
         }
+
+        private suspend fun <T, R> flattenAsync(
+            items: List<T>,
+            loader: suspend (T) -> List<R>,
+        ): List<R> = coroutineScope { items.map { async { loader(it) } }.awaitAll().flatten() }
 
         private suspend fun collectSources(
             measurements: List<Measurement>,
             evidence: List<RecommendationEvidence>,
-        ): List<Source> {
-            val sourceIds =
-                buildSet {
-                    measurements.mapNotNullTo(this) { it.sourceId }
-                    evidence
-                        .filter { it.sourceType == RecommendationEvidenceSourceType.SOURCE }
-                        .mapTo(this) { it.sourceId }
-                }
-            return sourceIds.mapNotNull { sourceRepository.getSource(it) }
-        }
+        ): List<Source> =
+            coroutineScope {
+                val sourceIds =
+                    buildSet {
+                        measurements.mapNotNullTo(this) { it.sourceId }
+                        evidence
+                            .filter { it.sourceType == RecommendationEvidenceSourceType.SOURCE }
+                            .mapTo(this) { it.sourceId }
+                    }
+                sourceIds.map { async { sourceRepository.getSource(it) } }.awaitAll().filterNotNull()
+            }
 
         private suspend fun collectCustomPlantKnowledge(
             instances: List<PlantInstance>,

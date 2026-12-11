@@ -145,6 +145,7 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
                         areaSquareMetres = fields.areaSquareMetres,
                         volumeCubicMetres = fields.volumeCubicMetres,
                         notes = fields.notes,
+                        areaId = fields.areaId,
                         updatedAt = updatedAt,
                     )
                 } else {

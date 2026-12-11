@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.domain.usecases.harvest
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.NewHarvest
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestRepository
@@ -63,6 +64,7 @@ class CreateHarvestTest {
             val harvest = repository.snapshot().first()
 
             assertNull(harvest.sizeCategory)
+            assertNull(harvest.preservationMethod)
             assertNull(harvest.plantInstanceId)
             assertNull(harvest.growingSpaceId)
             assertNull(harvest.notes)
@@ -155,6 +157,19 @@ class CreateHarvestTest {
             assertEquals(
                 HarvestSizeCategory.entries.toSet(),
                 repository.snapshot().mapNotNull { it.sizeCategory }.toSet(),
+            )
+        }
+
+    @Test
+    fun invoke_preserves_and_accepts_all_preservation_methods() =
+        runBlocking {
+            PreservationMethod.entries.forEach { method ->
+                createHarvest(minimalInput().copy(preservationMethod = method))
+            }
+            assertEquals(PreservationMethod.entries.size, repository.snapshot().size)
+            assertEquals(
+                PreservationMethod.entries.toSet(),
+                repository.snapshot().mapNotNull { it.preservationMethod }.toSet(),
             )
         }
 

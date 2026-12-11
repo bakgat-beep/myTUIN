@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mytuin.gardenplanner.data.database.seed.SeedCallback
 import com.mytuin.gardenplanner.data.repositories.PlantRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.RotationGroupRepositoryImpl
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -88,6 +89,17 @@ class SeedDataConverterTest {
                 plantRepo.observeProblemRelationshipsForPlant(plant.id).first()
                 plantRepo.observeSourcesForPlant(plant.id).first()
             }
+
+            val allMultiValues =
+                plants.flatMap { plantRepo.observeAllMultiValuesForPlant(it.id).first() }
+            assertTrue(
+                "Expected seeded Propagation multi-values",
+                allMultiValues.any { it is PlantMultiValue.Propagation },
+            )
+            assertTrue(
+                "Expected seeded Preservation multi-values",
+                allMultiValues.any { it is PlantMultiValue.Preservation },
+            )
 
             val rotationGroups = rotationRepo.observeSystemGroups().first()
             assertFalse(rotationGroups.isEmpty())

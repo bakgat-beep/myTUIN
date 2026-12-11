@@ -84,6 +84,7 @@ complexity:
       - '**/data/database/DatabaseModule.kt'
       - '**/domain/identifiers/IdGenerator.kt'
       - '**/platform/identifiers/UuidIdGenerator.kt'
+      - '**/ui/components/labels/VocabularyLabels.kt'
       - '**/src/test/**'
       - '**/src/androidTest/**'
 
@@ -127,6 +128,7 @@ complexity:
       - '**/ui/garden/GrowingSpaceLabels.kt'
       - '**/ui/garden/SpatialObjectLabels.kt'
       - '**/ui/garden/MapShapeStyle.kt'
+      - '**/ui/components/labels/RecommendationVocabularyLabels.kt'
 
 style:
   MagicNumber:

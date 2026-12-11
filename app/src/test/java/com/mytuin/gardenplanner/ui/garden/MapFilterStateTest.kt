@@ -10,10 +10,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class MapFilterStateTest {
-    private fun areaShape() = MapShape("a1", MapShapeKind.Area, Geometry.Point(Coordinate(0.0, 0.0)))
+    private fun areaShape(id: String = "a1") = MapShape(id, MapShapeKind.Area(name = "Zone"), Geometry.Point(Coordinate(0.0, 0.0)))
 
-    private fun gsShape(type: GrowingSpaceType = GrowingSpaceType.RAISED_BED) =
-        MapShape("gs1", MapShapeKind.GrowingSpace(type), Geometry.Point(Coordinate(0.0, 0.0)))
+    private fun gsShape(
+        type: GrowingSpaceType = GrowingSpaceType.RAISED_BED,
+        areaId: String? = null,
+    ) = MapShape("gs1", MapShapeKind.GrowingSpace(type, areaId = areaId), Geometry.Point(Coordinate(0.0, 0.0)))
 
     private fun soShape(type: InfrastructureType = InfrastructureType.FENCE) =
         MapShape("so1", MapShapeKind.SpatialObject(type), Geometry.Point(Coordinate(0.0, 0.0)))
@@ -120,5 +122,23 @@ class MapFilterStateTest {
         assertFalse(historicalOnly.isShapeVisible(active))
         assertFalse(historicalOnly.isShapeVisible(planned))
         assertTrue(historicalOnly.isShapeVisible(past))
+    }
+
+    @Test
+    fun `selectedAreaId filters areas, spaces, objects, and plants`() {
+        val state = MapFilterState(selectedAreaId = "area_1")
+        assertFalse(state.isDefault)
+        assertTrue(state.isShapeVisible(areaShape("area_1")))
+        assertFalse(state.isShapeVisible(areaShape("area_2")))
+        assertTrue(state.isShapeVisible(gsShape(areaId = "area_1")))
+        assertFalse(state.isShapeVisible(gsShape(areaId = "area_2")))
+        assertFalse(state.isShapeVisible(gsShape(areaId = null)))
+
+        val plantInArea =
+            MapShape("p1", MapShapeKind.Plant("Tomato", isPlanned = false, areaId = "area_1"), Geometry.Point(Coordinate(0.0, 0.0)))
+        val plantOutside =
+            MapShape("p2", MapShapeKind.Plant("Kale", isPlanned = false, areaId = "area_2"), Geometry.Point(Coordinate(0.0, 0.0)))
+        assertTrue(state.isShapeVisible(plantInArea))
+        assertFalse(state.isShapeVisible(plantOutside))
     }
 }

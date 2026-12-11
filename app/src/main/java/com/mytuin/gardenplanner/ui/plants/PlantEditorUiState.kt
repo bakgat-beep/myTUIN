@@ -1,18 +1,23 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.SupportRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
@@ -25,6 +30,8 @@ data class EditableRelationshipItem(
     val relatedPlantName: String,
     val relationshipType: PlantRelationshipType,
     val reason: String = "",
+    val sourceId: String? = null,
+    val sourceTitle: String? = null,
 )
 
 data class EditableProblemItem(
@@ -34,6 +41,8 @@ data class EditableProblemItem(
     val relationshipType: PlantProblemRelationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
     val severity: ProblemSeverity = ProblemSeverity.MODERATE,
     val preventionNotes: String = "",
+    val sourceId: String? = null,
+    val sourceTitle: String? = null,
 )
 
 data class EditableSourceItem(
@@ -43,6 +52,9 @@ data class EditableSourceItem(
     val sourceType: SourceType = SourceType.USER,
     val sourceRelationship: SourceRelationship = SourceRelationship.DIRECT,
     val url: String = "",
+    val status: SourceStatus = SourceStatus.UNVERIFIED,
+    val geographicScope: GeographicScope? = null,
+    val notes: String = "",
 )
 
 data class PlantEditorUiState(
@@ -69,9 +81,12 @@ data class PlantEditorUiState(
     val toxicity: Toxicity? = null,
     val selectedToxicParts: Set<ToxicPart> = emptySet(),
     val selectedHabits: Set<GrowthHabit> = emptySet(),
+    val selectedPropagationMethods: Set<PropagationMethod> = emptySet(),
+    val selectedPreservationMethods: Set<PreservationMethod> = emptySet(),
     val selectedRotationGroupId: String? = null,
     val availableRotationGroups: List<RotationGroup> = emptyList(),
     val availableRelatedPlants: List<Plant> = emptyList(),
+    val availableSources: List<Source> = emptyList(),
     val spacingCm: String = "",
     val matureHeightCm: String = "",
     val daysToMaturityMin: String = "",

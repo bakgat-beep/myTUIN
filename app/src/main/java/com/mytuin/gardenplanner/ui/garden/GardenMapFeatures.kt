@@ -99,7 +99,7 @@ object GardenMapFeatures {
                 is MapShapeKind.GrowingSpace -> k.name
                 is MapShapeKind.SpatialObject -> k.name
                 is MapShapeKind.Plant -> k.plantName
-                MapShapeKind.Area -> ""
+                is MapShapeKind.Area -> k.name
             }
         val geometry =
             when (val g = shape.geometry) {

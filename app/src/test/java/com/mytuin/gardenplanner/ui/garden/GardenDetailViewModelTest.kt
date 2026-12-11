@@ -3,16 +3,21 @@ package com.mytuin.gardenplanner.ui.garden
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveSpatialObjectsInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGardenLocation
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
+import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
@@ -20,7 +25,9 @@ import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeCountryRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
+import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,11 +52,16 @@ class GardenDetailViewModelTest {
     private lateinit var repository: FakeGardenRepository
     private lateinit var areaRepo: FakeAreaRepository
 
+    private lateinit var spaceRepo: FakeGrowingSpaceRepository
+    private lateinit var objectRepo: FakeSpatialObjectRepository
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         repository = FakeGardenRepository()
         areaRepo = FakeAreaRepository()
+        spaceRepo = FakeGrowingSpaceRepository()
+        objectRepo = FakeSpatialObjectRepository()
     }
 
     @After
@@ -68,11 +80,14 @@ class GardenDetailViewModelTest {
             observeGarden = ObserveGarden(repository),
             observeActiveGarden = ObserveActiveGarden(repository, activeGardenRepo),
             observeAreasInGarden = ObserveAreasInGarden(areaRepo),
+            observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+            observeSpatialObjectsInGarden = ObserveSpatialObjectsInGarden(objectRepo),
             setActiveGarden = SetActiveGarden(activeGardenRepo),
             archiveGarden = ArchiveGarden(repository, clock),
             updateGardenLocation = update,
             gardenRepository = repository,
             createAreaUseCase = CreateArea(areaRepo, FakeIdGenerator(), clock),
+            updateAreaUseCase = UpdateArea(areaRepo, clock),
             archiveAreaUseCase = ArchiveArea(areaRepo, clock),
             restoreAreaUseCase = RestoreArea(areaRepo, clock),
             clock = clock,
@@ -307,6 +322,81 @@ class GardenDetailViewModelTest {
             vm.restoreArea(areaId)
             advanceUntilIdle()
             assertEquals(1, vm.uiState.value.areas.size)
+        }
+
+    @Test
+    fun edit_area_updates_fields_and_showArchivedAreas_toggle_surfaces_archived() =
+        runTest(testDispatcher) {
+            repository.insert(sampleGarden().copy(status = RecordStatus.ACTIVE))
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.createArea("Patio", AreaType.ZONE, "Sunny stone patio")
+            advanceUntilIdle()
+            val area =
+                vm.uiState.value.areas
+                    .single()
+            spaceRepo.insert(
+                GrowingSpace(
+                    id = "gs_patio_1",
+                    gardenId = gardenId,
+                    name = "Herb Pot",
+                    spaceType = GrowingSpaceType.POT,
+                    status = RecordStatus.ACTIVE,
+                    geometry = null,
+                    lengthMetres = null,
+                    widthMetres = null,
+                    heightMetres = null,
+                    diameterMetres = null,
+                    areaSquareMetres = null,
+                    volumeCubicMetres = null,
+                    description = null,
+                    areaId = area.id,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(
+                1,
+                vm.uiState.value.areaChildCounts[area.id]
+                    ?.spaceCount,
+            )
+
+            vm.openEditAreaDialog(area)
+            vm.saveEditedArea(area.id, "Upper Terrace", AreaType.SECTION, "Updated desc")
+            advanceUntilIdle()
+            assertEquals(
+                "Upper Terrace",
+                vm.uiState.value.areas
+                    .single()
+                    .name,
+            )
+            assertEquals(
+                AreaType.SECTION,
+                vm.uiState.value.areas
+                    .single()
+                    .areaType,
+            )
+
+            vm.archiveArea(area.id)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.areas
+                    .isEmpty(),
+            )
+            assertTrue(vm.uiState.value.hasArchivedAreas)
+
+            vm.toggleShowArchivedAreas()
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.areas.size)
+            assertEquals(
+                RecordStatus.ARCHIVED,
+                vm.uiState.value.areas
+                    .single()
+                    .status,
+            )
         }
 
     private fun sampleGarden(): Garden =

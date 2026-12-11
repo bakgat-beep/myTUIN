@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
+import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
+import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
@@ -81,6 +83,7 @@ data class PlantRecommendationEvaluation(
     val evaluatedGrowthStage: GrowthStage? = null,
     val conflictNotes: List<String> = emptyList(),
     val rankingScore: Double = 0.0,
+    val cropFitEstimate: CropFitEstimate? = null,
 )
 
 data class SpaceEvaluationReport(
@@ -93,4 +96,5 @@ data class SpaceEvaluationReport(
     val evaluations: List<PlantRecommendationEvaluation>,
     val nothingSuitableRightNow: Boolean,
     val topBlockingReasons: List<String>,
+    val bedCapacitySummary: BedCapacitySummary? = null,
 )

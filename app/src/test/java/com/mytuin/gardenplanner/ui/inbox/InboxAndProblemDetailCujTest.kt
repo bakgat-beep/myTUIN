@@ -1,12 +1,16 @@
 package com.mytuin.gardenplanner.ui.inbox
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -40,7 +44,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30])
+@Config(sdk = [30], qualifiers = "w411dp-h915dp")
 class InboxAndProblemDetailCujTest {
     @get:Rule
     val composeTestRule = createComposeRule()
@@ -55,12 +59,12 @@ class InboxAndProblemDetailCujTest {
                 gardenId = "garden_1",
                 itemType = InboxItemType.WARNING,
                 priority = PlanningPriority.HIGH,
-                status = InboxItemStatus.OPEN,
+                status = InboxItemStatus.PENDING,
                 createdAt = 1_778_371_200_000L,
                 updatedAt = 1_778_371_200_000L,
                 title = "Frost warning tonight",
                 description = "Protect tender seedlings in North Bed",
-                relatedEntityType = InboxItemRelatedEntityType.GROWING_SPACE,
+                relatedEntityType = InboxItemRelatedEntityType.OBSERVATION,
                 relatedEntityId = "space_bed_1",
                 dueAt = null,
                 mutedUntil = null,
@@ -120,14 +124,14 @@ class InboxAndProblemDetailCujTest {
                 createdAt = 1L,
                 updatedAt = 1L,
                 severity = ProblemSeverity.MODERATE,
-                confidence = Confidence.MEDIUM,
+                confidence = Confidence.MODERATE,
                 recordStatus = RecordStatus.ACTIVE,
                 description = "White patches on zucchini leaves",
                 areaId = null,
                 growingSpaceId = "space_bed_1",
                 plantInstanceId = null,
                 notes = null,
-                priority = ProblemPriority.MEDIUM,
+                priority = ProblemPriority.MODERATE,
             )
         val obs =
             Observation(
@@ -147,7 +151,7 @@ class InboxAndProblemDetailCujTest {
             )
         val linkedObs =
             LinkedObservationUi(
-                link = ProblemObservation(problem.id, obs.id, ProblemEvidenceDirection.SUPPORTING, null),
+                link = ProblemObservation(problem.id, obs.id, ProblemEvidenceDirection.SUPPORTS, null),
                 observation = obs,
             )
         val activeState =
@@ -161,12 +165,14 @@ class InboxAndProblemDetailCujTest {
         var unlinkedObsId: String? = null
         var openLinkCalled = false
         var restoredCalled = false
+        var isArchived by mutableStateOf(false)
 
         composeTestRule.setContent {
+            val shownProblem = if (isArchived) problem.copy(recordStatus = RecordStatus.ARCHIVED) else problem
             MyTuinTheme {
                 ProblemDetailContent(
-                    uiState = activeState,
-                    problem = problem,
+                    uiState = activeState.copy(problem = shownProblem),
+                    problem = shownProblem,
                     onOpenEdit = {},
                     onOpenLinkObs = { openLinkCalled = true },
                     onOpenQuickLog = {},
@@ -182,35 +188,17 @@ class InboxAndProblemDetailCujTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText(context.getString(R.string.problems_confirm_action)).performClick()
-        composeTestRule.onNodeWithText(context.getString(R.string.problems_mark_resolved)).performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.problems_confirm_action)).performScrollTo().performClick()
+        composeTestRule.onNodeWithText(context.getString(R.string.problems_mark_resolved)).performScrollTo().performClick()
         assertEquals(listOf(ProblemStatus.CONFIRMED, ProblemStatus.RESOLVED), statusChanges)
 
-        composeTestRule.onNodeWithContentDescription(context.getString(R.string.problem_detail_unlink_cd)).performClick()
+        composeTestRule.onNodeWithContentDescription(context.getString(R.string.problem_detail_unlink_cd)).performScrollTo().performClick()
         assertEquals(obs.id, unlinkedObsId)
 
-        composeTestRule.onNodeWithTag("problem_detail_link_obs_button").performClick()
+        composeTestRule.onNodeWithTag("problem_detail_link_obs_button").performScrollTo().performClick()
         assertTrue(openLinkCalled)
 
-        val archivedProblem = problem.copy(recordStatus = RecordStatus.ARCHIVED)
-        composeTestRule.setContent {
-            MyTuinTheme {
-                ProblemDetailContent(
-                    uiState = activeState.copy(problem = archivedProblem),
-                    problem = archivedProblem,
-                    onOpenEdit = {},
-                    onOpenLinkObs = {},
-                    onOpenQuickLog = {},
-                    onEditRecord = {},
-                    onSpaceClick = {},
-                    onPlantInstanceClick = {},
-                    onUpdateStatus = {},
-                    onUnlinkObs = {},
-                    onArchive = {},
-                    onRestore = { restoredCalled = true },
-                )
-            }
-        }
+        isArchived = true
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithText(context.getString(R.string.problem_detail_archived_banner)).assertIsDisplayed()

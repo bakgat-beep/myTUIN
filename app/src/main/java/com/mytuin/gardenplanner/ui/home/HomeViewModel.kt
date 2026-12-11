@@ -14,6 +14,7 @@ import com.mytuin.gardenplanner.domain.model.garden.InboxItem
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.Plan
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
@@ -188,7 +189,7 @@ class HomeViewModel
                     .take(PREVIEW_LIMIT)
 
             val feed = buildFeed(history.activities, history.observations, history.harvests, unitSystem)
-            val currentSeason = SeasonResolver.resolveSeason(SeasonResolver.currentMonth(now), garden.hemisphere)
+            val currentSeason = SeasonResolver.resolveSeason(SeasonResolver.currentMonth(now, garden.resolvedZoneId()), garden.hemisphere)
 
             return HomeUiState.Ready(
                 garden = garden,

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
@@ -9,27 +10,33 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
+import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveSpatialObject
+import com.mytuin.gardenplanner.domain.usecases.garden.CreateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreSpatialObject
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.UndoGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UndoSpatialObjectGeometry
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateSpatialObjectGeometry
 import com.mytuin.gardenplanner.domain.usecases.plant.ArchivePlantInstance
 import com.mytuin.gardenplanner.domain.usecases.plant.RestorePlantInstance
 import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceLocation
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceHistoryRepository
@@ -72,6 +79,7 @@ class GardenMapEditViewModelTest {
         gsRepo: FakeGrowingSpaceRepository = FakeGrowingSpaceRepository(),
         soRepo: FakeSpatialObjectRepository = FakeSpatialObjectRepository(),
         piRepo: FakePlantInstanceRepository = FakePlantInstanceRepository(),
+        areaRepo: FakeAreaRepository = FakeAreaRepository(),
         gardenRepo: FakeGardenRepository = FakeGardenRepository(),
         gsHistory: FakeGrowingSpaceHistoryRepository = FakeGrowingSpaceHistoryRepository(),
         soHistory: FakeSpatialObjectHistoryRepository = FakeSpatialObjectHistoryRepository(),
@@ -97,9 +105,32 @@ class GardenMapEditViewModelTest {
                 restorePlantInstance = RestorePlantInstance(piRepo, clock),
                 undoGrowingSpaceGeometry = UndoGrowingSpaceGeometry(gsRepo, gsHistory, tx, clock),
                 undoSpatialObjectGeometry = UndoSpatialObjectGeometry(soRepo, soHistory, tx, clock),
+                createArea = CreateArea(areaRepo, idGen, clock),
+                updateArea = UpdateArea(areaRepo, clock),
+                archiveArea = ArchiveArea(areaRepo, clock),
+                restoreArea = RestoreArea(areaRepo, clock),
             )
         return Triple(vm, gsRepo, soRepo)
     }
+
+    private fun shapeFromArea(area: Area) =
+        MapShape(area.id, MapShapeKind.Area(name = area.name, areaType = area.areaType), area.geometry!!)
+
+    private fun sampleArea(
+        id: String = "area_1",
+        name: String = "North Courtyard",
+        geometry: Geometry? = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 4.0),
+    ) = Area(
+        id = id,
+        gardenId = "g_1",
+        name = name,
+        areaType = AreaType.ZONE,
+        description = null,
+        geometry = geometry,
+        status = RecordStatus.ACTIVE,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 
     private fun shapeFromGrowingSpace(space: GrowingSpace) =
         MapShape(space.id, MapShapeKind.GrowingSpace(space.spaceType, name = space.name), space.geometry!!)
@@ -375,19 +406,57 @@ class GardenMapEditViewModelTest {
         }
 
     @Test
-    fun `saveGeometry on area does nothing`() =
+    fun `saveGeometry on area delegates to UpdateArea`() =
         runTest {
-            val (vm, gsRepo, soRepo) = newViewModel()
-            val areaShape =
-                MapShape(
-                    id = "area_1",
-                    kind = MapShapeKind.Area,
-                    geometry = Geometry.Point(Coordinate(0.0, 0.0)),
-                )
-            vm.saveGeometry(areaShape, Geometry.Point(Coordinate(5.0, 5.0)))
+            val areaRepo = FakeAreaRepository()
+            val area = sampleArea()
+            areaRepo.insert(area)
+            val (vm, _, _) = newViewModel(areaRepo = areaRepo)
+            val newGeom = MapEditorGeometryOps.rectangle(1.0, 1.0, 5.0, 5.0)
+            vm.saveGeometry(shapeFromArea(area), newGeom)
             testScheduler.advanceUntilIdle()
-            assertEquals(0, gsRepo.snapshot().size)
-            assertEquals(0, soRepo.snapshot().size)
+            assertEquals(newGeom, areaRepo.snapshot().first().geometry)
+            assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `placeExistingArea sets geometry and selects area`() =
+        runTest {
+            val areaRepo = FakeAreaRepository()
+            val area = sampleArea(id = "area_unplaced", geometry = null)
+            areaRepo.insert(area)
+            val (vm, _, _) = newViewModel(areaRepo = areaRepo)
+
+            val geom = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 3.0)
+            vm.placeExistingArea(area.id, geom)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(geom, areaRepo.snapshot().first().geometry)
+            assertEquals(area.id, vm.uiState.value.selectedShapeId)
+        }
+
+    @Test
+    fun `createAreaOnMap creates area with geometry and selects it`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val areaRepo = FakeAreaRepository()
+            val (vm, _, _) = newViewModel(areaRepo = areaRepo, gardenRepo = gardenRepo)
+
+            val geom = MapEditorGeometryOps.rectangle(0.0, 0.0, 6.0, 4.0)
+            vm.createAreaOnMap(
+                gardenId = "g_1",
+                name = "South Orchard",
+                areaType = AreaType.SECTION,
+                description = "Fruit trees",
+                geometry = geom,
+            )
+            testScheduler.advanceUntilIdle()
+
+            val created = areaRepo.snapshot().single()
+            assertEquals("South Orchard", created.name)
+            assertEquals(AreaType.SECTION, created.areaType)
+            assertEquals(geom, created.geometry)
+            assertEquals(created.id, vm.uiState.value.selectedShapeId)
         }
 
     @Test
@@ -480,22 +549,29 @@ class GardenMapEditViewModelTest {
         }
 
     @Test
-    fun `archiveSelected on area is a no-op and dismissArchiveUndo clears notice`() =
+    fun `archiveSelected and undoArchive restores area and dismissArchiveUndo clears notice`() =
         runTest {
-            val space = sampleSpace()
-            val (vm, gsRepo, _) = newViewModel()
-            gsRepo.insert(space)
-            val areaShape =
-                MapShape(
-                    id = "area_1",
-                    kind = MapShapeKind.Area,
-                    geometry = Geometry.Point(Coordinate(0.0, 0.0)),
-                )
-            vm.archiveSelected(areaShape)
+            val areaRepo = FakeAreaRepository()
+            val area = sampleArea()
+            areaRepo.insert(area)
+            val (vm, _, _) = newViewModel(areaRepo = areaRepo)
+            vm.selectShape(area.id)
+
+            vm.archiveSelected(shapeFromArea(area))
             testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ARCHIVED, areaRepo.snapshot().first().status)
+            assertNull(vm.uiState.value.selectedShapeId)
+            val notice = vm.uiState.value.lastArchived
+            assertNotNull(notice)
+            assertEquals("North Courtyard", notice?.shapeName)
+
+            vm.undoArchive(notice!!)
+            testScheduler.advanceUntilIdle()
+            assertEquals(RecordStatus.ACTIVE, areaRepo.snapshot().first().status)
+            assertEquals(area.id, vm.uiState.value.selectedShapeId)
             assertNull(vm.uiState.value.lastArchived)
 
-            vm.archiveSelected(shapeFromGrowingSpace(space))
+            vm.archiveSelected(shapeFromArea(area))
             testScheduler.advanceUntilIdle()
             assertNotNull(vm.uiState.value.lastArchived)
             vm.dismissArchiveUndo()
@@ -608,6 +684,7 @@ class GardenMapEditViewModelTest {
             val tx = FakeTransactionRunner()
             val soRepo = FakeSpatialObjectRepository()
             val piRepo = FakePlantInstanceRepository()
+            val areaRepo = FakeAreaRepository()
             val vm =
                 GardenMapEditViewModel(
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(throwingSpaceRepo, clock),
@@ -627,6 +704,10 @@ class GardenMapEditViewModelTest {
                         UndoGrowingSpaceGeometry(throwingSpaceRepo, FakeGrowingSpaceHistoryRepository(), tx, clock),
                     undoSpatialObjectGeometry =
                         UndoSpatialObjectGeometry(soRepo, FakeSpatialObjectHistoryRepository(), tx, clock),
+                    createArea = CreateArea(areaRepo, idGen, clock),
+                    updateArea = UpdateArea(areaRepo, clock),
+                    archiveArea = ArchiveArea(areaRepo, clock),
+                    restoreArea = RestoreArea(areaRepo, clock),
                 )
 
             val newGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0)

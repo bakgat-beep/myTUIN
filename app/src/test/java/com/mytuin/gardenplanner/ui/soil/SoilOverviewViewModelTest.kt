@@ -6,6 +6,7 @@ import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.recommendations.ValueProvenance
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -16,6 +17,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
@@ -25,6 +28,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeMeasurementRepository
 import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,6 +56,7 @@ class SoilOverviewViewModelTest {
     private lateinit var observationRepo: FakeObservationRepository
     private lateinit var soilRecordRepo: FakeSoilRecordRepository
     private lateinit var prefsRepo: FakeDisplayPreferencesRepository
+    private lateinit var sourceRepo: FakeSourceRepository
 
     @Before
     fun setUp() {
@@ -62,6 +67,7 @@ class SoilOverviewViewModelTest {
         observationRepo = FakeObservationRepository()
         soilRecordRepo = FakeSoilRecordRepository()
         prefsRepo = FakeDisplayPreferencesRepository()
+        sourceRepo = FakeSourceRepository()
     }
 
     @After
@@ -80,6 +86,7 @@ class SoilOverviewViewModelTest {
             displayPreferencesRepository = prefsRepo,
             soilProfileEstimator = SoilProfileEstimator(),
             clock = clock,
+            sourceRepository = sourceRepo,
         )
 
     private fun garden() =
@@ -227,6 +234,58 @@ class SoilOverviewViewModelTest {
             vm.restoreTestingPrompt()
             testScheduler.advanceUntilIdle()
             assertTrue((vm.uiState.value as SoilOverviewUiState.Ready).showTestingPrompt)
+            job.cancel()
+        }
+
+    @Test
+    fun resolves_measurement_source_title_and_status_when_sourceId_is_linked() =
+        runTest(dispatcher) {
+            gardenRepo.insert(garden())
+            spaceRepo.insert(space("s_1", "North Bed"))
+            sourceRepo.insert(
+                Source(
+                    id = "src_soil_lab",
+                    sourceType = SourceType.INSTITUTION,
+                    status = SourceStatus.VERIFIED,
+                    createdAt = 10L,
+                    title = "Regional Soil Lab Report",
+                    authorOrOrganisation = "AgriLab",
+                    publicationDate = null,
+                    accessDate = null,
+                    url = null,
+                    geographicScope = null,
+                    hemisphere = null,
+                    context = null,
+                    notes = null,
+                ),
+            )
+            measurementRepo.insert(
+                Measurement(
+                    id = "m_cited",
+                    gardenId = "g_1",
+                    property = MeasurementProperty.PH,
+                    value = 6.5,
+                    unit = QuantityUnit.PH,
+                    measuredAt = KnownDate(LocalDate.of(2026, 2, 10)),
+                    confidence = Confidence.HIGH,
+                    createdAt = 100L,
+                    areaId = null,
+                    growingSpaceId = "s_1",
+                    spatialObjectId = null,
+                    plantInstanceId = null,
+                    sourceId = "src_soil_lab",
+                    notes = "Composite test",
+                ),
+            )
+
+            val vm = buildVm()
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val ready = vm.uiState.value as SoilOverviewUiState.Ready
+            val entry = ready.entries.filterIsInstance<SoilOverviewLogEntry.MeasurementItem>().single()
+            assertEquals("Regional Soil Lab Report", entry.sourceTitle)
+            assertEquals(SourceStatus.VERIFIED, entry.sourceStatus)
             job.cancel()
         }
 }

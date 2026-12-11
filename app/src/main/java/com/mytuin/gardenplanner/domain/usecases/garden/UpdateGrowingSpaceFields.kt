@@ -49,6 +49,7 @@ class UpdateGrowingSpaceFields
                         name = trimmedName,
                         description = fields.description?.trim()?.ifBlank { null },
                         notes = fields.notes?.trim()?.ifBlank { null },
+                        areaId = fields.areaId?.trim()?.ifBlank { null },
                     ),
                 updatedAt = clock.nowMillis(),
             )

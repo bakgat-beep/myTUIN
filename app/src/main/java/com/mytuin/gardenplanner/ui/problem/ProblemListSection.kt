@@ -24,7 +24,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.problemCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemStatusLabelRes
@@ -86,66 +86,124 @@ fun ProblemListSection(
     emptyText: String,
     onFeedbackMessage: (String) -> Unit = {},
     onProblemClick: (problemId: String) -> Unit = {},
+    areaId: String? = null,
     viewModel: GardenProblemsViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(growingSpaceId, plantInstanceId) {
-        if (plantInstanceId != null) {
-            viewModel.setPlantScope(plantInstanceId)
-        } else if (growingSpaceId != null) {
-            viewModel.setSpaceScope(growingSpaceId)
-        }
-    }
+    ProblemScopeEffects(
+        gardenId = gardenId,
+        growingSpaceId = growingSpaceId,
+        plantInstanceId = plantInstanceId,
+        areaId = areaId,
+        viewModel = viewModel,
+    )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showReportDialog by remember { mutableStateOf(false) }
-    val savedMsg = stringResource(R.string.problems_saved_message)
     val resolvedMsg = stringResource(R.string.problems_resolved_message)
     val archivedMsg = stringResource(R.string.problems_archived_message)
 
-    ProblemSectionHeader(onReportClick = { showReportDialog = true })
+    LaunchedEffect(uiState.errorMessage, showReportDialog) {
+        val message = uiState.errorMessage
+        if (!showReportDialog && message != null) {
+            onFeedbackMessage(message)
+            viewModel.clearError()
+        }
+    }
+
+    ProblemSectionHeader(onReportClick = {
+        viewModel.clearError()
+        showReportDialog = true
+    })
     ProblemListBody(
         problems = uiState.problems,
         emptyText = emptyText,
         onProblemClick = onProblemClick,
         onUpdateStatus = { id, nextStatus ->
-            viewModel.updateStatus(id, nextStatus)
-            if (nextStatus == ProblemStatus.RESOLVED) onFeedbackMessage(resolvedMsg)
+            viewModel.updateStatus(id, nextStatus) {
+                if (nextStatus == ProblemStatus.RESOLVED) onFeedbackMessage(resolvedMsg)
+            }
         },
         onArchive = { id ->
-            viewModel.archive(id)
-            onFeedbackMessage(archivedMsg)
+            viewModel.archive(id) {
+                onFeedbackMessage(archivedMsg)
+            }
         },
     )
 
     if (showReportDialog) {
-        ReportProblemDialog(
+        ProblemReportDialogHost(
+            gardenId = gardenId,
+            growingSpaceId = growingSpaceId,
+            plantInstanceId = plantInstanceId,
+            areaId = areaId,
             isSaving = uiState.isSaving,
             errorMessage = uiState.errorMessage,
+            viewModel = viewModel,
             onDismiss = {
                 viewModel.clearError()
                 showReportDialog = false
             },
-            onSave = { draft ->
-                viewModel.reportProblem(
-                    request =
-                        ReportProblemRequest(
-                            gardenId = gardenId,
-                            growingSpaceId = growingSpaceId,
-                            plantInstanceId = plantInstanceId,
-                            name = draft.name,
-                            category = draft.category,
-                            severity = draft.severity,
-                            status = draft.status,
-                            notes = draft.notes.ifBlank { null },
-                        ),
-                    onSuccess = {
-                        showReportDialog = false
-                        onFeedbackMessage(savedMsg)
-                    },
-                )
+            onSaved = { msg ->
+                showReportDialog = false
+                onFeedbackMessage(msg)
             },
         )
     }
+}
+
+@Composable
+private fun ProblemScopeEffects(
+    gardenId: String,
+    growingSpaceId: String?,
+    plantInstanceId: String?,
+    areaId: String?,
+    viewModel: GardenProblemsViewModel,
+) {
+    LaunchedEffect(gardenId, growingSpaceId, plantInstanceId, areaId) {
+        when {
+            plantInstanceId != null -> viewModel.setPlantScope(plantInstanceId)
+            growingSpaceId != null -> viewModel.setSpaceScope(growingSpaceId)
+            areaId != null -> viewModel.setAreaScope(gardenId, areaId)
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ProblemReportDialogHost(
+    gardenId: String,
+    growingSpaceId: String?,
+    plantInstanceId: String?,
+    areaId: String?,
+    isSaving: Boolean,
+    errorMessage: String?,
+    viewModel: GardenProblemsViewModel,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val savedMsg = stringResource(R.string.problems_saved_message)
+    ReportProblemDialog(
+        isSaving = isSaving,
+        errorMessage = errorMessage,
+        onDismiss = onDismiss,
+        onSave = { draft ->
+            viewModel.reportProblem(
+                request =
+                    ReportProblemRequest(
+                        gardenId = gardenId,
+                        growingSpaceId = growingSpaceId,
+                        plantInstanceId = plantInstanceId,
+                        name = draft.name,
+                        category = draft.category,
+                        severity = draft.severity,
+                        status = draft.status,
+                        notes = draft.notes.ifBlank { null },
+                        areaId = areaId,
+                    ),
+                onSuccess = { onSaved(savedMsg) },
+            )
+        },
+    )
 }
 
 @Composable
@@ -228,9 +286,8 @@ private fun ProblemItemCard(
                     )
                     Text(text = problem.name, style = MaterialTheme.typography.titleSmall)
                 }
-                SuggestionChip(
-                    onClick = {},
-                    label = { Text(stringResource(problemStatusLabelRes(problem.status))) },
+                StatusPill(
+                    text = stringResource(problemStatusLabelRes(problem.status)),
                 )
             }
             val meta =

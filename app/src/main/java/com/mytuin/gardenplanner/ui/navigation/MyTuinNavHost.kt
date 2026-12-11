@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCut
@@ -32,11 +33,14 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -50,8 +54,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -66,6 +72,7 @@ import androidx.navigation.navArgument
 import com.mytuin.gardenplanner.BuildConfig
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.data.database.GARDEN_DATABASE_VERSION
+import com.mytuin.gardenplanner.domain.reminders.ReminderRouteTarget
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
 import com.mytuin.gardenplanner.ui.activity.QuickLogMode
@@ -73,6 +80,7 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarHost
 import com.mytuin.gardenplanner.ui.experiment.ExperimentsScreen
+import com.mytuin.gardenplanner.ui.garden.AreaDetailScreen
 import com.mytuin.gardenplanner.ui.garden.CreateGardenScreen
 import com.mytuin.gardenplanner.ui.garden.CreateGrowingSpaceScreen
 import com.mytuin.gardenplanner.ui.garden.CreateSpatialObjectScreen
@@ -89,6 +97,7 @@ import com.mytuin.gardenplanner.ui.garden.UnifiedHistoryScreen
 import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
 import com.mytuin.gardenplanner.ui.home.HomeScreen
 import com.mytuin.gardenplanner.ui.inbox.InboxScreen
+import com.mytuin.gardenplanner.ui.planner.DecisionHistoryScreen
 import com.mytuin.gardenplanner.ui.planner.PlanDetailScreen
 import com.mytuin.gardenplanner.ui.planner.PlannerScreen
 import com.mytuin.gardenplanner.ui.plants.CreatePlantInstanceScreen
@@ -104,10 +113,14 @@ import com.mytuin.gardenplanner.ui.soil.RecordSoilDialog
 import com.mytuin.gardenplanner.ui.soil.SoilEntryTab
 import com.mytuin.gardenplanner.ui.soil.SoilOverviewScreen
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.paperGrainBackground
 
+@Suppress("LongParameterList")
 @Composable
 fun MyTuinNavHost(
     modifier: Modifier = Modifier,
+    pendingReminderTarget: ReminderRouteTarget? = null,
+    onReminderTargetHandled: () -> Unit = {},
     homeScreenContent: (
         @Composable (
             onNavigateToCreateGarden: () -> Unit,
@@ -119,10 +132,12 @@ fun MyTuinNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     var showSoilDialog by remember { mutableStateOf(false) }
     var soilInitialSpaceId by remember { mutableStateOf<String?>(null) }
+    var soilInitialAreaId by remember { mutableStateOf<String?>(null) }
     var soilInitialTab by remember { mutableStateOf<SoilEntryTab?>(null) }
 
-    val openSoilDialog: (String?, SoilEntryTab?) -> Unit = { spaceId, tab ->
+    val openSoilDialog: (String?, SoilEntryTab?, String?) -> Unit = { spaceId, tab, areaId ->
         soilInitialSpaceId = spaceId
+        soilInitialAreaId = areaId
         soilInitialTab = tab
         showSoilDialog = true
     }
@@ -137,6 +152,8 @@ fun MyTuinNavHost(
         navController = navController,
         navBackStackEntry = navBackStackEntry,
         isTopLevelDestination = isTopLevelDestination,
+        pendingReminderTarget = pendingReminderTarget,
+        onReminderTargetHandled = onReminderTargetHandled,
         homeScreenContent = homeScreenContent,
         onOpenSoilDialog = openSoilDialog,
         modifier = modifier,
@@ -147,6 +164,7 @@ fun MyTuinNavHost(
             onDismiss = { showSoilDialog = false },
             initialSpaceId = soilInitialSpaceId,
             initialTab = soilInitialTab,
+            initialAreaId = soilInitialAreaId,
         )
     }
 }
@@ -157,13 +175,15 @@ private fun MyTuinScaffold(
     navController: NavHostController,
     navBackStackEntry: NavBackStackEntry?,
     isTopLevelDestination: Boolean,
+    pendingReminderTarget: ReminderRouteTarget?,
+    onReminderTargetHandled: () -> Unit,
     homeScreenContent: (
         @Composable (
             onNavigateToCreateGarden: () -> Unit,
             onNavigateToGardenDetail: (gardenId: String) -> Unit,
         ) -> Unit
     )?,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -171,17 +191,31 @@ private fun MyTuinScaffold(
     var contextSpaceId by remember { mutableStateOf<String?>(null) }
     var contextPlantInstanceId by remember { mutableStateOf<String?>(null) }
 
-    val currentRoute = navBackStackEntry?.destination?.route
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != Destination.Garden.route && currentRoute != Destination.Planner.route) {
+    ShellEffects(
+        navController = navController,
+        navBackStackEntry = navBackStackEntry,
+        pendingReminderTarget = pendingReminderTarget,
+        onReminderTargetHandled = onReminderTargetHandled,
+        onOpenSoilDialog = onOpenSoilDialog,
+        lastSavedEvent = lastSavedEvent,
+        onLastSavedHandled = { lastSavedEvent = null },
+        snackbarHostState = snackbarHostState,
+        onClearContext = {
             contextSpaceId = null
             contextPlantInstanceId = null
-        }
-    }
-    QuickLogSnackbarEffect(event = lastSavedEvent, snackbarHostState = snackbarHostState, onHandled = { lastSavedEvent = null })
+        },
+    )
 
+    val colorScheme = MaterialTheme.colorScheme
     Scaffold(
-        modifier = modifier,
+        modifier =
+            modifier.paperGrainBackground(
+                baseColor = colorScheme.background,
+                highlightColor = colorScheme.surfaceContainerLowest,
+                warmTintColor = colorScheme.secondaryContainer,
+                grainColor = colorScheme.outline,
+            ),
+        containerColor = Color.Transparent,
         snackbarHost = { ShellSnackbarHost(snackbarHostState = snackbarHostState, navController = navController) },
         bottomBar = { if (isTopLevelDestination) ShellBottomBar(navController, navBackStackEntry) },
         floatingActionButton = {
@@ -211,6 +245,37 @@ private fun MyTuinScaffold(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun ShellEffects(
+    navController: NavHostController,
+    navBackStackEntry: NavBackStackEntry?,
+    pendingReminderTarget: ReminderRouteTarget?,
+    onReminderTargetHandled: () -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
+    lastSavedEvent: QuickLogSavedEvent?,
+    onLastSavedHandled: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    onClearContext: () -> Unit,
+) {
+    val currentRoute = navBackStackEntry?.destination?.route
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Destination.Garden.route && currentRoute != Destination.Planner.route) {
+            onClearContext()
+        }
+    }
+    LaunchedEffect(pendingReminderTarget) {
+        val target = pendingReminderTarget ?: return@LaunchedEffect
+        routeReminderTarget(
+            target = target,
+            navController = navController,
+            onOpenSoilDialog = onOpenSoilDialog,
+        )
+        onReminderTargetHandled()
+    }
+    QuickLogSnackbarEffect(event = lastSavedEvent, snackbarHostState = snackbarHostState, onHandled = onLastSavedHandled)
+}
+
 @Composable
 private fun ShellSnackbarHost(
     snackbarHostState: SnackbarHostState,
@@ -222,6 +287,7 @@ private fun ShellSnackbarHost(
             when {
                 result.plantInstanceId != null -> navController.navigate(Routes.plantInstanceDetail(result.plantInstanceId))
                 result.spaceId != null -> navController.navigate(Routes.growingSpaceDetail(result.spaceId))
+                result.areaId != null -> navController.navigate(Routes.areaDetail(result.areaId))
             }
         },
     )
@@ -232,7 +298,7 @@ private fun ShellFab(
     navController: NavHostController,
     contextSpaceId: String?,
     contextPlantInstanceId: String?,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
     onQuickLogSaved: (com.mytuin.gardenplanner.ui.activity.QuickLogSavedResult, () -> Unit) -> Unit,
 ) {
     AddActionFab(
@@ -242,9 +308,10 @@ private fun ShellFab(
         onNavigateToCreateGrowingSpace = { navController.navigate(Routes.createGrowingSpace()) },
         onNavigateToPlanner = { navigateToTopLevel(navController, Destination.Planner.route) },
         onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
+        onNavigateToSources = { navController.navigate(Routes.sources()) },
         onNavigateToPreferences = { navController.navigate(Routes.GARDEN_PREFERENCES) },
         onNavigateToBackup = { navController.navigate(Routes.IMPORT_EXPORT) },
-        onOpenSoilDialog = { onOpenSoilDialog(contextSpaceId, null) },
+        onOpenSoilDialog = { onOpenSoilDialog(contextSpaceId, null, null) },
         onQuickLogSaved = onQuickLogSaved,
     )
 }
@@ -262,7 +329,7 @@ private fun ShellBody(
             onNavigateToGardenDetail: (gardenId: String) -> Unit,
         ) -> Unit
     )?,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
     onContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit,
 ) {
     val isHomeDestination =
@@ -298,30 +365,60 @@ private fun navigateToTopLevel(
     }
 }
 
+private fun routeReminderTarget(
+    target: ReminderRouteTarget,
+    navController: NavHostController,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
+) {
+    when (target) {
+        is ReminderRouteTarget.GardenDetail -> navController.navigate(Routes.gardenDetail(target.gardenId))
+        is ReminderRouteTarget.SpaceDetail -> navController.navigate(Routes.growingSpaceDetail(target.spaceId))
+        is ReminderRouteTarget.SoilDialog -> onOpenSoilDialog(target.spaceId, null, null)
+        ReminderRouteTarget.Plants -> navigateToTopLevel(navController, Destination.Plants.route)
+        ReminderRouteTarget.Planner -> navigateToTopLevel(navController, Destination.Planner.route)
+        ReminderRouteTarget.Experiments -> navController.navigate(Routes.EXPERIMENTS)
+        ReminderRouteTarget.Inbox -> navigateToTopLevel(navController, Destination.Inbox.route)
+    }
+}
+
 @Composable
 private fun ShellBottomBar(
     navController: NavHostController,
     navBackStackEntry: NavBackStackEntry?,
 ) {
     val currentDestination = navBackStackEntry?.destination
-    NavigationBar {
-        Destination.all.forEach { destination ->
-            val selected =
-                currentDestination
-                    ?.hierarchy
-                    ?.any { it.route == destination.route } == true
+    Column {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp,
+        ) {
+            Destination.all.forEach { destination ->
+                val selected =
+                    currentDestination
+                        ?.hierarchy
+                        ?.any { it.route == destination.route } == true
 
-            NavigationBarItem(
-                selected = selected,
-                onClick = { navigateToTopLevel(navController, destination.route) },
-                icon = {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null,
-                    )
-                },
-                label = { Text(stringResource(destination.labelRes)) },
-            )
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = { navigateToTopLevel(navController, destination.route) },
+                    icon = {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text(stringResource(destination.labelRes)) },
+                    colors =
+                        NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                )
+            }
         }
     }
 }
@@ -336,7 +433,7 @@ private fun ShellNavHost(
             onNavigateToGardenDetail: (gardenId: String) -> Unit,
         ) -> Unit
     )?,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
     onContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -358,7 +455,7 @@ private fun NavGraphBuilder.addTopLevelRoutes(
             onNavigateToGardenDetail: (gardenId: String) -> Unit,
         ) -> Unit
     )?,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
     onContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit,
 ) {
     composable(Destination.Home.route) {
@@ -378,6 +475,7 @@ private fun NavGraphBuilder.addTopLevelRoutes(
             onAddPlantClick = { navController.navigate(Routes.createPlantInstance()) },
             onCreateCustomPlantClick = { navController.navigate(Routes.plantEditor()) },
             onPlantImportExportClick = { navController.navigate(Routes.PLANT_IMPORT_EXPORT) },
+            onSourcesClick = { navController.navigate(Routes.sources()) },
         )
     }
     composable(Destination.Planner.route) {
@@ -394,9 +492,11 @@ private fun NavGraphBuilder.addTopLevelRoutes(
             },
             onCreateGrowingSpace = { navController.navigate(Routes.createGrowingSpace()) },
             onCreateGarden = { navController.navigate(Routes.CREATE_GARDEN) },
-            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null) },
+            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null, null) },
             onPlanClick = { planId -> navController.navigate(Routes.planDetail(planId)) },
             onSelectedSpaceChanged = { spaceId -> onContextChanged(spaceId, null) },
+            onOpenDecisionHistory = { navController.navigate(Routes.DECISION_HISTORY) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
         )
     }
     composable(Destination.Inbox.route) {
@@ -405,9 +505,10 @@ private fun NavGraphBuilder.addTopLevelRoutes(
             onNavigateToGardenDetail = { gardenId -> navController.navigate(Routes.gardenDetail(gardenId)) },
             onNavigateToPlanner = { navigateToTopLevel(navController, Destination.Planner.route) },
             onNavigateToPlants = { navigateToTopLevel(navController, Destination.Plants.route) },
-            onNavigateToSoil = { spaceId -> onOpenSoilDialog(spaceId, null) },
+            onNavigateToSoil = { spaceId -> onOpenSoilDialog(spaceId, null, null) },
             onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
             onNavigateToSpaceDetail = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onNavigateToPreferences = { navController.navigate(Routes.GARDEN_PREFERENCES) },
         )
     }
 }
@@ -434,17 +535,19 @@ private fun GardenMapScreenRoute(
         onNavigateToGrowingSpaceDetail = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
         onNavigateToPlantInstanceDetail = { id -> navController.navigate(Routes.plantInstanceDetail(id)) },
         onNavigateToSpatialObjectDetail = { id -> navController.navigate(Routes.spatialObjectDetail(id)) },
+        onNavigateToAreaDetail = { areaId -> navController.navigate(Routes.areaDetail(areaId)) },
         onSelectionContextChanged = onContextChanged,
     )
 }
 
 private fun NavGraphBuilder.addSecondaryRoutes(
     navController: NavHostController,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
 ) {
     plannerForSpaceRoute(navController, onOpenSoilDialog)
     composable(Routes.CREATE_GARDEN) { CreateGardenScreen(onNavigateBack = { navController.popBackStack() }) }
     gardenDetailRoute(navController)
+    areaDetailRoute(navController, onOpenSoilDialog)
     growingSpacesRoute(navController)
     growingSpaceDetailRoute(navController, onOpenSoilDialog)
     createGrowingSpaceRoute(navController)
@@ -460,6 +563,28 @@ private fun NavGraphBuilder.addSecondaryRoutes(
     composable(Routes.PLANT_IMPORT_EXPORT) {
         PlantImportExportScreen(onNavigateBack = { navController.popBackStack() })
     }
+    addHistoryAndDecisionRoutes(navController)
+    composable(Routes.SOIL_OVERVIEW) {
+        SoilOverviewScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onOpenRecordSoil = { spaceId, tab -> onOpenSoilDialog(spaceId, tab, null) },
+            onNavigateToSpaceDetail = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
+        )
+    }
+    composable(Routes.GARDEN_PREFERENCES) { GardenPreferencesScreen(onNavigateBack = { navController.popBackStack() }) }
+    composable(Routes.IMPORT_EXPORT) {
+        ImportExportScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onNavigateToPlantImportExport = { navController.navigate(Routes.PLANT_IMPORT_EXPORT) },
+        )
+    }
+    composable(Routes.EXPERIMENTS) { ExperimentsScreen(onNavigateBack = { navController.popBackStack() }) }
+    sourcesRoute(navController)
+    planAndProblemDetailRoutes(navController)
+}
+
+private fun NavGraphBuilder.addHistoryAndDecisionRoutes(navController: NavHostController) {
     composable(Routes.GARDEN_HISTORY) {
         GardenMapHistoryScreen(
             onNavigateBack = { navController.popBackStack() },
@@ -473,24 +598,22 @@ private fun NavGraphBuilder.addSecondaryRoutes(
             onPlantInstanceClick = { instanceId -> navController.navigate(Routes.plantInstanceDetail(instanceId)) },
             onSpaceClick = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
             onPlanClick = { planId -> navController.navigate(Routes.planDetail(planId)) },
+            onOpenDecisionHistory = { navController.navigate(Routes.DECISION_HISTORY) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
         )
     }
-    composable(Routes.SOIL_OVERVIEW) {
-        SoilOverviewScreen(
+    composable(Routes.DECISION_HISTORY) {
+        DecisionHistoryScreen(
             onNavigateBack = { navController.popBackStack() },
-            onOpenRecordSoil = { spaceId, tab -> onOpenSoilDialog(spaceId, tab) },
-            onNavigateToSpaceDetail = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onPlantClick = { plantId -> navController.navigate(Routes.plantDetail(plantId)) },
+            onSpaceClick = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onPlantInstanceClick = { instanceId -> navController.navigate(Routes.plantInstanceDetail(instanceId)) },
+            onPlanClick = { planId -> navController.navigate(Routes.planDetail(planId)) },
+            onProblemClick = { problemId -> navController.navigate(Routes.problemDetail(problemId)) },
+            onOpenExperiments = { navController.navigate(Routes.EXPERIMENTS) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
         )
     }
-    composable(Routes.GARDEN_PREFERENCES) { GardenPreferencesScreen(onNavigateBack = { navController.popBackStack() }) }
-    composable(Routes.IMPORT_EXPORT) {
-        ImportExportScreen(
-            onNavigateBack = { navController.popBackStack() },
-            onNavigateToPlantImportExport = { navController.navigate(Routes.PLANT_IMPORT_EXPORT) },
-        )
-    }
-    composable(Routes.EXPERIMENTS) { ExperimentsScreen(onNavigateBack = { navController.popBackStack() }) }
-    planAndProblemDetailRoutes(navController)
 }
 
 @Composable
@@ -516,6 +639,7 @@ private fun HomeScreenOrCustom(
             onNavigateToSoil = { navController.navigate(Routes.SOIL_OVERVIEW) },
             onNavigateToHistory = { navController.navigate(Routes.UNIFIED_HISTORY) },
             onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
+            onNavigateToSources = { navController.navigate(Routes.sources()) },
             onPlanClick = { planId -> navController.navigate(Routes.planDetail(planId)) },
             onFeedItemClick = { item ->
                 when {
@@ -535,7 +659,7 @@ private fun HomeScreenOrCustom(
 
 private fun NavGraphBuilder.plannerForSpaceRoute(
     navController: NavHostController,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
 ) {
     composable(
         route = Routes.PLANNER_FOR_SPACE_PATTERN,
@@ -559,8 +683,10 @@ private fun NavGraphBuilder.plannerForSpaceRoute(
             },
             onCreateGrowingSpace = { navController.navigate(Routes.createGrowingSpace()) },
             onCreateGarden = { navController.navigate(Routes.CREATE_GARDEN) },
-            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null) },
+            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null, null) },
             onPlanClick = { planId -> navController.navigate(Routes.planDetail(planId)) },
+            onOpenDecisionHistory = { navController.navigate(Routes.DECISION_HISTORY) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
         )
     }
 }
@@ -586,6 +712,34 @@ private fun NavGraphBuilder.gardenDetailRoute(navController: NavHostController) 
             onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
             onNavigateToSoil = { navController.navigate(Routes.SOIL_OVERVIEW) },
             onNavigateToHistory = { navController.navigate(Routes.UNIFIED_HISTORY) },
+            onNavigateToAreaDetail = { areaId -> navController.navigate(Routes.areaDetail(areaId)) },
+        )
+    }
+}
+
+private fun NavGraphBuilder.areaDetailRoute(
+    navController: NavHostController,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
+) {
+    composable(
+        route = Routes.AREA_DETAIL_PATTERN,
+        arguments =
+            listOf(
+                navArgument(Routes.AREA_DETAIL_ARG_AREA_ID) {
+                    type = NavType.StringType
+                },
+            ),
+    ) {
+        AreaDetailScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onAddGrowingSpace = { gardenId, areaId ->
+                navController.navigate(Routes.createGrowingSpace(gardenId = gardenId, areaId = areaId))
+            },
+            onSpaceClick = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onSpatialObjectClick = { objId -> navController.navigate(Routes.spatialObjectDetail(objId)) },
+            onProblemClick = { problemId -> navController.navigate(Routes.problemDetail(problemId)) },
+            onRecordSoil = { areaId -> onOpenSoilDialog(null, null, areaId) },
+            onViewOnMap = { _ -> navigateToTopLevel(navController, Destination.Garden.route) },
         )
     }
 }
@@ -617,7 +771,7 @@ private fun NavGraphBuilder.growingSpacesRoute(navController: NavHostController)
 
 private fun NavGraphBuilder.growingSpaceDetailRoute(
     navController: NavHostController,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
 ) {
     composable(
         route = Routes.GROWING_SPACE_DETAIL_PATTERN,
@@ -636,8 +790,9 @@ private fun NavGraphBuilder.growingSpaceDetailRoute(
             onAddPlant = { spaceId -> navController.navigate(Routes.createPlantInstance(growingSpaceId = spaceId)) },
             onPlantClick = { instanceId -> navController.navigate(Routes.plantInstanceDetail(instanceId)) },
             onWhatToGrowHere = { spaceId -> navController.navigate(Routes.plannerForSpace(spaceId)) },
-            onRecordSoil = { spaceId -> onOpenSoilDialog(spaceId, null) },
+            onRecordSoil = { spaceId -> onOpenSoilDialog(spaceId, null, null) },
             onNavigateToSoilOverview = { navController.navigate(Routes.SOIL_OVERVIEW) },
+            onNavigateToArea = { areaId -> navController.navigate(Routes.areaDetail(areaId)) },
             onProblemClick = { problemId -> navController.navigate(Routes.problemDetail(problemId)) },
         )
     }
@@ -649,6 +804,11 @@ private fun NavGraphBuilder.createGrowingSpaceRoute(navController: NavHostContro
         arguments =
             listOf(
                 navArgument(Routes.CREATE_GROWING_SPACE_ARG_GARDEN_ID) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument(Routes.CREATE_GROWING_SPACE_ARG_AREA_ID) {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -677,6 +837,22 @@ private fun NavGraphBuilder.editGrowingSpaceRoute(navController: NavHostControll
     }
 }
 
+@Composable
+private fun AddActionFabButton(onClick: () -> Unit) {
+    FloatingActionButton(
+        onClick = onClick,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+        modifier = Modifier.testTag("add_action_fab"),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = stringResource(R.string.add_action_content_description),
+        )
+    }
+}
+
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -687,6 +863,7 @@ private fun AddActionFab(
     onNavigateToCreateGrowingSpace: () -> Unit,
     onNavigateToPlanner: () -> Unit,
     onNavigateToExperiments: () -> Unit,
+    onNavigateToSources: () -> Unit,
     onNavigateToPreferences: () -> Unit,
     onNavigateToBackup: () -> Unit,
     onOpenSoilDialog: () -> Unit,
@@ -695,15 +872,7 @@ private fun AddActionFab(
     var showSheet by remember { mutableStateOf(false) }
     var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
 
-    FloatingActionButton(
-        onClick = { showSheet = true },
-        modifier = Modifier.testTag("add_action_fab"),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Add,
-            contentDescription = stringResource(R.string.add_action_content_description),
-        )
-    }
+    AddActionFabButton(onClick = { showSheet = true })
 
     if (showSheet) {
         AddActionSheetModal(
@@ -731,6 +900,10 @@ private fun AddActionFab(
             onNavigateToExperiments = {
                 showSheet = false
                 onNavigateToExperiments()
+            },
+            onNavigateToSources = {
+                showSheet = false
+                onNavigateToSources()
             },
             onNavigateToPreferences = {
                 showSheet = false
@@ -765,6 +938,7 @@ private fun AddActionSheetModal(
     onOpenSoilDialog: () -> Unit,
     onNavigateToPlanner: () -> Unit,
     onNavigateToExperiments: () -> Unit,
+    onNavigateToSources: () -> Unit,
     onNavigateToPreferences: () -> Unit,
     onNavigateToBackup: () -> Unit,
 ) {
@@ -772,6 +946,8 @@ private fun AddActionSheetModal(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         AddActionSheet(
             onSelectGrowingSpace = onNavigateToCreateGrowingSpace,
@@ -780,6 +956,7 @@ private fun AddActionSheetModal(
             onOpenSoilDialog = onOpenSoilDialog,
             onSelectNewPlan = onNavigateToPlanner,
             onSelectExperiments = onNavigateToExperiments,
+            onSelectSources = onNavigateToSources,
             onSelectPreferences = onNavigateToPreferences,
             onSelectBackup = onNavigateToBackup,
         )
@@ -795,6 +972,7 @@ private fun AddActionSheet(
     onOpenSoilDialog: () -> Unit,
     onSelectNewPlan: () -> Unit,
     onSelectExperiments: () -> Unit,
+    onSelectSources: () -> Unit,
     onSelectPreferences: () -> Unit,
     onSelectBackup: () -> Unit,
 ) {
@@ -820,6 +998,7 @@ private fun AddActionSheet(
             onOpenSoilDialog = onOpenSoilDialog,
             onSelectNewPlan = onSelectNewPlan,
             onSelectExperiments = onSelectExperiments,
+            onSelectSources = onSelectSources,
             onSelectPreferences = onSelectPreferences,
             onSelectBackup = onSelectBackup,
         )
@@ -899,6 +1078,7 @@ private fun ToolsSection(
     onOpenSoilDialog: () -> Unit,
     onSelectNewPlan: () -> Unit,
     onSelectExperiments: () -> Unit,
+    onSelectSources: () -> Unit,
     onSelectPreferences: () -> Unit,
     onSelectBackup: () -> Unit,
 ) {
@@ -907,6 +1087,7 @@ private fun ToolsSection(
             Triple(R.string.add_option_soil, Icons.Filled.Layers, onOpenSoilDialog),
             Triple(R.string.add_option_new_plan, Icons.Filled.EditCalendar, onSelectNewPlan),
             Triple(R.string.experiments_screen_title, Icons.Filled.Science, onSelectExperiments),
+            Triple(R.string.sources_screen_title, Icons.AutoMirrored.Filled.MenuBook, onSelectSources),
             Triple(R.string.garden_detail_preferences_action, Icons.Filled.Settings, onSelectPreferences),
             Triple(R.string.garden_detail_backup_action, Icons.Filled.ImportExport, onSelectBackup),
         )
@@ -1052,7 +1233,7 @@ private fun NavGraphBuilder.createPlantInstanceRoute(navController: NavHostContr
 
 private fun NavGraphBuilder.plantDetailRoute(
     navController: NavHostController,
-    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?) -> Unit,
+    onOpenSoilDialog: (spaceId: String?, tab: SoilEntryTab?, areaId: String?) -> Unit,
 ) {
     composable(
         route = Routes.PLANT_DETAIL_PATTERN,
@@ -1086,10 +1267,12 @@ private fun NavGraphBuilder.plantDetailRoute(
                 )
             },
             onOpenPlannerForSpace = { spaceId -> navController.navigate(Routes.plannerForSpace(spaceId)) },
-            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null) },
+            onOpenSoilDialog = { spaceId -> onOpenSoilDialog(spaceId, null, null) },
             onInstanceClick = { instanceId -> navController.navigate(Routes.plantInstanceDetail(instanceId)) },
             onEditPlantClick = { plantId -> navController.navigate(Routes.plantEditor(plantId)) },
             onRelatedPlantClick = { relatedPlantId -> navController.navigate(Routes.plantDetail(relatedPlantId)) },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
+            onOpenSourcesLibrary = { navController.navigate(Routes.sources()) },
         )
     }
 }
@@ -1153,6 +1336,7 @@ private fun NavGraphBuilder.planAndProblemDetailRoutes(navController: NavHostCon
                     ),
                 )
             },
+            onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
         )
     }
     composable(
@@ -1163,6 +1347,28 @@ private fun NavGraphBuilder.planAndProblemDetailRoutes(navController: NavHostCon
             onNavigateBack = { navController.popBackStack() },
             onSpaceClick = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
             onPlantInstanceClick = { instanceId -> navController.navigate(Routes.plantInstanceDetail(instanceId)) },
+        )
+    }
+}
+
+private fun NavGraphBuilder.sourcesRoute(navController: NavHostController) {
+    composable(
+        route = Routes.SOURCES_PATTERN,
+        arguments =
+            listOf(
+                navArgument(Routes.SOURCES_ARG_SOURCE_ID) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+    ) {
+        com.mytuin.gardenplanner.ui.sources.SourcesScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onPlantClick = { plantId -> navController.navigate(Routes.plantDetail(plantId)) },
+            onSpaceClick = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
+            onOpenDecisionHistory = { navController.navigate(Routes.DECISION_HISTORY) },
+            onOpenExperiments = { navController.navigate(Routes.EXPERIMENTS) },
         )
     }
 }

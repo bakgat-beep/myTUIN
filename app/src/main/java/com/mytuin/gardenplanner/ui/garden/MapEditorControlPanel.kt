@@ -37,6 +37,7 @@ fun MapEditorControlPanel(
     canCloseRing: Boolean,
     callbacks: MapEditorCallbacks,
     modifier: Modifier = Modifier,
+    showUndo: Boolean = true,
 ) {
     Surface(
         modifier = modifier,
@@ -57,6 +58,7 @@ fun MapEditorControlPanel(
                 MapEditMode.SELECT ->
                     SelectActions(
                         isSaving = isSaving,
+                        showUndo = showUndo,
                         onDelete = callbacks.onDelete,
                         onUndo = callbacks.onUndo,
                     )
@@ -110,6 +112,7 @@ private fun ModeToggle(
 @Composable
 private fun SelectActions(
     isSaving: Boolean,
+    showUndo: Boolean,
     onDelete: () -> Unit,
     onUndo: () -> Unit,
 ) {
@@ -120,8 +123,10 @@ private fun SelectActions(
         TextButton(onClick = onDelete, enabled = !isSaving) {
             Text(stringResource(R.string.map_editor_delete_action))
         }
-        TextButton(onClick = onUndo, enabled = !isSaving) {
-            Text(stringResource(R.string.map_editor_undo_action))
+        if (showUndo) {
+            TextButton(onClick = onUndo, enabled = !isSaving) {
+                Text(stringResource(R.string.map_editor_undo_action))
+            }
         }
     }
 }

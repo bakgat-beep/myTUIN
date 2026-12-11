@@ -2377,7 +2377,7 @@ earlier Phase 1 steps.
 
 **DEC-050 — Garden map basemap is provisional online demo tiles**
 Date: November 2026
-Status: Provisional
+Status: Superseded by DEC-052
 Area: Architecture / Product
 
 **Decision**
@@ -2439,3 +2439,220 @@ docs/DATA_MODEL.md §9
 
 **Supersedes**
 No earlier decision. This extends DEC-041 to a third state entity.
+
+---
+
+**DEC-052 — Garden map is 100% offline using inline MapLibre style JSON**
+Date: December 2026
+Status: Accepted
+Area: Architecture / Product
+
+**Decision**
+The Garden map renders exclusively against an inline offline MapLibre
+style (`MapLibreStyleConstants.LOCAL_STYLE_JSON` in `GardenMapStyle.kt`)
+with client-side GeoJSON vector layers and marker bitmaps. Neither the
+main manifest nor any debug manifest declares `INTERNET`.
+
+**Rationale**
+Provisional `DEC-050` relied on `demotiles.maplibre.org`, causing blank
+tiles offline and requiring `INTERNET` in `AndroidManifest.xml`. Using
+an inline neutral canvas style satisfies `DEC-016` (strict offline-first)
+across every screen and build variant without remote tile dependencies.
+
+**Consequences**
+- `app/src/main/AndroidManifest.xml` declares zero network permissions;
+  `app/src/debug/AndroidManifest.xml` is removed.
+- `GardenMapStyle.install` configures all grid, area, spatial-object,
+  growing-space, and plant layers locally on top of the inline style.
+- Re-introducing remote basemap tiles later would require an explicit
+  decision record and updated offline fallback behaviour.
+
+**Related documents**
+docs/DECISION_LOG.md DEC-016, DEC-039, DEC-050
+docs/OFFLINE_VERIFICATION.md
+
+**Supersedes**
+DEC-050.
+
+---
+
+**DEC-053 — Structured recurring cadence on Plan via plan.recurrence**
+Date: December 2026
+Status: Accepted
+Area: Data / Planning
+
+**Decision**
+`Plan` gains a nullable `recurrence` column (schema v29, `@AutoMigration`
+28 → 29) backed by the `PlanRecurrence` vocabulary (`weekly`,
+`fortnightly`, `monthly`, `seasonal`).
+
+**Rationale**
+Recurring gardening routines (weekly watering, fortnightly feeding,
+monthly checks, seasonal tasks) need deterministic cadence calculation
+(`PlanRecurrence.nextDate`) rather than free-text notes. Making the
+column nullable keeps existing one-off plans unaffected.
+
+**Consequences**
+- `GARDEN_DATABASE_VERSION = 29` (`AutoMigration(from = 28, to = 29)`).
+- `PlanEntity` adds `recurrence: PlanRecurrence? = null`.
+- Planner creation, editing, detail views, and completion/advance
+  workflows handle optional recurrence offline.
+
+**Related documents**
+docs/V1_DATABASE_SCHEMA.md §40
+docs/DEVELOPMENT_WORKFLOW.md §9
+
+**Supersedes**
+No earlier decision.
+
+---
+
+**DEC-054 — Plant/Cultivar provenance tracking, sparse cultivar overrides, and offline Plant Pack import/export**
+Date: December 2026
+Status: Accepted
+Area: Data / Plant Knowledge / Import-Export
+
+**Decision**
+Schema v30 (`AutoMigration(from = 29, to = 30)`) adds optional provenance
+columns (`data_origin`, `pack_id`, `pack_version` on `plant`;
+`data_origin`, `pack_id` on `cultivar`) and the `cultivar_override`
+companion table (`cultivar_id` FK `ON DELETE CASCADE`), paired with a
+dedicated `PlantKnowledgeWriteRepository` and offline JSON Plant Pack
+(`PlantPackCodec`) and CSV authoring/import/export workflows.
+
+**Rationale**
+Supporting user-authored species, cultivar refinements, and shareable
+offline plant packs requires distinguishing built-in seed catalog entries
+from user-created and imported records (`DataOrigin`) without duplicating
+all parent plant attributes on every cultivar. Isolating mutations in
+`PlantKnowledgeWriteRepository` keeps `PlantRepository` read-focused.
+
+**Consequences**
+- `GARDEN_DATABASE_VERSION = 30` (`AutoMigration(from = 29, to = 30)`).
+- `CultivarOverrideEntity` stores sparse nullable overrides layered atop
+  the parent `Plant` in UI and recommendation evaluation.
+- Full garden backup import merges custom plants before domain records
+  via `BackupCustomPlantImporter`.
+
+**Related documents**
+docs/V1_DATABASE_SCHEMA.md §16, §18
+docs/IMPORT_EXPORT_SPECIFICATION.md
+docs/KNOWLEDGE_BASE_STRATEGY.md
+
+**Supersedes**
+No earlier decision.
+
+---
+
+**DEC-055 — Activity InterventionType, detailed activity methods, and Harvest preservationMethod (schema v31)**
+Date: December 2026
+Status: Accepted
+Area: Data / Activity & Harvest Logging
+
+**Decision**
+Schema v31 (`AutoMigration(from = 30, to = 31)`) adds:
+- `activity.intervention_type` (nullable TEXT), backed by the new `InterventionType` vocabulary (`pest_control`, `disease_management`, `weed_control`, `physical_protection`, `shade_or_frost_cover`, `support_or_staking`, `soil_amendment`, `corrective_treatment`, `other`, `unknown`) and `ActivityDetail.Intervention`.
+- `harvest.preservation_method` (nullable TEXT), reusing the `PreservationMethod` vocabulary.
+
+Quick Log, Edit Log, timelines, plant propagation/preservation trait editors, and all `PlantingStockType` options are exposed in the UI alongside JSON garden backup support.
+
+**Rationale**
+`DEC-049` previously deferred `intervention_type` until an intervention-category vocabulary was defined. Adding `InterventionType` completes Activity subtype structured detail across all detailed activity categories (`PLANTING`, `WATERING`, `FEEDING`, `PRUNING`, `SOIL_WORK`, `INTERVENTION`), while `Harvest.preservation_method` links harvest logging directly to preservation tracking using the existing `PreservationMethod` vocabulary (`DEC-048`).
+
+**Consequences**
+- `GARDEN_DATABASE_VERSION = 31` (`AutoMigration(from = 30, to = 31)`).
+- `ActivityEntity.intervention_type` and `HarvestEntity.preservation_method` are nullable, keeping existing records valid without data rewrite.
+- `GardenBackupSerializer` and `BackupRecordParsers` preserve `ActivityDetail.Intervention` and `Harvest.preservationMethod`.
+
+**Related documents**
+docs/V1_DATABASE_SCHEMA.md §25, §38
+docs/vocabularies/ACTIVITY_VOCABULARIES.md §3.8
+docs/DECISION_LOG.md DEC-048, DEC-049
+
+**Supersedes**
+The `intervention_type` deferral in DEC-049 (item 1); item 2 of DEC-049 remains in effect.
+
+---
+
+**DEC-056 — Dynamic derivation of PersonalFinding records and Decision History visibility**
+Date: December 2026
+Status: Accepted
+Area: Architecture / Recommendations & History
+
+**Decision**
+`PersonalFinding` summaries (V1_DATABASE_SCHEMA §51) are derived reactively and deterministically in-memory by `PersonalFindingsEngine` / `ObserveGardenFindings` from authoritative garden records (harvests, harvest losses, plantings, soil pH measurements, problems, experiments/links, recommendations, and user decisions), rather than persisted in a separate database table. Historical `Recommendation` snapshots (`Recommendation`, `RecommendationFactor`, `RecommendationEvidence`, and linked `UserDecision`s) are hydrated on demand via `ObserveRecommendationHistory`.
+
+**Rationale**
+Underlying garden, experiment, and decision records remain the single source of truth; deriving `PersonalFinding` dynamically avoids stale caches, migration churn, or drift when historical records are edited or archived, while every surfaced finding remains strictly anchored by non-empty `supportingRecords` provenance.
+
+**Consequences**
+- Zero Room schema changes or DAO migrations are required for decision/recommendation history and personal findings visibility.
+- `DecisionHistoryScreen`, `UnifiedHistoryScreen`, `PlanDetailScreen`, and `RecommendationDetailSheet` share the same immutable snapshot and personal-findings streams with zero fabricated patterns when a garden has no recorded history.
+
+**Related documents**
+docs/V1_DATABASE_SCHEMA.md §42–51
+docs/V1_SCREEN_SPECIFICATION.md §23–32
+docs/DECISION_LOG.md DEC-007, DEC-011, DEC-012
+
+**Supersedes**
+No earlier decision.
+
+---
+
+**DEC-057 — Evidence & Citation Sources library, cross-entity citation linking, and resolved recommendation evidence**
+Date: December 2026
+Status: Accepted
+Area: Data / Knowledge & Evidence
+
+**Decision**
+The existing `source`, `plant_source`, `measurement.source_id`, `recommendation_evidence`, and `experiment` schema (Room v31) is surfaced and edited end-to-end without schema changes via:
+- `UpdateSource` and `ObserveSourceUsages` (`SourceUsageRepositoryImpl`), aggregating reverse citations (`plant_source`, `plant_relationship`, `plant_problem_relationship`, `measurement`, `recommendation_evidence`, and `experiment`) for any `Source`.
+- Dedicated `SourcesScreen` (`Routes.SOURCES_PATTERN`) with search, `SourceType` and `SourceStatus` filters, `SourceEditorDialog` (creation/editing), and `SourceDetailSheet` (status curation and clickable usage backlinks to Plant Detail, Space Detail, Decision History, and Experiments).
+- Reusable `SourceCitationPickerRow`, `SourcePickerDialog`, and `SourceStatusPill` components linking citations across `PlantDetailScreen`, `PlantEditorScreen`, `RecordSoilScreen`, `EditLogDialog`, `SoilOverviewScreen`, and `UnifiedHistoryScreen`.
+- `ObserveRecommendationHistory` and `RecommendationSnapshotDialog` hydrating `RecommendationEvidence` items against `SourceRepository` (`ResolvedRecommendationEvidence`) with clickable navigation to `SourcesScreen` when `sourceType == SOURCE`.
+
+**Rationale**
+Reusing the existing Room v31 tables and foreign keys preserves full backward compatibility with seed content, migrations, and garden/plant-pack JSON export (`DEC-017`, `DEC-018`) while giving gardeners transparent provenance (`VERIFIED`, `PARTIALLY_VERIFIED`, `UNVERIFIED`, `DISPUTED`, `OUTDATED`) and bidirectional navigation between advice/records and their supporting sources (`DEC-011`, `DEC-012`).
+
+**Consequences**
+- Zero Room schema version bump or migration required; `GARDEN_DATABASE_VERSION` remains 31.
+- Unresolved external or missing source IDs fall back gracefully to raw titles/IDs without blocking recommendation or measurement rendering.
+- `SourceEditorDialog` and `SourceDetailSheet` use `DialogProperties(usePlatformDefaultWidth = false)` with bounded scrollable height (`520.dp`) and `fillMaxWidth` `FlowRow`s to prevent intrinsic-measurement oscillation inside Material 3 `AlertDialog`.
+
+**Related documents**
+docs/V1_DATABASE_SCHEMA.md §21, §24, §31, §44, §46
+docs/V1_SCREEN_SPECIFICATION.md §15–20, §23–32
+docs/DECISION_LOG.md DEC-011, DEC-012, DEC-017, DEC-056
+
+**Supersedes**
+No earlier decision.
+
+---
+
+**DEC-058 — Offline-first background reminders via WorkManager and DataStore preferences**
+Date: December 2026
+Status: Accepted
+Area: Architecture / Background Tasks & Notifications
+
+**Decision**
+Background garden reminders run strictly offline via WorkManager (`GardenReminderWorker`, `@HiltWorker`) coordinated by `WorkManagerReminderScheduler` and `RunReminderCheckUseCase`, with device-local configuration stored in Jetpack DataStore (`DisplayPreferences`, excluded from Garden JSON export per `DEC-042`):
+- Opt-in toggle (`remindersEnabled`, default `false`), cadence (`ReminderFrequency`: `DAILY`, `EVERY_THREE_DAYS`, `WEEKLY`), quiet hours (`quietHoursEnabled`, `quietHoursStartHour`, `quietHoursEndHour` supporting midnight wraparound in the garden's timezone), per-category reminder filters (`disabledReminderCategories`), cooldown tracking (`lastReminderSentAtMillis`), and deduplication (`notifiedItemSignatures`).
+- Anti-fatigue candidate scoring (`EvaluateReminderCandidates`) reuses `RefreshInboxItems` rules, honours existing inbox item/category/space mutes, caps notifications per run at 3 with a grouped summary notification (`ReminderChannels`), and deep-links tapped notifications via `ReminderNotificationIntents` -> `MainActivity` -> `MyTuinNavHost`.
+- Android 13+ `POST_NOTIFICATIONS` permission is requested contextually only when the user opts in inside `GardenPreferencesScreen`, with zero `INTERNET`, `SCHEDULE_EXACT_ALARM`, or foreground-service permissions.
+
+**Rationale**
+Scheduling periodic WorkManager jobs (`PeriodicWorkRequestBuilder`) without exact alarms or network constraints honours `DEC-016` (strict offline-first) and Google Play policy while reusing the canonical Inbox rules and mutes so gardeners receive consistent, non-spammy notifications. Storing notification settings and delivery state in DataStore avoids Room schema churn and keeps device notification settings separate from portable garden data (`DEC-042`).
+
+**Consequences**
+- Zero Room schema version bump or migration required; `GARDEN_DATABASE_VERSION` remains 31.
+- `GardenPlannerApplication` implements `Configuration.Provider` with `HiltWorkerFactory` and disables default `WorkManagerInitializer` in `AndroidManifest.xml`.
+- `GardenPreferencesScreen` and `InboxScreen` expose reminder configuration, quiet-hours editing, on-demand check triggers, and OS notification settings shortcuts in English and Afrikaans.
+
+**Related documents**
+docs/DECISION_LOG.md DEC-016, DEC-042
+docs/V1_USER_EXPERIENCE.md
+
+**Supersedes**
+No earlier decision.
+
+

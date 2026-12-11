@@ -1,14 +1,19 @@
 package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
 import com.mytuin.gardenplanner.domain.recommendations.SpaceConditionSummary
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 
 data class GrowingSpacePlantItem(
@@ -28,6 +33,7 @@ enum class SpaceTimelineFilter {
 sealed interface SpaceTimelineEventKind {
     data class ActivityEvent(
         val type: ActivityType,
+        val detail: ActivityDetail = ActivityDetail.Plain,
     ) : SpaceTimelineEventKind
 
     data class ObservationEvent(
@@ -41,6 +47,8 @@ sealed interface SpaceTimelineEventKind {
 
     data class HarvestEvent(
         val formattedQuantity: String,
+        val sizeCategory: HarvestSizeCategory? = null,
+        val preservationMethod: PreservationMethod? = null,
     ) : SpaceTimelineEventKind
 
     data class HarvestLossEvent(
@@ -61,11 +69,13 @@ data class SpaceTimelineEvent(
 
 data class GrowingSpaceDetailUiState(
     val space: GrowingSpace? = null,
+    val area: Area? = null,
     val plants: List<GrowingSpacePlantItem> = emptyList(),
     val isLoading: Boolean = true,
     val loadError: Boolean = false,
     val finishedEvent: FinishedEvent? = null,
     val conditionSummary: SpaceConditionSummary? = null,
+    val bedCapacity: BedCapacitySummary? = null,
     val topMatches: List<PlantRecommendationEvaluation> = emptyList(),
     val timelineEvents: List<SpaceTimelineEvent> = emptyList(),
     val selectedTimelineFilter: SpaceTimelineFilter = SpaceTimelineFilter.ALL,

@@ -47,6 +47,7 @@ class PlantImportExportViewModel
             if (format == PlantImportFormat.JSON_PACK) "mytuin-plant-pack-template.json" else "mytuin-plants-template.csv"
 
         fun inspectUri(uri: String) {
+            if (_uiState.value.isBusy) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null, lastReport = null) }
                 try {
@@ -103,6 +104,7 @@ class PlantImportExportViewModel
 
         fun confirmImport() {
             val state = _uiState.value
+            if (state.isBusy) return
             val preview = state.preview ?: return
             if (!preview.isValid) return
             viewModelScope.launch {
@@ -121,6 +123,8 @@ class PlantImportExportViewModel
                     }
                 } catch (e: DomainError) {
                     handleFailure("Plant import failed", e, "Plant import failed.")
+                } catch (e: IllegalArgumentException) {
+                    handleFailure("Plant import failed", e, "Plant import failed.")
                 } catch (e: IllegalStateException) {
                     handleFailure("Plant import failed", e, "Plant import failed.")
                 }
@@ -131,6 +135,7 @@ class PlantImportExportViewModel
             uri: String,
             format: PlantImportFormat,
         ) {
+            if (_uiState.value.isBusy) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
                 try {
@@ -148,6 +153,8 @@ class PlantImportExportViewModel
                     handleFailure("Plant export failed", e, "Plant export failed.")
                 } catch (e: DomainError) {
                     handleFailure("Plant export failed", e, "Plant export failed.")
+                } catch (e: IllegalStateException) {
+                    handleFailure("Plant export failed", e, "Plant export failed.")
                 }
             }
         }
@@ -156,6 +163,7 @@ class PlantImportExportViewModel
             uri: String,
             format: PlantImportFormat,
         ) {
+            if (_uiState.value.isBusy) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
                 try {

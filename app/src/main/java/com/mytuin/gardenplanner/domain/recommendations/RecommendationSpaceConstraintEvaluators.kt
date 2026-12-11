@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
+import com.mytuin.gardenplanner.domain.garden.BedCapacityCalculator
+import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
@@ -59,9 +61,10 @@ internal object RecommendationSpaceConstraintEvaluators {
         resolvedTraits: ResolvedCultivarTraits?,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
+        capacitySummary: BedCapacitySummary? = null,
     ) {
         evaluateGrowingMethod(context, bundle, factors)
-        evaluateContainerAndSpacing(context, bundle, resolvedTraits, factors, conditions)
+        evaluateContainerAndSpacing(context, bundle, resolvedTraits, factors, conditions, capacitySummary)
         evaluateSupportStructure(context, bundle, factors, conditions)
         evaluatePollinationAndPerennial(context, bundle, factors, conditions)
     }
@@ -141,6 +144,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         resolvedTraits: ResolvedCultivarTraits?,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
+        capacitySummary: BedCapacitySummary?,
     ) {
         val isContainer = RecommendationSiteEvaluators.isContainerSpace(context.space.spaceType)
         val containerSuitable = resolvedTraits?.containerSuitable?.value ?: bundle.plant.containerSuitable
@@ -162,8 +166,8 @@ internal object RecommendationSpaceConstraintEvaluators {
             return
         }
         evaluateRootDepth(context, bundle, isContainer, factors, conditions)
-        evaluateContainerVolume(context, bundle, isContainer, factors)
-        evaluateSpacingAndOccupancy(context, bundle, resolvedTraits, factors, conditions)
+        evaluateContainerVolume(context, bundle, isContainer, factors, capacitySummary)
+        evaluateSpacingAndOccupancy(context, bundle, resolvedTraits, factors, conditions, capacitySummary)
     }
 
     private fun evaluateRootDepth(
@@ -206,9 +210,11 @@ internal object RecommendationSpaceConstraintEvaluators {
         bundle: PlantKnowledgeBundle,
         isContainer: Boolean,
         factors: MutableList<EvaluatedFactor>,
+        capacitySummary: BedCapacitySummary?,
     ) {
         if (!isContainer) return
-        val volumeM3 = context.space.volumeCubicMetres?.takeIf { it > 0.0 } ?: return
+        val dims = capacitySummary?.dimensions ?: BedCapacityCalculator.resolveDimensions(context.space)
+        val volumeM3 = dims.volumeCubicMetres?.takeIf { it > 0.0 } ?: return
         val containerSizeFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.CONTAINER_SIZE }
         val reqLitres = containerSizeFact?.let { toLitres(it.minValue ?: it.typicalValue, it.unit) } ?: return
         val spaceLitres = volumeM3 * LITRES_PER_CUBIC_METRE
@@ -234,64 +240,126 @@ internal object RecommendationSpaceConstraintEvaluators {
         resolvedTraits: ResolvedCultivarTraits?,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
+        capacitySummary: BedCapacitySummary?,
     ) {
-        val spacingCm =
-            resolvedTraits?.spacingCm?.value ?: resolvedTraits?.matureWidthCm?.value
-                ?: bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.SPACING }?.let {
-                    toCentimetres(it.typicalValue ?: it.minValue, it.unit)
-                }
+        val spacingCm = resolveSpacingCm(bundle, resolvedTraits)
         val spacingOverridden =
             resolvedTraits?.spacingCm?.isOverridden == true || resolvedTraits?.matureWidthCm?.isOverridden == true
+        val dims = capacitySummary?.dimensions ?: BedCapacityCalculator.resolveDimensions(context.space)
         if (spacingCm != null) {
-            val spaceMinDimCm = RecommendationSiteEvaluators.minSpaceDimensionCm(context.space)
-            val tight = spaceMinDimCm != null && spaceMinDimCm < spacingCm
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.SPACE,
-                    result = if (tight) RecommendationFactorResult.MARGINAL else RecommendationFactorResult.GOOD,
-                    confidence = if (tight) Confidence.MODERATE else Confidence.HIGH,
-                    weight = if (tight) WEIGHT_MEDIUM else WEIGHT_LOW,
-                    reasonType = if (tight) RecommendationReasonType.SPACE_CONSTRAINT else RecommendationReasonType.SPACE_AVAILABLE,
-                    shortSummary =
-                        if (tight) {
-                            "Tight width (${spaceMinDimCm.toInt()}cm vs ${spacingCm.toInt()}cm spacing)"
-                        } else {
-                            "Fits space (${spacingCm.toInt()}cm spacing)"
-                        },
-                    detailExplanation =
-                        if (tight) {
-                            "Narrow space may limit spread unless planted sparsely or pruned."
-                        } else {
-                            "Plant spacing aligns cleanly with ${context.space.name}."
-                        },
-                    ruleId = RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY,
-                    cultivarSpecific = spacingOverridden,
-                ),
-            )
+            addSpacingFactor(context, spacingCm, spacingOverridden, dims.minHorizontalCm, factors)
         }
-        evaluateBedOccupancy(context, spacingCm, factors, conditions)
+        evaluateBedOccupancy(context, bundle, resolvedTraits, spacingCm, factors, conditions, capacitySummary)
     }
 
+    private fun resolveSpacingCm(
+        bundle: PlantKnowledgeBundle,
+        resolvedTraits: ResolvedCultivarTraits?,
+    ): Double? =
+        resolvedTraits?.spacingCm?.value
+            ?: resolvedTraits?.matureWidthCm?.value
+            ?: bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.SPACING }?.let {
+                toCentimetres(it.typicalValue ?: it.minValue, it.unit)
+            }
+
+    private fun addSpacingFactor(
+        context: GardenContextInput,
+        spacingCm: Double,
+        spacingOverridden: Boolean,
+        resolvedMinDimCm: Double?,
+        factors: MutableList<EvaluatedFactor>,
+    ) {
+        val spaceMinDimCm = resolvedMinDimCm ?: RecommendationSiteEvaluators.minSpaceDimensionCm(context.space)
+        val tight = spaceMinDimCm != null && spaceMinDimCm < spacingCm
+        factors.add(
+            EvaluatedFactor(
+                dimension = SuitabilityDimension.SPACE,
+                result = if (tight) RecommendationFactorResult.MARGINAL else RecommendationFactorResult.GOOD,
+                confidence = if (tight) Confidence.MODERATE else Confidence.HIGH,
+                weight = if (tight) WEIGHT_MEDIUM else WEIGHT_LOW,
+                reasonType = if (tight) RecommendationReasonType.SPACE_CONSTRAINT else RecommendationReasonType.SPACE_AVAILABLE,
+                shortSummary =
+                    if (tight) {
+                        "Tight width (${spaceMinDimCm.toInt()}cm vs ${spacingCm.toInt()}cm spacing)"
+                    } else {
+                        "Fits space (${spacingCm.toInt()}cm spacing)"
+                    },
+                detailExplanation =
+                    if (tight) {
+                        "Narrow space may limit spread unless planted sparsely or pruned."
+                    } else {
+                        "Plant spacing aligns cleanly with ${context.space.name}."
+                    },
+                ruleId = RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY,
+                cultivarSpecific = spacingOverridden,
+            ),
+        )
+    }
+
+    @Suppress("LongParameterList")
     private fun evaluateBedOccupancy(
         context: GardenContextInput,
+        bundle: PlantKnowledgeBundle,
+        resolvedTraits: ResolvedCultivarTraits?,
         candidateSpacingCm: Double?,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
+        capacitySummary: BedCapacitySummary?,
     ) {
-        val totalArea = context.space.areaSquareMetres ?: return
-        if (totalArea <= 0.0) return
-        val activeInSpace =
+        val dims = capacitySummary?.dimensions ?: BedCapacityCalculator.resolveDimensions(context.space)
+        val totalArea = dims.areaSquareMetres?.takeIf { it > 0.0 } ?: return
+        val relevantInSpace =
             context.plantInstances.filter {
                 it.growingSpaceId == context.space.id && it.status == RecordStatus.ACTIVE && it.lifecycle !in PAST_LIFECYCLES
             }
-        if (activeInSpace.isEmpty()) return
+        if (relevantInSpace.isEmpty()) return
+
         val usedArea =
-            activeInSpace.sumOf { inst ->
-                footprintSqM(context.spacingCmByPlantId[inst.plantId]) * (inst.quantity ?: 1).coerceAtLeast(1)
-            }
-        val candArea = footprintSqM(candidateSpacingCm)
-        val projectedRatio = (usedArea + candArea) / totalArea
-        val usedPct = ((usedArea / totalArea) * CM_PER_METRE).toInt()
+            capacitySummary?.totalCommittedSqM
+                ?: relevantInSpace.sumOf { inst ->
+                    footprintSqM(context.spacingCmByPlantId[inst.plantId]) * (inst.quantity ?: 1).coerceAtLeast(1)
+                }
+        val candArea = resolveCandidateAreaSqM(bundle, resolvedTraits, candidateSpacingCm)
+        recordBedOccupancyOutcome(
+            spaceName = context.space.name,
+            activeCount = relevantInSpace.size,
+            projectedRatio = (usedArea + candArea) / totalArea,
+            usedPct = ((usedArea / totalArea) * CM_PER_METRE).toInt(),
+            factors = factors,
+            conditions = conditions,
+        )
+    }
+
+    private fun resolveCandidateAreaSqM(
+        bundle: PlantKnowledgeBundle,
+        resolvedTraits: ResolvedCultivarTraits?,
+        candidateSpacingCm: Double?,
+    ): Double {
+        val rowFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.ROW_SPACING }
+        val rowCm = rowFact?.let { toCentimetres(it.typicalValue ?: it.minValue, it.unit) }
+        val candSpec =
+            BedCapacityCalculator.resolveSpacingSpec(
+                plant = bundle.plant,
+                numericFacts = bundle.numericFacts,
+                cultivar = resolvedTraits?.cultivar,
+                cultivarOverride = resolvedTraits?.cultivar?.id?.let { bundle.cultivarOverrides[it] },
+            )
+        return if (candidateSpacingCm != null && candidateSpacingCm > 0.0 && rowCm == null) {
+            footprintSqM(candidateSpacingCm)
+        } else {
+            candSpec.footprintSqM
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun recordBedOccupancyOutcome(
+        spaceName: String,
+        activeCount: Int,
+        projectedRatio: Double,
+        usedPct: Int,
+        factors: MutableList<EvaluatedFactor>,
+        conditions: MutableList<ConditionRequirement>,
+    ) {
         if (projectedRatio > OVER_CAPACITY_RATIO) {
             factors.add(
                 EvaluatedFactor(
@@ -301,7 +369,7 @@ internal object RecommendationSpaceConstraintEvaluators {
                     weight = WEIGHT_MEDIUM,
                     reasonType = RecommendationReasonType.SPACE_CONSTRAINT,
                     shortSummary = "Bed is ~$usedPct% occupied; tight for additional planting",
-                    detailExplanation = "${activeInSpace.size} active planting(s) already occupy most of ${context.space.name}.",
+                    detailExplanation = "$activeCount active or planned planting(s) occupy most of $spaceName.",
                     ruleId = RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY,
                 ),
             )
@@ -321,7 +389,7 @@ internal object RecommendationSpaceConstraintEvaluators {
                     weight = WEIGHT_LOW,
                     reasonType = RecommendationReasonType.SPACE_AVAILABLE,
                     shortSummary = "Room available (~$usedPct% currently occupied)",
-                    detailExplanation = "${context.space.name} has room if spaced carefully around active plants.",
+                    detailExplanation = "$spaceName has room if spaced carefully around active plants.",
                     ruleId = RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY,
                 ),
             )

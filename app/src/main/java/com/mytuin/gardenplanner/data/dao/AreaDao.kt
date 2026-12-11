@@ -56,4 +56,38 @@ interface AreaDao {
         status: RecordStatus,
         updatedAt: Long,
     ): Int
+
+    @Query(
+        """
+        UPDATE area
+        SET name = :name,
+            area_type = :areaType,
+            description = :description,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateFields(
+        id: String,
+        name: String,
+        areaType: com.mytuin.gardenplanner.domain.vocabulary.AreaType,
+        description: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE area
+        SET geometry_type = :geometryType,
+            geometry_data = :geometryData,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateGeometry(
+        id: String,
+        geometryType: com.mytuin.gardenplanner.domain.vocabulary.GeometryType?,
+        geometryData: String?,
+        updatedAt: Long,
+    ): Int
 }

@@ -39,6 +39,7 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
 import com.mytuin.gardenplanner.domain.model.location.Country
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
@@ -425,8 +426,8 @@ private class LocationFormState(
             countryCode = countryCode.trim().ifBlank { null },
             region = region.trim().ifBlank { null },
             locality = locality.trim().ifBlank { null },
-            latitude = latitudeText.trim().toDoubleOrNull(),
-            longitude = longitudeText.trim().toDoubleOrNull(),
+            latitude = NumberInputParser.parseFiniteDouble(latitudeText),
+            longitude = NumberInputParser.parseFiniteDouble(longitudeText),
             timezone = timezone.trim().ifBlank { null },
             hemisphere = hemisphere,
         )
@@ -454,8 +455,8 @@ private val LocationFormStateSaver =
                         countryCode = it[0] as String,
                         region = it[1] as String,
                         locality = it[2] as String,
-                        latitude = (it[3] as String).toDoubleOrNull(),
-                        longitude = (it[4] as String).toDoubleOrNull(),
+                        latitude = NumberInputParser.parseFiniteDouble(it[3] as String),
+                        longitude = NumberInputParser.parseFiniteDouble(it[4] as String),
                         timezone = it[5] as String,
                         hemisphere = Hemisphere.fromId(it[6] as String) ?: Hemisphere.UNKNOWN,
                     ),
@@ -493,8 +494,8 @@ private fun validateLocation(
     latitudeText: String,
     longitudeText: String,
 ): LocationErrors {
-    val lat = latitudeText.trim().toDoubleOrNull()
-    val lon = longitudeText.trim().toDoubleOrNull()
+    val lat = NumberInputParser.parseFiniteDouble(latitudeText)
+    val lon = NumberInputParser.parseFiniteDouble(longitudeText)
     return LocationErrors(
         countryError = !isValidCountryCode(countryCode),
         latitudeError = latitudeText.isNotBlank() && (lat == null || lat !in LATITUDE_RANGE),

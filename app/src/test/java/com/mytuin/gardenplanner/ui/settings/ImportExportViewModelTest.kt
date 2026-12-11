@@ -47,12 +47,14 @@ import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -110,14 +112,20 @@ class ImportExportViewModelTest {
 
             val exportedJson = fileAccess.files["content://backup/complete.json"]
             assertNotNull(exportedJson)
-            assertTrue(vm.uiState.value.statusMessage?.contains("Complete backup exported") == true)
+            assertTrue(
+                vm.uiState.value.statusMessage
+                    ?.contains("Complete backup exported") == true,
+            )
             assertNull(vm.uiState.value.errorMessage)
 
             vm.toggleSection(BackupSection.PREFERENCES)
             assertFalse(vm.uiState.value.isCompleteBackup)
             vm.exportToUri("content://backup/selective.json")
             advanceUntilIdle()
-            assertTrue(vm.uiState.value.statusMessage?.contains("Selective export saved") == true)
+            assertTrue(
+                vm.uiState.value.statusMessage
+                    ?.contains("Selective export saved") == true,
+            )
 
             vm.selectComplete()
             assertTrue(vm.uiState.value.isCompleteBackup)
@@ -180,7 +188,8 @@ class ImportExportViewModelTest {
             )
             assertEquals(
                 MissingPlantAction.MAP_TO_EXISTING,
-                exporterVm.uiState.value.missingPlantResolutions["missing_custom"]?.action,
+                exporterVm.uiState.value.missingPlantResolutions["missing_custom"]
+                    ?.action,
             )
 
             exporterVm.confirmImport()
@@ -188,8 +197,11 @@ class ImportExportViewModelTest {
 
             assertNull(exporterVm.uiState.value.preview)
             assertNotNull(exporterVm.uiState.value.lastResult)
-            assertTrue(exporterVm.uiState.value.statusMessage?.contains("Imported") == true)
-            assertEquals(2, gardenRepo.observeAll().first().size)
+            assertTrue(
+                exporterVm.uiState.value.statusMessage
+                    ?.contains("Imported") == true,
+            )
+            assertEquals(2, gardenRepo.observeGardens(includeArchived = true).first().size)
         }
 
     @Test
@@ -214,6 +226,32 @@ class ImportExportViewModelTest {
             assertEquals("Simulated write error", vm.uiState.value.errorMessage)
 
             vm.clearPreview()
+            assertNull(vm.uiState.value.preview)
+        }
+
+    @Test
+    fun busy_guard_ignores_concurrent_export_and_inspect_calls() =
+        runTest(testDispatcher) {
+            seedGardenAndSpace()
+            val gate = CompletableDeferred<Unit>()
+            fileAccess.writeGate = gate
+            val vm = createViewModel()
+            advanceUntilIdle()
+
+            vm.exportToUri("content://backup/first.json")
+            runCurrent()
+            assertTrue(vm.uiState.value.isBusy)
+
+            // Re-entrant calls while busy should be ignored.
+            vm.exportToUri("content://backup/second.json")
+            vm.inspectUri("content://backup/first.json")
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isBusy)
+            assertTrue(fileAccess.files.containsKey("content://backup/first.json"))
+            assertFalse(fileAccess.files.containsKey("content://backup/second.json"))
             assertNull(vm.uiState.value.preview)
         }
 
@@ -388,6 +426,7 @@ class ImportExportViewModelTest {
         val files = linkedMapOf<String, String>()
         var failNextRead = false
         var failNextWrite = false
+        var writeGate: CompletableDeferred<Unit>? = null
 
         override suspend fun readText(uri: String): String {
             if (failNextRead) {
@@ -401,6 +440,7 @@ class ImportExportViewModelTest {
             uri: String,
             content: String,
         ) {
+            writeGate?.await()
             if (failNextWrite) {
                 failNextWrite = false
                 throw IOException("Simulated write error")

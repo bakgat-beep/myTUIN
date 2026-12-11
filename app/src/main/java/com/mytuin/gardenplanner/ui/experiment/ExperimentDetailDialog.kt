@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.experiment
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,10 +23,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
@@ -54,6 +56,7 @@ fun ExperimentDetailDialog(
     links: List<ExperimentLink>,
     candidates: List<ExperimentLinkCandidate>,
     isSaving: Boolean,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onSaveFindings: (setupNotes: String, observedResult: String, conclusion: String) -> Unit,
     onAddLink: (ExperimentLinkCandidate) -> Unit,
@@ -87,6 +90,13 @@ fun ExperimentDetailDialog(
                     onAddLink = onAddLink,
                     onRemoveLink = onRemoveLink,
                 )
+                errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -244,23 +254,30 @@ private fun ExperimentLinksChipsRow(
                         stringResource(experimentLinkTypeLabelRes(link.linkedType)),
                         link.linkedId,
                     )
-            InputChip(
-                selected = true,
-                onClick = {},
-                label = { Text(label) },
-                trailingIcon = {
-                    IconButton(
-                        onClick = { onRemoveLink(link.linkedType, link.linkedId) },
-                        modifier = Modifier.size(Spacing.l),
-                    ) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = Spacing.s),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    IconButton(onClick = { onRemoveLink(link.linkedType, link.linkedId) }) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = stringResource(R.string.experiments_unlink_cd),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(Spacing.m),
                         )
                     }
-                },
-            )
+                }
+            }
         }
     }
 }

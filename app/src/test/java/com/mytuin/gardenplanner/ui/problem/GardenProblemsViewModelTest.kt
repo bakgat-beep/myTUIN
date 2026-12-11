@@ -150,4 +150,39 @@ class GardenProblemsViewModelTest {
                     .isEmpty(),
             )
         }
+
+    @Test
+    fun setAreaScope_observes_and_creates_problems_for_area() =
+        runTest(testDispatcher) {
+            val repository = FakeProblemRepository()
+            val viewModel = buildViewModel(repository)
+            viewModel.setAreaScope("garden_1", "area_1")
+            advanceUntilIdle()
+
+            var succeeded = false
+            viewModel.reportProblem(
+                ReportProblemRequest(
+                    gardenId = "garden_1",
+                    growingSpaceId = null,
+                    plantInstanceId = null,
+                    name = "Drainage pooling",
+                    category = ProblemCategory.WATER_STRESS,
+                    severity = ProblemSeverity.MODERATE,
+                    status = ProblemStatus.CONFIRMED,
+                    notes = "After heavy rain",
+                    areaId = "area_1",
+                ),
+                onSuccess = { succeeded = true },
+            )
+            advanceUntilIdle()
+
+            assertTrue(succeeded)
+            assertEquals(1, viewModel.uiState.value.problems.size)
+            assertEquals(
+                "area_1",
+                viewModel.uiState.value.problems
+                    .single()
+                    .areaId,
+            )
+        }
 }

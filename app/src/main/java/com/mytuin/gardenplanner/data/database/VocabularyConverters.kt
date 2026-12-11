@@ -31,6 +31,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
 import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
@@ -244,6 +245,14 @@ class VocabularyConverters {
     fun idToSoilWorkMethod(id: String): SoilWorkMethod =
         SoilWorkMethod.fromId(id)
             ?: error("Unknown SoilWorkMethod id stored in database: '$id'")
+
+    @TypeConverter
+    fun interventionTypeToId(value: InterventionType): String = value.id
+
+    @TypeConverter
+    fun idToInterventionType(id: String): InterventionType =
+        InterventionType.fromId(id)
+            ?: error("Unknown InterventionType id stored in database: '$id'")
 
     @TypeConverter
     fun dataOriginToId(value: DataOrigin): String = value.id

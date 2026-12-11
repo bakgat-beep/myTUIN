@@ -23,6 +23,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
@@ -38,10 +39,12 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PollinationRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemPriority
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
@@ -74,6 +77,7 @@ data class PlantRelationshipDraft(
     val relatedPlantId: String,
     val relationshipType: PlantRelationshipType,
     val reason: String? = null,
+    val sourceId: String? = null,
 )
 
 data class PlantProblemLinkDraft(
@@ -83,6 +87,7 @@ data class PlantProblemLinkDraft(
     val relationshipType: PlantProblemRelationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
     val severity: ProblemSeverity = ProblemSeverity.MODERATE,
     val preventionNotes: String? = null,
+    val sourceId: String? = null,
 )
 
 data class PlantSourceDraft(
@@ -92,6 +97,9 @@ data class PlantSourceDraft(
     val sourceType: SourceType = SourceType.USER,
     val sourceRelationship: SourceRelationship = SourceRelationship.DIRECT,
     val url: String? = null,
+    val status: SourceStatus = SourceStatus.UNVERIFIED,
+    val geographicScope: GeographicScope? = null,
+    val notes: String? = null,
 )
 
 data class PlantDraft(
@@ -120,6 +128,8 @@ data class PlantDraft(
     val growthHabits: List<GrowthHabit> = emptyList(),
     val roles: List<PlantRole> = emptyList(),
     val foodProductionCategories: List<FoodProductionCategory> = emptyList(),
+    val propagationMethods: List<PropagationMethod> = emptyList(),
+    val preservationMethods: List<PreservationMethod> = emptyList(),
     val rotationGroupId: String? = null,
     val spacingCm: NumericRangeDraft? = null,
     val matureHeightCm: NumericRangeDraft? = null,
@@ -372,6 +382,16 @@ class SaveCustomPlant
             )
             writeRepository.replaceMultiValuesByKind(
                 plantId,
+                PlantMultiValueKind.PROPAGATION_METHOD,
+                draft.propagationMethods.distinct().map { PlantMultiValue.Propagation(plantId, it, notes = null) },
+            )
+            writeRepository.replaceMultiValuesByKind(
+                plantId,
+                PlantMultiValueKind.PRESERVATION_METHOD,
+                draft.preservationMethods.distinct().map { PlantMultiValue.Preservation(plantId, it, notes = null) },
+            )
+            writeRepository.replaceMultiValuesByKind(
+                plantId,
                 PlantMultiValueKind.WATER_REQUIREMENT,
                 listOfNotNull(draft.waterRequirement).map { PlantMultiValue.WaterRequirementLevel(plantId, it, notes = null) },
             )
@@ -514,7 +534,7 @@ class SaveCustomPlant
                             relationshipType = rel.relationshipType,
                             strength = null,
                             reason = rel.reason?.trim()?.takeIf { it.isNotEmpty() },
-                            sourceId = null,
+                            sourceId = rel.sourceId,
                             confidence = Confidence.MODERATE,
                             notes = null,
                         )
@@ -546,7 +566,7 @@ class SaveCustomPlant
                             growthStage = null,
                             severity = item.severity,
                             reason = null,
-                            sourceId = null,
+                            sourceId = item.sourceId,
                             confidence = Confidence.MODERATE,
                             notes = item.preventionNotes?.trim()?.takeIf { it.isNotEmpty() },
                         )
@@ -627,17 +647,17 @@ class SaveCustomPlant
                 Source(
                     id = sourceId,
                     sourceType = item.sourceType,
-                    status = SourceStatus.UNVERIFIED,
+                    status = item.status,
                     createdAt = now,
                     title = item.title.trim().takeIf { it.isNotEmpty() },
                     authorOrOrganisation = item.authorOrOrganisation?.trim()?.takeIf { it.isNotEmpty() },
                     publicationDate = null,
                     accessDate = null,
                     url = item.url?.trim()?.takeIf { it.isNotEmpty() },
-                    geographicScope = null,
+                    geographicScope = item.geographicScope,
                     hemisphere = null,
                     context = null,
-                    notes = null,
+                    notes = item.notes?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
             return sourceId

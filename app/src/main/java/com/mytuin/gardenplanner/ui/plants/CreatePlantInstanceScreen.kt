@@ -3,6 +3,8 @@ package com.mytuin.gardenplanner.ui.plants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +16,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -30,6 +37,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -44,12 +52,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
+import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
+import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
+import com.mytuin.gardenplanner.domain.garden.PlantSpacingSpec
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
+import com.mytuin.gardenplanner.ui.components.CapacityProgressBar
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
@@ -109,6 +125,7 @@ fun CreatePlantInstanceScreen(
                         onClearCoordinate = viewModel::onClearCoordinate,
                         onCustomNameChanged = viewModel::onCustomNameChanged,
                         onQuantityChanged = viewModel::onQuantityChanged,
+                        onUseRecommendedQuantity = viewModel::onUseRecommendedQuantity,
                         onIsPlantedChanged = viewModel::onIsPlantedChanged,
                         onDateChanged = viewModel::onDateChanged,
                         onStockChanged = viewModel::onStockChanged,
@@ -129,6 +146,7 @@ private data class CreatePlantFormCallbacks(
     val onClearCoordinate: () -> Unit,
     val onCustomNameChanged: (String) -> Unit,
     val onQuantityChanged: (String) -> Unit,
+    val onUseRecommendedQuantity: (Int) -> Unit,
     val onIsPlantedChanged: (Boolean) -> Unit,
     val onDateChanged: (LocalDate) -> Unit,
     val onStockChanged: (PlantingStockType) -> Unit,
@@ -156,18 +174,11 @@ private fun CreatePlantInstanceContent(
         if (uiState.cultivars.isNotEmpty()) {
             CultivarDropdownField(uiState = uiState, onCultivarSelected = callbacks.onCultivarSelected)
         }
-        GrowingSpaceDropdownField(uiState = uiState, onGrowingSpaceSelected = callbacks.onGrowingSpaceSelected)
-        if (selectedSpace != null && selectedSpace.geometry != null) {
-            BedLocationPickerCard(
-                space = selectedSpace,
-                existingPlantsInSpace = uiState.existingInstances.filter { it.growingSpaceId == selectedSpace.id },
-                coordX = uiState.coordX,
-                coordY = uiState.coordY,
-                onCoordinateSelected = callbacks.onCoordinateSelected,
-                onClearCoordinate = callbacks.onClearCoordinate,
-                unitSystem = uiState.unitSystem,
-            )
-        }
+        CreatePlantInstanceSpaceAndGuide(
+            uiState = uiState,
+            selectedSpace = selectedSpace,
+            callbacks = callbacks,
+        )
         PlantTimingSection(
             isPlanted = uiState.isPlanted,
             date = uiState.date,
@@ -191,6 +202,35 @@ private fun CreatePlantInstanceContent(
         )
         PlantStockSection(selectedStock = uiState.selectedStock, onStockChanged = callbacks.onStockChanged)
         PlantNotesAndSaveSection(uiState = uiState, callbacks = callbacks)
+    }
+}
+
+@Composable
+private fun CreatePlantInstanceSpaceAndGuide(
+    uiState: CreatePlantInstanceUiState,
+    selectedSpace: com.mytuin.gardenplanner.domain.model.garden.GrowingSpace?,
+    callbacks: CreatePlantFormCallbacks,
+) {
+    GrowingSpaceDropdownField(uiState = uiState, onGrowingSpaceSelected = callbacks.onGrowingSpaceSelected)
+    uiState.selectedPlantSpacingSpec?.let { spec ->
+        SpacingAndFitGuideCard(
+            spec = spec,
+            capacity = uiState.selectedSpaceCapacity,
+            fitEstimate = uiState.selectedCropFit,
+            unitSystem = uiState.unitSystem,
+            onUseRecommendedQuantity = callbacks.onUseRecommendedQuantity,
+        )
+    }
+    if (selectedSpace != null && selectedSpace.geometry != null) {
+        BedLocationPickerCard(
+            space = selectedSpace,
+            existingPlantsInSpace = uiState.existingInstances.filter { it.growingSpaceId == selectedSpace.id },
+            coordX = uiState.coordX,
+            coordY = uiState.coordY,
+            onCoordinateSelected = callbacks.onCoordinateSelected,
+            onClearCoordinate = callbacks.onClearCoordinate,
+            unitSystem = uiState.unitSystem,
+        )
     }
 }
 
@@ -426,6 +466,7 @@ private fun PlantDatePickerModal(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlantStockSection(
     selectedStock: PlantingStockType,
@@ -436,13 +477,205 @@ private fun PlantStockSection(
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
     )
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        listOf(PlantingStockType.SEEDLING, PlantingStockType.SEED, PlantingStockType.ESTABLISHED_PLANT).forEach { stock ->
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        PlantingStockType.entries.filter { it != PlantingStockType.UNKNOWN }.forEach { stock ->
             FilterChip(
                 selected = selectedStock == stock,
                 onClick = { onStockChanged(stock) },
                 label = { Text(stringResource(plantingStockTypeLabelRes(stock))) },
+                modifier = Modifier.testTag("create_plant_stock_${stock.id}"),
             )
         }
+    }
+}
+
+private const val PERCENT_SCALE_F = 100f
+private const val OVER_CAPACITY_PCT = 100.01
+
+@Composable
+private fun SpacingAndFitGuideCard(
+    spec: PlantSpacingSpec,
+    capacity: BedCapacitySummary?,
+    fitEstimate: CropFitEstimate?,
+    unitSystem: UnitSystem,
+    onUseRecommendedQuantity: (Int) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("create_plant_spacing_fit_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.GridView,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.create_plant_spacing_guide_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+
+            val spacingFormatted = UnitConverter.formatSpacingCm(spec.spacingCm, unitSystem)
+            val estSuffix =
+                if (spec.isEstimatedFallback) " (${stringResource(R.string.bed_capacity_estimated_spacing_short)})" else ""
+            val rowSuffix =
+                spec.rowSpacingCm
+                    ?.let { rowCm ->
+                        " · ${stringResource(R.string.create_plant_row_spacing_format, UnitConverter.formatSpacingCm(rowCm, unitSystem))}"
+                    }.orEmpty()
+            Text(
+                text = "${stringResource(R.string.create_plant_spacing_value_format, spacingFormatted)}$estSuffix$rowSuffix",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+            )
+
+            if (capacity != null && fitEstimate != null) {
+                SpacingFitBedMetrics(
+                    capacity = capacity,
+                    fitEstimate = fitEstimate,
+                    onUseRecommendedQuantity = onUseRecommendedQuantity,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpacingFitBedMetrics(
+    capacity: BedCapacitySummary,
+    fitEstimate: CropFitEstimate,
+    onUseRecommendedQuantity: (Int) -> Unit,
+) {
+    val bedArea = capacity.dimensions.areaSquareMetres
+    if (bedArea == null || bedArea <= 0.0) {
+        Text(
+            text = stringResource(R.string.create_plant_space_no_dimensions_hint, capacity.spaceName),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+
+    val activeFrac = ((capacity.activeUtilizationPercent ?: 0.0) / PERCENT_SCALE_F).toFloat()
+    val plannedFrac = ((capacity.plannedUtilizationPercent ?: 0.0) / PERCENT_SCALE_F).toFloat()
+    val candFrac = ((fitEstimate.selectedQuantityUsagePercent ?: 0.0) / PERCENT_SCALE_F).toFloat()
+    val projectedPct = fitEstimate.projectedTotalUtilizationPercent ?: 0.0
+    val isProjectedOver = projectedPct > OVER_CAPACITY_PCT || capacity.status == OccupancyStatus.OVERCROWDED
+    val remainingFit = fitEstimate.additionalFitRemaining ?: 0
+
+    CapacityProgressBar(
+        activeFraction = activeFrac,
+        plannedFraction = plannedFrac,
+        candidateFraction = candFrac,
+        isOvercrowded = isProjectedOver,
+        modifier = Modifier.testTag("create_plant_capacity_bar"),
+    )
+    SpacingFitSummaryLines(
+        spaceName = capacity.spaceName,
+        fitEstimate = fitEstimate,
+        remainingFit = remainingFit,
+        projectedPct = projectedPct,
+        isProjectedOver = isProjectedOver,
+    )
+    SpacingFitWarningAndAction(
+        fitEstimate = fitEstimate,
+        remainingFit = remainingFit,
+        onUseRecommendedQuantity = onUseRecommendedQuantity,
+    )
+}
+
+@Composable
+private fun SpacingFitSummaryLines(
+    spaceName: String,
+    fitEstimate: CropFitEstimate,
+    remainingFit: Int,
+    projectedPct: Double,
+    isProjectedOver: Boolean,
+) {
+    val maxFit = fitEstimate.maxInEmptyBed ?: 0
+    val grid = fitEstimate.gridLayout
+    val maxSummary =
+        when {
+            maxFit <= 0 -> stringResource(R.string.bed_capacity_fit_none)
+            grid != null -> stringResource(R.string.bed_capacity_fit_grid_format, maxFit, grid.rows, grid.plantsPerRow)
+            else -> stringResource(R.string.create_plant_max_fit_format, maxFit)
+        }
+    Text(
+        text = stringResource(R.string.create_plant_bed_capacity_line_format, spaceName, maxSummary),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    fitEstimate.hexFitInEmptyBed?.let { hexCount ->
+        Text(
+            text = stringResource(R.string.create_plant_staggered_fit_hint_format, hexCount),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val projectedPctInt = kotlin.math.round(projectedPct).toInt()
+    val remainingText =
+        if (remainingFit > 0) {
+            stringResource(R.string.create_plant_remaining_fit_format, remainingFit, projectedPctInt)
+        } else {
+            stringResource(R.string.create_plant_bed_full_format, projectedPctInt)
+        }
+    Text(
+        text = remainingText,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (isProjectedOver) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+private fun SpacingFitWarningAndAction(
+    fitEstimate: CropFitEstimate,
+    remainingFit: Int,
+    onUseRecommendedQuantity: (Int) -> Unit,
+) {
+    if (fitEstimate.selectedQuantityFits == false) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().testTag("create_plant_overcrowded_warning"),
+        ) {
+            Row(
+                modifier = Modifier.padding(Spacing.s),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.create_plant_exceeds_capacity_warning,
+                            fitEstimate.candidateQuantity,
+                            remainingFit,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
+
+    if (remainingFit > 0 && fitEstimate.candidateQuantity != remainingFit) {
+        AssistChip(
+            onClick = { onUseRecommendedQuantity(remainingFit) },
+            label = { Text(stringResource(R.string.create_plant_fill_remaining_action, remainingFit)) },
+            modifier = Modifier.testTag("create_plant_fill_remaining_chip"),
+        )
     }
 }

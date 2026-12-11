@@ -113,6 +113,7 @@ interface GrowingSpaceDao {
             diameter = :diameter,
             area = :area,
             volume = :volume,
+            area_id = :areaId,
             updated_at = :updatedAt
         WHERE id = :id
         """,
@@ -129,6 +130,7 @@ interface GrowingSpaceDao {
         diameter: Double?,
         area: Double?,
         volume: Double?,
+        areaId: String?,
         updatedAt: Long,
     ): Int
 }

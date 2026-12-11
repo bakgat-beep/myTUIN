@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
@@ -124,6 +125,23 @@ class GardenMapViewModel
                     initialValue = emptyList(),
                 )
 
+        val unplacedAreas: StateFlow<List<Area>> =
+            activeGardenFlow
+                .flatMapLatest { garden ->
+                    if (garden == null) {
+                        flowOf(emptyList())
+                    } else {
+                        observeAreasInGarden(garden.id).map { areas ->
+                            areas.filter { it.geometry == null }
+                        }
+                    }
+                }.catch { emit(emptyList()) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000),
+                    initialValue = emptyList(),
+                )
+
         private val baseFlow: Flow<GardenMapUiState> =
             activeGardenFlow
                 .flatMapLatest { garden ->
@@ -144,9 +162,14 @@ class GardenMapViewModel
                 )
 
         fun switchGarden(gardenId: String) {
+            _filterState.update { it.copy(selectedAreaId = null) }
             viewModelScope.launch {
                 setActiveGarden(gardenId)
             }
+        }
+
+        fun selectAreaFilter(areaId: String?) {
+            _filterState.update { it.copy(selectedAreaId = areaId) }
         }
 
         fun setShowAreas(show: Boolean) {
@@ -312,16 +335,28 @@ class GardenMapViewModel
                     problems = overlay.problems,
                     experiments = overlay.experiments,
                     experimentLinks = overlay.experimentLinks,
+                    zoneId = garden.resolvedZoneId(),
                 )
+            val effectiveFilters =
+                if (filters.selectedAreaId != null && base.areas.none { it.id == filters.selectedAreaId }) {
+                    filters.copy(selectedAreaId = null)
+                } else {
+                    filters
+                }
+            val spaceCountByAreaId =
+                base.spaces
+                    .mapNotNull { it.areaId }
+                    .groupingBy { it }
+                    .eachCount()
             val allShapes =
-                buildBaseShapes(base.areas, base.objects) +
-                    buildSpaceShapes(base.spaces, activeInstances, plantMap, filters.activeOverlay, overlayContext) +
-                    buildPlantShapes(base.spaces, activeInstances, plantMap, filters)
+                buildBaseShapes(base.areas, base.objects, spaceCountByAreaId) +
+                    buildSpaceShapes(base.spaces, activeInstances, plantMap, effectiveFilters.activeOverlay, overlayContext) +
+                    buildPlantShapes(base.spaces, activeInstances, plantMap, effectiveFilters)
 
             return when {
                 allShapes.isEmpty() -> GardenMapUiState.NoGeometries
                 else -> {
-                    val visibleShapes = allShapes.filter { filters.isShapeVisible(it) }
+                    val visibleShapes = allShapes.filter { effectiveFilters.isShapeVisible(it) }
                     if (visibleShapes.isEmpty()) {
                         GardenMapUiState.AllLayersHidden
                     } else {
@@ -333,7 +368,9 @@ class GardenMapViewModel
                             gardenId = garden.id,
                             growingSpaces = base.spaces,
                             unplacedSpaces = base.spaces.filter { it.geometry == null },
-                            overlayLegend = MapThematicOverlayEvaluator.legendFor(filters.activeOverlay),
+                            areas = base.areas,
+                            unplacedAreas = base.areas.filter { it.geometry == null },
+                            overlayLegend = MapThematicOverlayEvaluator.legendFor(effectiveFilters.activeOverlay),
                             gardens = gardenList,
                         )
                     }
@@ -344,12 +381,27 @@ class GardenMapViewModel
         private fun buildBaseShapes(
             areas: List<Area>,
             objects: List<SpatialObject>,
+            spaceCountByAreaId: Map<String, Int>,
         ): List<MapShape> =
-            areas.mapNotNull { area -> area.geometry?.let { MapShape(area.id, MapShapeKind.Area, it) } } +
+            areas.mapNotNull { area ->
+                area.geometry?.let { geom ->
+                    MapShape(
+                        id = area.id,
+                        kind =
+                            MapShapeKind.Area(
+                                name = area.name,
+                                areaType = area.areaType,
+                                description = area.description,
+                                spaceCount = spaceCountByAreaId[area.id] ?: 0,
+                            ),
+                        geometry = geom,
+                    )
+                }
+            } +
                 objects.map { obj ->
                     MapShape(
                         id = obj.id,
-                        kind = MapShapeKind.SpatialObject(obj.objectType, obj.name.orEmpty()),
+                        kind = MapShapeKind.SpatialObject(obj.objectType, obj.name.orEmpty(), areaId = obj.areaId),
                         geometry = obj.geometry,
                     )
                 }
@@ -387,6 +439,7 @@ class GardenMapViewModel
                             name = space.name,
                             thematicStyle = visual?.style,
                             overlayBadge = visual?.badge,
+                            areaId = space.areaId,
                         ),
                     geometry = geometry,
                 )
@@ -399,6 +452,7 @@ class GardenMapViewModel
             plantMap: Map<String, Plant>,
             filters: MapFilterState,
         ): List<MapShape> {
+            val spacesById = spaces.associateBy { it.id }
             val unpositionedBySpace =
                 activeInstances
                     .filter { instance ->
@@ -430,6 +484,7 @@ class GardenMapViewModel
                             isPlanned = isPlanned,
                             isHistorical = isHistorical,
                             growingSpaceId = instance.growingSpaceId,
+                            areaId = instance.growingSpaceId?.let { spacesById[it]?.areaId },
                             plantId = instance.plantId,
                             canonicalPlantName = plant?.canonicalName,
                             plantFamily = plant?.family,

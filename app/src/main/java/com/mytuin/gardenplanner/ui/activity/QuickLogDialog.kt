@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -48,7 +50,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
-import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
@@ -85,7 +86,11 @@ fun QuickLogSnackbarHost(
         if (visuals is QuickLogSnackbarVisuals) {
             val canView =
                 onViewSaved != null &&
-                    (visuals.savedResult.plantInstanceId != null || visuals.savedResult.spaceId != null)
+                    (
+                        visuals.savedResult.plantInstanceId != null ||
+                            visuals.savedResult.spaceId != null ||
+                            visuals.savedResult.areaId != null
+                    )
             Snackbar(
                 action = {
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -155,13 +160,14 @@ fun QuickLogDialog(
     initialSpaceId: String? = null,
     initialPlantInstanceId: String? = null,
     initialPlanId: String? = null,
+    initialAreaId: String? = null,
     onSaved: (QuickLogMode) -> Unit = {},
     onSavedResult: (QuickLogSavedResult, () -> Unit) -> Unit = { _, _ -> },
     viewModel: QuickLogViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(mode, initialSpaceId, initialPlantInstanceId, initialPlanId) {
-        if (initialSpaceId != null || initialPlantInstanceId != null || initialPlanId != null) {
-            viewModel.prefill(mode, initialSpaceId, initialPlantInstanceId, initialPlanId)
+    LaunchedEffect(mode, initialSpaceId, initialPlantInstanceId, initialPlanId, initialAreaId) {
+        if (hasAnyPrefill(initialSpaceId, initialPlantInstanceId, initialPlanId, initialAreaId)) {
+            viewModel.prefill(mode, initialSpaceId, initialPlantInstanceId, initialPlanId, initialAreaId)
         } else {
             viewModel.setMode(mode)
         }
@@ -171,6 +177,8 @@ fun QuickLogDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.padding(horizontal = Spacing.screenMargin),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(text = quickLogTitle(mode), style = MaterialTheme.typography.titleLarge) },
         text = { QuickLogBody(mode = mode, uiState = uiState, viewModel = viewModel, modifier = modifier) },
         confirmButton = {
@@ -199,6 +207,13 @@ fun QuickLogDialog(
         },
     )
 }
+
+private fun hasAnyPrefill(
+    spaceId: String?,
+    plantInstanceId: String?,
+    planId: String?,
+    areaId: String?,
+): Boolean = listOf(spaceId, plantInstanceId, planId, areaId).any { it != null }
 
 @Composable
 fun quickLogSavedMessage(mode: QuickLogMode): String =
@@ -246,20 +261,7 @@ private fun QuickLogBody(
         } else {
             QuantityAndUnitSection(mode = mode, uiState = uiState, viewModel = viewModel)
         }
-        if (mode == QuickLogMode.Harvest) {
-            HarvestSizeSection(
-                selectedSize = uiState.harvestSizeCategory,
-                onSelectSize = viewModel::setHarvestSizeCategory,
-            )
-        }
-        if (mode == QuickLogMode.HarvestLoss) {
-            HarvestLossDetailsSection(
-                selectedCause = uiState.lossCause,
-                selectedSeverity = uiState.lossSeverity,
-                onSelectCause = viewModel::setLossCause,
-                onSelectSeverity = viewModel::setLossSeverity,
-            )
-        }
+        QuickLogModeSpecificSections(mode = mode, uiState = uiState, viewModel = viewModel)
         OutlinedTextField(
             value = uiState.notes,
             onValueChange = viewModel::setNotes,
@@ -272,6 +274,58 @@ private fun QuickLogBody(
         resolvedError?.let { err ->
             Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun QuickLogModeSpecificSections(
+    mode: QuickLogMode,
+    uiState: QuickLogUiState,
+    viewModel: QuickLogViewModel,
+) {
+    val methodActivityType =
+        when (mode) {
+            QuickLogMode.Water -> ActivityType.WATERING
+            is QuickLogMode.GeneralActivity -> mode.activityType
+            else -> null
+        }
+    if (methodActivityType != null) {
+        ActivityMethodSelectorSection(
+            activityType = methodActivityType,
+            plantingMethod = uiState.plantingMethod,
+            wateringMethod = uiState.wateringMethod,
+            feedingMethod = uiState.feedingMethod,
+            pruningMethod = uiState.pruningMethod,
+            soilWorkMethod = uiState.soilWorkMethod,
+            interventionType = uiState.interventionType,
+            onSelectPlantingMethod = viewModel::setPlantingMethod,
+            onSelectWateringMethod = viewModel::setWateringMethod,
+            onSelectFeedingMethod = viewModel::setFeedingMethod,
+            onSelectPruningMethod = viewModel::setPruningMethod,
+            onSelectSoilWorkMethod = viewModel::setSoilWorkMethod,
+            onSelectInterventionType = viewModel::setInterventionType,
+            testTagPrefix = "quick_log_method",
+        )
+    }
+    if (mode == QuickLogMode.Harvest) {
+        HarvestSizeSelectorSection(
+            selectedSize = uiState.harvestSizeCategory,
+            onSelectSize = viewModel::setHarvestSizeCategory,
+            testTagPrefix = "quick_log_harvest_size",
+        )
+        HarvestPreservationSelectorSection(
+            selectedMethod = uiState.harvestPreservationMethod,
+            onSelectMethod = viewModel::setHarvestPreservationMethod,
+            testTagPrefix = "quick_log_harvest_preservation",
+        )
+    }
+    if (mode == QuickLogMode.HarvestLoss) {
+        HarvestLossDetailsSection(
+            selectedCause = uiState.lossCause,
+            selectedSeverity = uiState.lossSeverity,
+            onSelectCause = viewModel::setLossCause,
+            onSelectSeverity = viewModel::setLossSeverity,
+        )
     }
 }
 
@@ -591,37 +645,6 @@ private fun HarvestLossDetailsSection(
                 onClick = { onSelectSeverity(sev) },
                 label = { Text(stringResource(harvestLossSeverityLabelRes(sev))) },
                 modifier = Modifier.testTag("quick_log_loss_severity_${sev.id}"),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HarvestSizeSection(
-    selectedSize: HarvestSizeCategory?,
-    onSelectSize: (HarvestSizeCategory?) -> Unit,
-) {
-    val sizeLabels =
-        listOf(
-            HarvestSizeCategory.VERY_SMALL to R.string.harvest_size_very_small,
-            HarvestSizeCategory.SMALL to R.string.harvest_size_small,
-            HarvestSizeCategory.REGULAR to R.string.harvest_size_regular,
-            HarvestSizeCategory.LARGE to R.string.harvest_size_large,
-            HarvestSizeCategory.VERY_LARGE to R.string.harvest_size_very_large,
-        )
-    Text(text = stringResource(R.string.quick_log_harvest_size_label), style = MaterialTheme.typography.labelMedium)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-    ) {
-        sizeLabels.forEach { (category, labelRes) ->
-            FilterChip(
-                selected = selectedSize == category,
-                onClick = { onSelectSize(if (selectedSize == category) null else category) },
-                label = { Text(stringResource(labelRes)) },
-                modifier = Modifier.testTag("quick_log_harvest_size_${category.id}"),
             )
         }
     }

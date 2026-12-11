@@ -496,6 +496,10 @@ class PlantDetailViewModel
                     url = source.url,
                     typeEnum = source.sourceType,
                     relationshipEnum = link.sourceRelationship,
+                    status = source.status,
+                    publicationDate = source.publicationDate,
+                    geographicScope = source.geographicScope,
+                    notes = source.notes,
                 )
             }
 

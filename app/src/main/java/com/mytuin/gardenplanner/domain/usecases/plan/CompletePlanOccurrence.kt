@@ -10,6 +10,7 @@ import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.flow.firstOrNull
@@ -31,6 +32,7 @@ class CompletePlanOccurrence
         suspend operator fun invoke(
             planId: String,
             targets: List<PlanTarget>? = null,
+            zoneId: ZoneId = ZoneOffset.UTC,
         ): String? =
             transactionRunner.runInTransaction {
                 val now = clock.nowMillis()
@@ -43,7 +45,7 @@ class CompletePlanOccurrence
 
                 val baseStart =
                     plan.plannedStart?.date
-                        ?: Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC).toLocalDate()
+                        ?: Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
                 val nextStart = KnownDate(date = recurrence.nextDate(baseStart), time = plan.plannedStart?.time)
                 val nextEnd =
                     plan.plannedEnd?.let { end ->

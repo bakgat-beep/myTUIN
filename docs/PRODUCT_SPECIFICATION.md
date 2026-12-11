@@ -1,9 +1,9 @@
 # Garden Planner & Manager — Product Specification
 
 **Document:** `PRODUCT_SPECIFICATION.md`  
-**Version:** 1.0 consolidated baseline  
-**Status:** Pre-development baseline  
-**Date:** August 2026
+**Version:** 1.0 consolidated baseline (V1 app `0.1.0`, Room schema `30`)  
+**Status:** Active V1 product baseline  
+**Date:** December 2026
 
 ## 1. Product purpose
 

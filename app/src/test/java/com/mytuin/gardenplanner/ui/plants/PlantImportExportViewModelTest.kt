@@ -15,12 +15,14 @@ import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -111,14 +113,20 @@ class PlantImportExportViewModelTest {
             advanceUntilIdle()
             assertNull(viewModel.uiState.value.preview)
             assertNotNull(viewModel.uiState.value.lastReport)
-            assertTrue(viewModel.uiState.value.statusMessage?.contains("Processed") == true)
+            assertTrue(
+                viewModel.uiState.value.statusMessage
+                    ?.contains("Processed") == true,
+            )
 
             val allPlants = plantRepo.observePlants().first()
             assertTrue(allPlants.size > 1)
 
             viewModel.exportCustomPlants("content://out/custom.json", PlantImportFormat.JSON_PACK)
             advanceUntilIdle()
-            assertTrue(viewModel.uiState.value.statusMessage?.contains("Exported") == true)
+            assertTrue(
+                viewModel.uiState.value.statusMessage
+                    ?.contains("Exported") == true,
+            )
             assertTrue(fileAccess.files.getValue("content://out/custom.json").contains("mytuin_plant_pack"))
         }
 
@@ -183,6 +191,30 @@ class PlantImportExportViewModelTest {
             assertEquals("Simulated write failure", viewModel.uiState.value.errorMessage)
         }
 
+    @Test
+    fun busy_guard_ignores_concurrent_exports_and_inspections() =
+        runTest(testDispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fileAccess.writeGate = gate
+
+            viewModel.exportStarterTemplate("content://tpl/first.csv", PlantImportFormat.CSV_SPREADSHEET)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isBusy)
+
+            viewModel.exportStarterTemplate("content://tpl/second.csv", PlantImportFormat.CSV_SPREADSHEET)
+            viewModel.exportCustomPlants("content://out/custom.json", PlantImportFormat.JSON_PACK)
+            viewModel.inspectUri("content://tpl/first.csv")
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.isBusy)
+            assertTrue(fileAccess.files.containsKey("content://tpl/first.csv"))
+            assertFalse(fileAccess.files.containsKey("content://tpl/second.csv"))
+            assertFalse(fileAccess.files.containsKey("content://out/custom.json"))
+            assertNull(viewModel.uiState.value.preview)
+        }
+
     private fun samplePlant(
         id: String,
         name: String,
@@ -223,6 +255,7 @@ class PlantImportExportViewModelTest {
         val files = linkedMapOf<String, String>()
         var failNextRead = false
         var failNextWrite = false
+        var writeGate: CompletableDeferred<Unit>? = null
 
         override suspend fun readText(uri: String): String {
             if (failNextRead) {
@@ -236,6 +269,7 @@ class PlantImportExportViewModelTest {
             uri: String,
             content: String,
         ) {
+            writeGate?.await()
             if (failNextWrite) {
                 failNextWrite = false
                 throw IOException("Simulated write failure")

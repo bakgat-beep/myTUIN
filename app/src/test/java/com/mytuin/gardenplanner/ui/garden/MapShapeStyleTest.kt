@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -25,11 +26,13 @@ class MapShapeStyleTest {
     }
 
     @Test
-    fun `area style is separate from any growing space`() {
-        val areaStyle = MapShapeStyle.forKind(MapShapeKind.Area)
-        GrowingSpaceType.entries.forEach { type ->
-            val spaceStyle = MapShapeStyle.forKind(MapShapeKind.GrowingSpace(type))
-            assertNotEquals(areaStyle, spaceStyle)
+    fun `every area type style is separate from any growing space`() {
+        AreaType.entries.forEach { areaType ->
+            val areaStyle = MapShapeStyle.forKind(MapShapeKind.Area(areaType = areaType))
+            GrowingSpaceType.entries.forEach { type ->
+                val spaceStyle = MapShapeStyle.forKind(MapShapeKind.GrowingSpace(type))
+                assertNotEquals(areaStyle, spaceStyle)
+            }
         }
     }
 

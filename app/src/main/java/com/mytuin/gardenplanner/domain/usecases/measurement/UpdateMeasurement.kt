@@ -10,6 +10,8 @@ import com.mytuin.gardenplanner.domain.usecases.toIsoString
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 
 data class UpdateMeasurementInput(
@@ -25,6 +27,9 @@ data class UpdateMeasurementInput(
     val plantInstanceId: String?,
     val notes: String?,
     val correctionReason: String? = null,
+    val sourceId: String? = null,
+    val preserveExistingSourceId: Boolean = true,
+    val zoneId: ZoneId = ZoneOffset.UTC,
 )
 
 class UpdateMeasurement
@@ -43,6 +48,12 @@ class UpdateMeasurement
             val existing =
                 repository.getMeasurement(input.id)
                     ?: throw NotFoundError("Measurement", input.id)
+            val resolvedSourceId =
+                if (input.preserveExistingSourceId) {
+                    existing.sourceId
+                } else {
+                    input.sourceId
+                }
             val materialChanged =
                 existing.property != input.property ||
                     existing.value != input.value ||
@@ -63,6 +74,7 @@ class UpdateMeasurement
                     correctedAtMillis = clock.nowMillis(),
                     priorSummary = priorSummary,
                     reason = input.correctionReason,
+                    zoneId = input.zoneId,
                 )
             repository.update(
                 existing.copy(
@@ -75,6 +87,7 @@ class UpdateMeasurement
                     growingSpaceId = input.growingSpaceId,
                     spatialObjectId = input.spatialObjectId,
                     plantInstanceId = input.plantInstanceId,
+                    sourceId = resolvedSourceId,
                     notes = updatedNotes,
                 ),
             )

@@ -5,11 +5,13 @@ import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceFields
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
@@ -49,6 +51,7 @@ class EditGrowingSpaceViewModelTest {
                 EditGrowingSpaceViewModel(
                     savedStateHandle = handle,
                     observeGrowingSpace = ObserveGrowingSpace(repository),
+                    observeAreasInGarden = ObserveAreasInGarden(FakeAreaRepository()),
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
@@ -78,6 +81,7 @@ class EditGrowingSpaceViewModelTest {
                 EditGrowingSpaceViewModel(
                     savedStateHandle = handle,
                     observeGrowingSpace = ObserveGrowingSpace(repository),
+                    observeAreasInGarden = ObserveAreasInGarden(FakeAreaRepository()),
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),

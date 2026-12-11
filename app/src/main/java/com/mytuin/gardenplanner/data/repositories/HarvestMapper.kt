@@ -30,6 +30,7 @@ fun HarvestEntity.toDomain(): Harvest =
         plantInstanceId = plant_instance_id,
         growingSpaceId = growing_space_id,
         notes = notes,
+        preservationMethod = preservation_method,
     )
 
 fun Harvest.toEntity(): HarvestEntity =
@@ -43,6 +44,7 @@ fun Harvest.toEntity(): HarvestEntity =
         unit = unit,
         created_at = createdAt,
         size_category = sizeCategory,
+        preservation_method = preservationMethod,
         plant_instance_id = plantInstanceId,
         growing_space_id = growingSpaceId,
         notes = notes,

@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -304,5 +305,18 @@ class PlantPackAndCsvTransferTest {
             assertEquals(1, report.importedPlants)
             assertTrue(report.warnings.any { it.contains("cult_does_not_exist") })
             assertEquals(null, writeRepo.getCultivarOverride("cult_does_not_exist"))
+        }
+
+    @Test
+    fun `csv codec rejects Infinity in numeric columns`() =
+        runTest {
+            val badCsv =
+                """
+                row_type,canonical_name,spacing_cm
+                plant,Tomato,Infinity
+                """.trimIndent()
+            val result = PlantCsvCodec.parse(badCsv)
+            assertNull(result.pack)
+            assertTrue(result.issues.any { it.severity == IssueSeverity.ERROR && it.path.contains("spacing_cm") })
         }
 }

@@ -53,4 +53,10 @@ interface GardenPreferenceRepository {
         plantId: String,
         kind: GardenPlantPreferenceKind,
     )
+
+    suspend fun setPlantPreference(
+        gardenId: String,
+        plantId: String,
+        kind: GardenPlantPreferenceKind?,
+    )
 }

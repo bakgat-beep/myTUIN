@@ -54,9 +54,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.ui.components.PlantIcon
+import com.mytuin.gardenplanner.ui.components.labels.areaTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private const val MIN_SPACE_DIMENSION_M = 0.2
@@ -79,6 +82,7 @@ fun MapQuickToolsBar(
     onStartPlaceNewSpace: () -> Unit,
     onOpenUnplacedSheet: () -> Unit,
     modifier: Modifier = Modifier,
+    onStartPlaceNewArea: () -> Unit = {},
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
@@ -103,6 +107,13 @@ fun MapQuickToolsBar(
             testTag = "map_tool_new_bed",
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
             onClick = onStartPlaceNewSpace,
+        )
+        QuickToolChip(
+            label = stringResource(R.string.map_tool_new_area),
+            icon = Icons.Filled.AddLocationAlt,
+            testTag = "map_tool_new_area",
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+            onClick = onStartPlaceNewArea,
         )
         if (unplacedCount > 0) {
             QuickToolChip(
@@ -260,6 +271,10 @@ private fun toolModePromptText(toolMode: MapToolMode): String? =
             stringResource(R.string.map_mode_place_existing_space, toolMode.space.name)
         MapToolMode.PlaceNewSpace ->
             stringResource(R.string.map_mode_place_new_space)
+        is MapToolMode.PlaceArea ->
+            stringResource(R.string.map_mode_place_existing_area, toolMode.area.name)
+        MapToolMode.PlaceNewArea ->
+            stringResource(R.string.map_mode_place_new_area)
     }
 
 @Composable
@@ -300,6 +315,9 @@ fun SelectedShapeContextCard(
     onDeletePlant: (MapShape) -> Unit,
     modifier: Modifier = Modifier,
     onViewSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
+    onViewAreaDetail: (areaId: String) -> Unit = {},
+    isAreaFiltered: Boolean = false,
+    onToggleAreaFilter: (areaId: String) -> Unit = {},
 ) {
     when (val kind = shape.kind) {
         is MapShapeKind.GrowingSpace ->
@@ -325,7 +343,15 @@ fun SelectedShapeContextCard(
                 onViewDetail = onViewSpatialObjectDetail,
                 modifier = modifier,
             )
-        MapShapeKind.Area -> Unit
+        is MapShapeKind.Area ->
+            SelectedAreaCard(
+                shapeId = shape.id,
+                kind = kind,
+                isFiltered = isAreaFiltered,
+                onToggleFilter = onToggleAreaFilter,
+                onViewAreaDetail = onViewAreaDetail,
+                modifier = modifier,
+            )
     }
 }
 
@@ -483,6 +509,7 @@ private fun SelectedSpatialObjectCard(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnplacedSpacesSheet(
@@ -490,6 +517,8 @@ fun UnplacedSpacesSheet(
     onDismiss: () -> Unit,
     onSelectSpaceToPlace: (GrowingSpace) -> Unit,
     onAutoPlaceAll: () -> Unit,
+    unplacedAreas: List<Area> = emptyList(),
+    onSelectAreaToPlace: (Area) -> Unit = {},
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -509,23 +538,40 @@ fun UnplacedSpacesSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
-                onClick = {
-                    onAutoPlaceAll()
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth().testTag("map_unplaced_auto_place_all_button"),
-            ) {
-                Text(stringResource(R.string.map_unplaced_auto_place_all))
-            }
-            unplacedSpaces.forEach { space ->
-                UnplacedSpaceCard(
-                    space = space,
-                    onPlace = {
-                        onSelectSpaceToPlace(space)
+            if (unplacedSpaces.isNotEmpty()) {
+                Button(
+                    onClick = {
+                        onAutoPlaceAll()
                         onDismiss()
                     },
+                    modifier = Modifier.fillMaxWidth().testTag("map_unplaced_auto_place_all_button"),
+                ) {
+                    Text(stringResource(R.string.map_unplaced_auto_place_all))
+                }
+                unplacedSpaces.forEach { space ->
+                    UnplacedSpaceCard(
+                        space = space,
+                        onPlace = {
+                            onSelectSpaceToPlace(space)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+            if (unplacedAreas.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.map_unplaced_areas_header),
+                    style = MaterialTheme.typography.titleMedium,
                 )
+                unplacedAreas.forEach { area ->
+                    UnplacedAreaCard(
+                        area = area,
+                        onPlace = {
+                            onSelectAreaToPlace(area)
+                            onDismiss()
+                        },
+                    )
+                }
             }
         }
     }
@@ -750,12 +796,7 @@ private fun SpaceDimensionsFields(
 private fun parseDimensionOrDefault(
     raw: String,
     defaultValue: Double,
-): Double =
-    raw
-        .trim()
-        .replace(',', '.')
-        .toDoubleOrNull()
-        ?.takeIf { it > MIN_SPACE_DIMENSION_M } ?: defaultValue
+): Double = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it > MIN_SPACE_DIMENSION_M } ?: defaultValue
 
 @Composable
 fun OverlapShapePickerDialog(
@@ -830,7 +871,7 @@ private fun OverlapShapeLeadingIcon(kind: MapShapeKind) {
         is MapShapeKind.Plant -> PlantIcon(kind = kind.iconKind(), modifier = Modifier.size(20.dp))
         is MapShapeKind.GrowingSpace ->
             Icon(Icons.Filled.Yard, contentDescription = null, modifier = Modifier.size(20.dp))
-        is MapShapeKind.SpatialObject, MapShapeKind.Area ->
+        is MapShapeKind.SpatialObject, is MapShapeKind.Area ->
             Icon(Icons.Filled.AddLocationAlt, contentDescription = null, modifier = Modifier.size(20.dp))
     }
 }
@@ -915,6 +956,7 @@ fun MapThematicLegendCard(
 
 @Composable
 private fun MapThematicLegendItemsRow(items: List<MapOverlayLegendItem>) {
+    val fallbackSwatchColor = MaterialTheme.colorScheme.outline
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -928,7 +970,7 @@ private fun MapThematicLegendItemsRow(items: List<MapOverlayLegendItem>) {
                 Surface(
                     modifier = Modifier.size(10.dp),
                     shape = MaterialTheme.shapes.extraSmall,
-                    color = parseHexColorSafe(item.swatchHex),
+                    color = parseHexColorSafe(item.swatchHex, fallbackSwatchColor),
                 ) {}
                 Text(
                     text = stringResource(item.labelRes),
@@ -940,9 +982,12 @@ private fun MapThematicLegendItemsRow(items: List<MapOverlayLegendItem>) {
     }
 }
 
-private fun parseHexColorSafe(hex: String): androidx.compose.ui.graphics.Color {
+private fun parseHexColorSafe(
+    hex: String,
+    fallbackColor: androidx.compose.ui.graphics.Color,
+): androidx.compose.ui.graphics.Color {
     val cleaned = hex.removePrefix("#")
-    val rgb = cleaned.toLongOrNull(HEX_RADIX) ?: return androidx.compose.ui.graphics.Color.Gray
+    val rgb = cleaned.toLongOrNull(HEX_RADIX) ?: return fallbackColor
     return androidx.compose.ui.graphics
         .Color((OPAQUE_ALPHA_MASK or rgb).toInt())
 }
@@ -952,52 +997,17 @@ fun MapActiveFiltersStrip(
     filterState: MapFilterState,
     callbacks: MapLayersCallbacks,
     modifier: Modifier = Modifier,
+    areas: List<Area> = emptyList(),
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()).testTag("map_active_filters_strip"),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (filterState.activeOverlay != MapThematicOverlay.NONE) {
-            AssistChip(
-                onClick = { callbacks.onSelectOverlay(MapThematicOverlay.NONE) },
-                label = {
-                    Text(
-                        stringResource(
-                            R.string.map_overlay_chip_format,
-                            stringResource(overlayLabelRes(filterState.activeOverlay)),
-                        ),
-                    )
-                },
-                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
-                colors =
-                    AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                modifier = Modifier.testTag("map_active_overlay_chip"),
-            )
-        }
+        ActiveAreaAndOverlayFilterChips(filterState = filterState, areas = areas, callbacks = callbacks)
         ActiveLayerFilterChips(filterState = filterState, callbacks = callbacks)
         ActivePlantLifecycleFilterChips(filterState = filterState, callbacks = callbacks)
-        filterState.hiddenGrowingSpaceTypes.forEach { type ->
-            AssistChip(
-                onClick = { callbacks.onToggleGrowingSpaceType(type) },
-                label = { Text(stringResource(spaceTypeLabelRes(type))) },
-                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
-                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.testTag("map_active_filter_space_${type.id}"),
-            )
-        }
-        filterState.hiddenInfrastructureTypes.forEach { type ->
-            AssistChip(
-                onClick = { callbacks.onToggleInfrastructureType(type) },
-                label = { Text(stringResource(infrastructureTypeLabelRes(type))) },
-                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
-                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.testTag("map_active_filter_object_${type.id}"),
-            )
-        }
+        ActiveSubtypeFilterChips(filterState = filterState, callbacks = callbacks)
         AssistChip(
             onClick = callbacks.onReset,
             label = { Text(stringResource(R.string.map_filter_reset_chip)) },
@@ -1007,6 +1017,68 @@ fun MapActiveFiltersStrip(
                     labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ),
             modifier = Modifier.testTag("map_active_filter_reset"),
+        )
+    }
+}
+
+@Composable
+private fun ActiveAreaAndOverlayFilterChips(
+    filterState: MapFilterState,
+    areas: List<Area>,
+    callbacks: MapLayersCallbacks,
+) {
+    if (filterState.selectedAreaId != null) {
+        val areaName = areas.firstOrNull { it.id == filterState.selectedAreaId }?.name ?: stringResource(R.string.map_shape_kind_area)
+        AssistChip(
+            onClick = { callbacks.onSelectAreaFilter(null) },
+            label = { Text(stringResource(R.string.map_filter_area_chip_format, areaName)) },
+            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
+            colors =
+                AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+            modifier = Modifier.testTag("map_active_filter_area"),
+        )
+    }
+    if (filterState.activeOverlay != MapThematicOverlay.NONE) {
+        AssistChip(
+            onClick = { callbacks.onSelectOverlay(MapThematicOverlay.NONE) },
+            label = {
+                Text(stringResource(R.string.map_overlay_chip_format, stringResource(overlayLabelRes(filterState.activeOverlay))))
+            },
+            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
+            colors =
+                AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            modifier = Modifier.testTag("map_active_overlay_chip"),
+        )
+    }
+}
+
+@Composable
+private fun ActiveSubtypeFilterChips(
+    filterState: MapFilterState,
+    callbacks: MapLayersCallbacks,
+) {
+    filterState.hiddenGrowingSpaceTypes.forEach { type ->
+        AssistChip(
+            onClick = { callbacks.onToggleGrowingSpaceType(type) },
+            label = { Text(stringResource(spaceTypeLabelRes(type))) },
+            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.testTag("map_active_filter_space_${type.id}"),
+        )
+    }
+    filterState.hiddenInfrastructureTypes.forEach { type ->
+        AssistChip(
+            onClick = { callbacks.onToggleInfrastructureType(type) },
+            label = { Text(stringResource(infrastructureTypeLabelRes(type))) },
+            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.testTag("map_active_filter_object_${type.id}"),
         )
     }
 }
@@ -1090,7 +1162,7 @@ private fun resolveShapeTitle(kind: MapShapeKind): String =
         is MapShapeKind.GrowingSpace -> kind.name.ifBlank { stringResource(spaceTypeLabelRes(kind.type)) }
         is MapShapeKind.SpatialObject -> kind.name.ifBlank { stringResource(infrastructureTypeLabelRes(kind.type)) }
         is MapShapeKind.Plant -> kind.plantName.ifBlank { stringResource(R.string.map_shape_kind_plant) }
-        MapShapeKind.Area -> stringResource(R.string.map_shape_kind_area)
+        is MapShapeKind.Area -> kind.name.ifBlank { stringResource(areaTypeLabelRes(kind.areaType)) }
     }
 
 @Composable
@@ -1099,5 +1171,5 @@ private fun resolveShapeKindSubtitle(kind: MapShapeKind): String =
         is MapShapeKind.GrowingSpace -> stringResource(spaceTypeLabelRes(kind.type))
         is MapShapeKind.SpatialObject -> stringResource(infrastructureTypeLabelRes(kind.type))
         is MapShapeKind.Plant -> stringResource(R.string.map_shape_kind_plant)
-        MapShapeKind.Area -> stringResource(R.string.map_shape_kind_area)
+        is MapShapeKind.Area -> stringResource(areaTypeLabelRes(kind.areaType))
     }

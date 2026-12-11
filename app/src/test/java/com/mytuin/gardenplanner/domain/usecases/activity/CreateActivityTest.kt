@@ -4,6 +4,7 @@ import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.NewActivity
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
@@ -155,6 +156,23 @@ class CreateActivityTest {
         }
 
     @Test
+    fun invoke_preserves_intervention_detail() =
+        runBlocking {
+            createActivity(
+                minimalInput().copy(
+                    activityType = ActivityType.INTERVENTION,
+                    detail = ActivityDetail.Intervention(InterventionType.PEST_CONTROL),
+                ),
+            )
+            val activity = repository.snapshot().first()
+
+            assertEquals(
+                ActivityDetail.Intervention(InterventionType.PEST_CONTROL),
+                activity.detail,
+            )
+        }
+
+    @Test
     fun invoke_defaults_detail_to_plain() =
         runBlocking {
             createActivity(minimalInput())
@@ -172,6 +190,7 @@ class CreateActivityTest {
                         ActivityType.FEEDING -> ActivityDetail.Feeding(null)
                         ActivityType.PRUNING -> ActivityDetail.Pruning(null)
                         ActivityType.SOIL_WORK -> ActivityDetail.SoilWork(null)
+                        ActivityType.INTERVENTION -> ActivityDetail.Intervention(null)
                         else -> ActivityDetail.Plain
                     }
                 createActivity(minimalInput().copy(activityType = type, detail = detail))

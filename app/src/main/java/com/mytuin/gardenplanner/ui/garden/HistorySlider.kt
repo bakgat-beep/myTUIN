@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 private val SLIDER_SURFACE_ELEVATION = 2.dp
@@ -39,11 +40,12 @@ fun HistorySlider(
     onJumpToNow: () -> Unit,
     modifier: Modifier = Modifier,
     yearMilestones: List<Pair<Int, Long>> = emptyList(),
+    zoneId: ZoneId = ZoneOffset.UTC,
 ) {
     val range = (maxTime - minTime).coerceAtLeast(1L)
     val fraction = ((currentTime - minTime).toDouble() / range.toDouble()).coerceIn(0.0, 1.0).toFloat()
-    val label = HistoryDateFormat.format(currentTime, minTime, maxTime)
-    val currentYear = Instant.ofEpochMilli(currentTime).atZone(ZoneOffset.UTC).year
+    val label = HistoryDateFormat.format(currentTime, minTime, maxTime, zone = zoneId)
+    val currentYear = Instant.ofEpochMilli(currentTime).atZone(zoneId).year
 
     Surface(
         modifier = modifier,

@@ -79,13 +79,17 @@ private const val LABEL_CULL_MARGIN_PX = 160f
 private const val DASH_ON_PX = 12f
 private const val DASH_OFF_PX = 8f
 private const val SCALE_BADGE_ALPHA = 0.88f
+private const val GRID_MINOR_ALPHA = 0.55f
 
-private val CANVAS_BG_COLOR = Color(0xFFF4F1EA)
-private val GRID_MINOR_COLOR = Color(0xFFDFDBD0)
-private val GRID_MAJOR_COLOR = Color(0xFFCEC8BA)
-private val SELECTION_COLOR = Color(0xFF2E7D32)
-private val DRAW_PREVIEW_COLOR = Color(0xFF1B5E20)
-private val POINT_RING_COLOR = Color(0xFFFAF9F5)
+@Immutable
+private data class FallbackCanvasPalette(
+    val background: Color,
+    val gridMinor: Color,
+    val gridMajor: Color,
+    val selection: Color,
+    val drawPreview: Color,
+    val pointRing: Color,
+)
 
 /**
  * Interactive editor bindings passed through [GardenShapesCanvas] when
@@ -203,14 +207,14 @@ fun ComposeFallbackMapCanvas(
     val latestOnShapeTap by rememberUpdatedState(onShapeTap)
 
     val drawMetrics = rememberDrawMetrics(density.density)
-
+    val palette = fallbackCanvasPalette()
     val styledShapes = remember(shapes) { prepareStyledShapes(shapes) }
 
     Box(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(CANVAS_BG_COLOR)
+                .background(palette.background)
                 .clipToBounds()
                 .testTag("garden_map_fallback_canvas")
                 .onSizeChanged { canvasSize = it }
@@ -234,10 +238,22 @@ fun ComposeFallbackMapCanvas(
             selectedShapeId = selectedShapeId,
             interaction = interaction,
             drawMetrics = drawMetrics,
+            palette = palette,
             onShapeTap = onShapeTap,
         )
     }
 }
+
+@Composable
+private fun fallbackCanvasPalette(): FallbackCanvasPalette =
+    FallbackCanvasPalette(
+        background = MaterialTheme.colorScheme.surface,
+        gridMinor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = GRID_MINOR_ALPHA),
+        gridMajor = MaterialTheme.colorScheme.outlineVariant,
+        selection = MaterialTheme.colorScheme.primary,
+        drawPreview = MaterialTheme.colorScheme.onPrimaryContainer,
+        pointRing = MaterialTheme.colorScheme.surfaceContainerLowest,
+    )
 
 private class FallbackCameraState(
     private val cameraSessionKey: String?,
@@ -329,6 +345,7 @@ private fun androidx.compose.foundation.layout.BoxScope.FallbackMapContent(
     selectedShapeId: String?,
     interaction: FallbackMapInteraction?,
     drawMetrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
     onShapeTap: ((String) -> Unit)?,
 ) {
     FallbackVectorCanvas(
@@ -337,6 +354,7 @@ private fun androidx.compose.foundation.layout.BoxScope.FallbackMapContent(
         selectedShape = selectedShape,
         interaction = interaction,
         drawMetrics = drawMetrics,
+        palette = palette,
     )
     FallbackShapeLabels(
         projectionProvider = projectionProvider,
@@ -427,6 +445,7 @@ private fun prepareStyledShapes(shapes: List<MapShape>): List<StyledFallbackShap
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun FallbackVectorCanvas(
     projectionProvider: () -> ComposeMapProjection,
@@ -434,6 +453,7 @@ private fun FallbackVectorCanvas(
     selectedShape: MapShape?,
     interaction: FallbackMapInteraction?,
     drawMetrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
 ) {
     val controller = interaction?.controller
     val drawMode = interaction?.drawMode ?: MapEditMode.SELECT
@@ -449,9 +469,9 @@ private fun FallbackVectorCanvas(
             } else {
                 null
             }
-        drawMetricGrid(projection)
+        drawMetricGrid(projection, palette)
         styledShapes.forEach { styled ->
-            drawStyledShape(styled, projection, drawMetrics, reusablePath)
+            drawStyledShape(styled, projection, drawMetrics, palette, reusablePath)
         }
         val selectionGeometry = dragPreviewGeom ?: selectedShape?.geometry
         if (selectionGeometry != null) {
@@ -461,11 +481,12 @@ private fun FallbackVectorCanvas(
                 isDragging = controller?.isDragging == true,
                 projection = projection,
                 metrics = drawMetrics,
+                palette = palette,
                 path = reusablePath,
             )
         }
         if (drawVertices.isNotEmpty()) {
-            drawDrawModePreview(drawVertices, projection, drawMetrics, reusablePath)
+            drawDrawModePreview(drawVertices, projection, drawMetrics, palette, reusablePath)
         }
     }
 }
@@ -574,7 +595,10 @@ private fun MetricScalePill(modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.drawMetricGrid(projection: ComposeMapProjection) {
+private fun DrawScope.drawMetricGrid(
+    projection: ComposeMapProjection,
+    palette: FallbackCanvasPalette,
+) {
     val bounds = projection.visibleBoundsMetres()
     val startX = floor(bounds.minX).toInt()
     val endX = ceil(bounds.maxX).toInt()
@@ -585,7 +609,7 @@ private fun DrawScope.drawMetricGrid(projection: ComposeMapProjection) {
         val isMajor = x % MAJOR_GRID_STEP_METRES == 0
         val screenX = projection.toScreen(Coordinate(x.toDouble(), 0.0)).x
         drawLine(
-            color = if (isMajor) GRID_MAJOR_COLOR else GRID_MINOR_COLOR,
+            color = if (isMajor) palette.gridMajor else palette.gridMinor,
             start = Offset(screenX, 0f),
             end = Offset(screenX, size.height),
             strokeWidth = if (isMajor) GRID_MAJOR_STROKE_PX else GRID_MINOR_STROKE_PX,
@@ -595,7 +619,7 @@ private fun DrawScope.drawMetricGrid(projection: ComposeMapProjection) {
         val isMajor = y % MAJOR_GRID_STEP_METRES == 0
         val screenY = projection.toScreen(Coordinate(0.0, y.toDouble())).y
         drawLine(
-            color = if (isMajor) GRID_MAJOR_COLOR else GRID_MINOR_COLOR,
+            color = if (isMajor) palette.gridMajor else palette.gridMinor,
             start = Offset(0f, screenY),
             end = Offset(size.width, screenY),
             strokeWidth = if (isMajor) GRID_MAJOR_STROKE_PX else GRID_MINOR_STROKE_PX,
@@ -607,13 +631,14 @@ private fun DrawScope.drawStyledShape(
     styled: StyledFallbackShape,
     projection: ComposeMapProjection,
     metrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
     path: Path,
 ) {
     val strokePx = styled.strokeWidthDp * metrics.density
     when (val geom = styled.shape.geometry) {
         is Geometry.Polygon -> drawPolygonShape(geom.ring, styled.fillColor, styled.strokeColor, strokePx, projection, path)
         is Geometry.LineString -> drawLineShape(geom.vertices, styled.strokeColor, strokePx, projection, path)
-        is Geometry.Point -> drawPointShape(geom.at, styled.shape.kind, styled.strokeColor, projection, metrics)
+        is Geometry.Point -> drawPointShape(geom.at, styled.shape.kind, styled.strokeColor, projection, metrics, palette)
     }
 }
 
@@ -665,12 +690,14 @@ private fun DrawScope.drawLineShape(
     )
 }
 
+@Suppress("LongParameterList")
 private fun DrawScope.drawPointShape(
     at: Coordinate,
     kind: MapShapeKind,
     strokeColor: Color,
     projection: ComposeMapProjection,
     metrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
 ) {
     val center = projection.toScreen(at)
     if (kind is MapShapeKind.Plant) {
@@ -684,7 +711,7 @@ private fun DrawScope.drawPointShape(
     }
     drawCircle(color = strokeColor, radius = metrics.otherPointRadiusPx, center = center)
     drawCircle(
-        color = POINT_RING_COLOR,
+        color = palette.pointRing,
         radius = metrics.otherPointRadiusPx,
         center = center,
         style = Stroke(width = metrics.pointOutlinePx),
@@ -698,18 +725,19 @@ private fun DrawScope.drawSelectionHighlight(
     isDragging: Boolean,
     projection: ComposeMapProjection,
     metrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
     path: Path,
 ) {
     when (geometry) {
         is Geometry.Polygon -> {
-            drawPolygonShape(geometry.ring, Color.Transparent, SELECTION_COLOR, metrics.selectionStrokePx, projection, path)
+            drawPolygonShape(geometry.ring, Color.Transparent, palette.selection, metrics.selectionStrokePx, projection, path)
             if (drawMode == MapEditMode.SELECT && !isDragging) {
                 val uniqueCount = (geometry.ring.size - 1).coerceAtLeast(0)
                 geometry.ring.take(uniqueCount).forEach { vertex ->
                     val center = projection.toScreen(vertex)
-                    drawCircle(color = Color.White, radius = metrics.vertexRadiusPx, center = center)
+                    drawCircle(color = palette.pointRing, radius = metrics.vertexRadiusPx, center = center)
                     drawCircle(
-                        color = SELECTION_COLOR,
+                        color = palette.selection,
                         radius = metrics.vertexRadiusPx,
                         center = center,
                         style = Stroke(width = metrics.vertexBorderPx),
@@ -717,11 +745,11 @@ private fun DrawScope.drawSelectionHighlight(
                 }
             }
         }
-        is Geometry.LineString -> drawLineShape(geometry.vertices, SELECTION_COLOR, metrics.selectionStrokePx, projection, path)
+        is Geometry.LineString -> drawLineShape(geometry.vertices, palette.selection, metrics.selectionStrokePx, projection, path)
         is Geometry.Point -> {
             val center = projection.toScreen(geometry.at)
             drawCircle(
-                color = SELECTION_COLOR,
+                color = palette.selection,
                 radius = metrics.plantPointRadiusPx + metrics.vertexBorderPx,
                 center = center,
                 style = Stroke(width = metrics.selectionStrokePx),
@@ -734,6 +762,7 @@ private fun DrawScope.drawDrawModePreview(
     vertices: List<Coordinate>,
     projection: ComposeMapProjection,
     metrics: FallbackDrawMetrics,
+    palette: FallbackCanvasPalette,
     path: Path,
 ) {
     if (vertices.size >= 2) {
@@ -746,7 +775,7 @@ private fun DrawScope.drawDrawModePreview(
         }
         drawPath(
             path = path,
-            color = DRAW_PREVIEW_COLOR,
+            color = palette.drawPreview,
             style =
                 Stroke(
                     width = metrics.drawStrokePx,
@@ -756,9 +785,9 @@ private fun DrawScope.drawDrawModePreview(
     }
     vertices.forEach { vertex ->
         val center = projection.toScreen(vertex)
-        drawCircle(color = DRAW_PREVIEW_COLOR, radius = metrics.vertexRadiusPx, center = center)
+        drawCircle(color = palette.drawPreview, radius = metrics.vertexRadiusPx, center = center)
         drawCircle(
-            color = Color.White,
+            color = palette.pointRing,
             radius = metrics.vertexRadiusPx,
             center = center,
             style = Stroke(width = metrics.vertexBorderPx),
@@ -1023,7 +1052,18 @@ internal fun hitTestAllShapes(
             .filter { (_, d) -> d <= toleranceMetres }
             .sortedBy { (_, d) -> d }
             .map { (shape, _) -> shape.id }
-    return (plants + exactContainers + nearEdges).distinct()
+    val areas = shapes.filter { it.kind is MapShapeKind.Area }
+    val exactAreas =
+        areas
+            .filter { MapEditorGeometryOps.containsPoint(it.geometry, coord) }
+            .map { it.id }
+    val nearAreaEdges =
+        areas
+            .map { it to MapEditorGeometryOps.distanceToGeometry(it.geometry, coord) }
+            .filter { (_, d) -> d <= toleranceMetres }
+            .sortedBy { (_, d) -> d }
+            .map { (shape, _) -> shape.id }
+    return (plants + exactContainers + nearEdges + exactAreas + nearAreaEdges).distinct()
 }
 
 private fun findNearestVertexIndex(

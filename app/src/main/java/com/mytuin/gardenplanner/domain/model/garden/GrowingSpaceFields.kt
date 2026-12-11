@@ -23,4 +23,5 @@ data class GrowingSpaceFields(
     val areaSquareMetres: Double?,
     val volumeCubicMetres: Double?,
     val notes: String?,
+    val areaId: String? = null,
 )

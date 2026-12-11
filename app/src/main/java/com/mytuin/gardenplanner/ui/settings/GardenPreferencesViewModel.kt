@@ -3,13 +3,19 @@ package com.mytuin.gardenplanner.ui.settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Garden
-import com.mytuin.gardenplanner.domain.model.garden.GardenPlantPreference
 import com.mytuin.gardenplanner.domain.model.garden.GardenPreference
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
+import com.mytuin.gardenplanner.domain.reminders.ReminderNotifier
+import com.mytuin.gardenplanner.domain.reminders.ReminderRunOutcome
+import com.mytuin.gardenplanner.domain.reminders.ReminderScheduler
+import com.mytuin.gardenplanner.domain.reminders.RunReminderCheckUseCase
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GardenPreferenceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
@@ -17,6 +23,7 @@ import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPreferenceKey
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -32,6 +39,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LongParameterList", "TooManyFunctions")
 @HiltViewModel
 class GardenPreferencesViewModel
     @Inject
@@ -40,8 +48,16 @@ class GardenPreferencesViewModel
         private val plantRepository: PlantRepository,
         private val preferenceRepository: GardenPreferenceRepository,
         private val displayPreferencesRepository: DisplayPreferencesRepository,
+        private val reminderScheduler: ReminderScheduler,
+        private val reminderNotifier: ReminderNotifier,
+        private val runReminderCheck: RunReminderCheckUseCase,
     ) : ViewModel() {
-        private val _uiState = MutableStateFlow(GardenPreferencesUiState())
+        private val _uiState =
+            MutableStateFlow(
+                GardenPreferencesUiState(
+                    hasNotificationPermission = reminderNotifier.canPostNotifications(),
+                ),
+            )
         val uiState: StateFlow<GardenPreferencesUiState> = _uiState.asStateFlow()
 
         init {
@@ -71,6 +87,13 @@ class GardenPreferencesViewModel
                             themeMode = displayPrefs.themeMode,
                             unitSystem = displayPrefs.unitSystem,
                             includeExperimentalRules = displayPrefs.includeExperimentalRules,
+                            remindersEnabled = displayPrefs.remindersEnabled,
+                            reminderFrequency = displayPrefs.reminderFrequency,
+                            quietHoursEnabled = displayPrefs.quietHoursEnabled,
+                            quietHoursStartHour = displayPrefs.quietHoursStartHour,
+                            quietHoursEndHour = displayPrefs.quietHoursEndHour,
+                            disabledReminderCategories = displayPrefs.disabledReminderCategories,
+                            hasNotificationPermission = reminderNotifier.canPostNotifications(),
                             scalarPriorities = bundle.scalarPriorities,
                             plants = bundle.plants,
                             plantPreferences = bundle.plantPreferences,
@@ -124,16 +147,102 @@ class GardenPreferencesViewModel
             }
         }
 
+        fun refreshPermissionState() {
+            _uiState.update { it.copy(hasNotificationPermission = reminderNotifier.canPostNotifications()) }
+        }
+
+        fun setRemindersEnabled(enabled: Boolean) {
+            viewModelScope.launch {
+                displayPreferencesRepository.setRemindersEnabled(enabled)
+                reminderScheduler.syncSchedule(
+                    enabled = enabled,
+                    frequency = _uiState.value.reminderFrequency,
+                )
+                if (!enabled) {
+                    reminderNotifier.cancelAll()
+                }
+                _uiState.update {
+                    it.copy(hasNotificationPermission = reminderNotifier.canPostNotifications())
+                }
+            }
+        }
+
+        fun setReminderFrequency(frequency: ReminderFrequency) {
+            viewModelScope.launch {
+                displayPreferencesRepository.setReminderFrequency(frequency)
+                if (_uiState.value.remindersEnabled) {
+                    reminderScheduler.syncSchedule(enabled = true, frequency = frequency)
+                }
+            }
+        }
+
+        fun setQuietHours(
+            enabled: Boolean,
+            startHour: Int,
+            endHour: Int,
+        ) {
+            viewModelScope.launch {
+                displayPreferencesRepository.setQuietHours(enabled, startHour, endHour)
+            }
+        }
+
+        fun toggleReminderCategory(type: InboxItemType) {
+            viewModelScope.launch {
+                val current = _uiState.value.disabledReminderCategories
+                val updated = if (type.id in current) current - type.id else current + type.id
+                displayPreferencesRepository.setDisabledReminderCategories(updated)
+            }
+        }
+
+        fun checkRemindersNow() {
+            viewModelScope.launch {
+                try {
+                    val result = runReminderCheck()
+                    val (resId, arg) =
+                        when (result.outcome) {
+                            ReminderRunOutcome.DELIVERED -> R.string.preferences_reminders_status_sent to result.sentCount
+                            ReminderRunOutcome.SKIPPED_QUIET_HOURS -> R.string.preferences_reminders_status_quiet to null
+                            ReminderRunOutcome.SKIPPED_COOLDOWN -> R.string.preferences_reminders_status_cooldown to null
+                            ReminderRunOutcome.SKIPPED_NO_GARDEN -> R.string.preferences_reminders_status_no_garden to null
+                            ReminderRunOutcome.SKIPPED_NO_PERMISSION -> R.string.preferences_reminders_status_no_permission to null
+                            ReminderRunOutcome.SKIPPED_DISABLED -> R.string.preferences_reminders_status_no_candidates to null
+                            ReminderRunOutcome.SKIPPED_NO_CANDIDATES -> R.string.preferences_reminders_status_no_candidates to null
+                        }
+                    _uiState.update {
+                        it.copy(
+                            hasNotificationPermission = reminderNotifier.canPostNotifications(),
+                            statusMessageRes = resId,
+                            statusMessageArg = arg,
+                        )
+                    }
+                } catch (e: DomainError) {
+                    _uiState.update { it.copy(errorMessage = e.message) }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to run reminder check", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to check reminders.") }
+                }
+            }
+        }
+
         fun setPriority(
             key: GardenPreferenceKey,
             priority: GardenPriority?,
         ) {
             val gardenId = _uiState.value.garden?.id ?: return
             viewModelScope.launch {
-                if (priority == null) {
-                    preferenceRepository.clearPreference(gardenId, key)
-                } else {
-                    preferenceRepository.setPreference(GardenPreference(gardenId = gardenId, key = key, priority = priority))
+                try {
+                    if (priority == null) {
+                        preferenceRepository.clearPreference(gardenId, key)
+                    } else {
+                        preferenceRepository.setPreference(GardenPreference(gardenId = gardenId, key = key, priority = priority))
+                    }
+                } catch (e: DomainError) {
+                    _uiState.update { it.copy(errorMessage = e.message) }
+                } catch (e: IllegalArgumentException) {
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update preferences.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update priority preference", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to update preferences.") }
                 }
             }
         }
@@ -144,12 +253,25 @@ class GardenPreferencesViewModel
         ) {
             val gardenId = _uiState.value.garden?.id ?: return
             viewModelScope.launch {
-                preferenceRepository.removePlantPreference(gardenId, plantId, GardenPlantPreferenceKind.FAVOURITE)
-                preferenceRepository.removePlantPreference(gardenId, plantId, GardenPlantPreferenceKind.AVOID)
-                if (kind != null) {
-                    preferenceRepository.addPlantPreference(GardenPlantPreference(gardenId = gardenId, plantId = plantId, kind = kind))
+                try {
+                    preferenceRepository.setPlantPreference(gardenId, plantId, kind)
+                } catch (e: DomainError) {
+                    _uiState.update { it.copy(errorMessage = e.message) }
+                } catch (e: IllegalArgumentException) {
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update preferences.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update plant preference", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to update preferences.") }
                 }
             }
+        }
+
+        fun clearStatus() {
+            _uiState.update { it.copy(statusMessage = null, statusMessageRes = null, statusMessageArg = null) }
+        }
+
+        fun clearError() {
+            _uiState.update { it.copy(errorMessage = null) }
         }
 
         private data class GardenPrefBundle(

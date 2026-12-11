@@ -27,6 +27,7 @@ class GardenDatabaseMigrationTest {
      */
     private val expectedTables: List<String> =
         listOf(
+            "garden",
             "growing_space",
             "growing_space_history",
             "garden_preference",
@@ -34,6 +35,10 @@ class GardenDatabaseMigrationTest {
             "area",
             "spatial_object",
             "spatial_object_history",
+            "plant",
+            "plant_alias",
+            "cultivar",
+            "cultivar_override",
             "plant_instance",
             "plant_instance_history",
             "activity",
@@ -2137,6 +2142,216 @@ class GardenDatabaseMigrationTest {
                 assertTrue("v27 spatial_object row must survive migration", cursor.moveToFirst())
                 assertEquals("fence", cursor.getString(0))
                 assertEquals("polygon", cursor.getString(1))
+            }
+
+        migrated.close()
+    }
+
+    @Test
+    fun fixture_migrates_from_v28_to_current_adding_plan_recurrence_with_data_intact() {
+        helper.createDatabase("v28-fixture", 28).apply {
+            execSQL(
+                """
+                INSERT INTO garden (
+                    id, name, created_at, updated_at, status, hemisphere
+                ) VALUES (
+                    'garden_test_v28',
+                    'V28 Garden',
+                    1700000000000,
+                    1700000000000,
+                    'draft',
+                    'unknown'
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO plan (
+                    id, garden_id, plan_type, status, created_at, updated_at, record_status, notes
+                ) VALUES (
+                    'plan_test_v28',
+                    'garden_test_v28',
+                    'planting',
+                    'planned',
+                    1700000000000,
+                    1700000000000,
+                    'active',
+                    'Keep spring bed check'
+                )
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migrated = helper.runMigrationsAndValidate("v28-fixture", GARDEN_DATABASE_VERSION, true)
+
+        assertColumnsPresent(migrated, "plan", "recurrence")
+
+        migrated
+            .query(
+                "SELECT plan_type, status, notes, recurrence FROM plan WHERE id = 'plan_test_v28'",
+            ).use { cursor ->
+                assertTrue("v28 plan row must survive migration", cursor.moveToFirst())
+                assertEquals("planting", cursor.getString(0))
+                assertEquals("planned", cursor.getString(1))
+                assertEquals("Keep spring bed check", cursor.getString(2))
+                assertTrue("existing v28 plan must preserve null recurrence", cursor.isNull(3))
+            }
+
+        migrated.close()
+    }
+
+    @Test
+    fun fixture_migrates_from_v29_to_current_adding_provenance_and_cultivar_override_with_data_intact() {
+        helper.createDatabase("v29-fixture", 29).apply {
+            execSQL(
+                """
+                INSERT INTO garden (
+                    id, name, created_at, updated_at, status, hemisphere
+                ) VALUES (
+                    'garden_test_v29',
+                    'V29 Garden',
+                    1700000000000,
+                    1700000000000,
+                    'draft',
+                    'unknown'
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO plant (
+                    id, canonical_name, created_at, updated_at, status
+                ) VALUES (
+                    'plant_test_v29',
+                    'V29 Tomato',
+                    1700000000000,
+                    1700000000000,
+                    'active'
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO cultivar (
+                    id, plant_id, name, created_at, updated_at, status
+                ) VALUES (
+                    'cultivar_test_v29',
+                    'plant_test_v29',
+                    'Sungold',
+                    1700000000000,
+                    1700000000000,
+                    'active'
+                )
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO plan (
+                    id, garden_id, plan_type, status, created_at, updated_at, record_status, recurrence
+                ) VALUES (
+                    'plan_test_v29',
+                    'garden_test_v29',
+                    'watering',
+                    'scheduled',
+                    1700000000000,
+                    1700000000000,
+                    'active',
+                    'weekly'
+                )
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val migrated = helper.runMigrationsAndValidate("v29-fixture", GARDEN_DATABASE_VERSION, true)
+
+        assertColumnsPresent(
+            migrated,
+            "plant",
+            "data_origin",
+            "pack_id",
+            "pack_version",
+        )
+        assertColumnsPresent(
+            migrated,
+            "cultivar",
+            "data_origin",
+            "pack_id",
+        )
+
+        migrated
+            .query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cultivar_override'",
+            ).use { cursor ->
+                assertTrue(
+                    "cultivar_override table must exist after v29 migration",
+                    cursor.moveToFirst(),
+                )
+            }
+
+        assertColumnsPresent(
+            migrated,
+            "cultivar_override",
+            "cultivar_id",
+            "days_to_maturity_min",
+            "days_to_maturity_max",
+            "days_to_maturity_typical",
+            "spacing_cm",
+            "mature_height_cm",
+            "mature_width_cm",
+            "frost_sensitivity",
+            "light_requirement",
+            "growth_habit",
+            "container_suitable",
+            "disease_resistance_notes",
+            "data_origin",
+        )
+
+        var cultivarFkPresent = false
+        migrated
+            .query("PRAGMA foreign_key_list(cultivar_override)")
+            .use { cursor ->
+                while (cursor.moveToNext()) {
+                    val referencedTable = cursor.getString(2)
+                    val fromColumn = cursor.getString(3)
+                    val toColumn = cursor.getString(4)
+                    val onDelete = cursor.getString(6)
+                    val matchesFkColumns =
+                        referencedTable == "cultivar" &&
+                            fromColumn == "cultivar_id" &&
+                            toColumn == "id"
+                    if (matchesFkColumns && onDelete == "CASCADE") {
+                        cultivarFkPresent = true
+                    }
+                }
+            }
+        assertTrue("cultivar_override.cultivar_id must CASCADE on cultivar(id)", cultivarFkPresent)
+
+        migrated
+            .query("SELECT canonical_name, data_origin, pack_id, pack_version FROM plant WHERE id = 'plant_test_v29'")
+            .use { cursor ->
+                assertTrue("v29 plant row must survive migration", cursor.moveToFirst())
+                assertEquals("V29 Tomato", cursor.getString(0))
+                assertTrue("v29 plant data_origin starts null", cursor.isNull(1))
+                assertTrue("v29 plant pack_id starts null", cursor.isNull(2))
+                assertTrue("v29 plant pack_version starts null", cursor.isNull(3))
+            }
+
+        migrated
+            .query("SELECT name, data_origin, pack_id FROM cultivar WHERE id = 'cultivar_test_v29'")
+            .use { cursor ->
+                assertTrue("v29 cultivar row must survive migration", cursor.moveToFirst())
+                assertEquals("Sungold", cursor.getString(0))
+                assertTrue("v29 cultivar data_origin starts null", cursor.isNull(1))
+                assertTrue("v29 cultivar pack_id starts null", cursor.isNull(2))
+            }
+
+        migrated
+            .query("SELECT recurrence FROM plan WHERE id = 'plan_test_v29'")
+            .use { cursor ->
+                assertTrue("v29 plan row must survive migration", cursor.moveToFirst())
+                assertEquals("weekly", cursor.getString(0))
             }
 
         migrated.close()

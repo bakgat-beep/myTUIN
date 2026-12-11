@@ -3,7 +3,9 @@ package com.mytuin.gardenplanner.ui.components.labels
 import androidx.annotation.StringRes
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthStage
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
@@ -15,6 +17,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
@@ -262,3 +265,42 @@ fun seasonLabelRes(season: Season): Int = SEASON_LABELS[season] ?: R.string.voca
 
 @StringRes
 fun growthStageLabelRes(stage: GrowthStage): Int = GROWTH_STAGE_LABELS[stage] ?: R.string.vocab_common_unknown
+
+private val SOURCE_STATUS_LABELS: Map<SourceStatus, Int> =
+    mapOf(
+        SourceStatus.UNVERIFIED to R.string.source_status_unverified,
+        SourceStatus.VERIFIED to R.string.source_status_verified,
+        SourceStatus.PARTIALLY_VERIFIED to R.string.source_status_partially_verified,
+        SourceStatus.OUTDATED to R.string.source_status_outdated,
+        SourceStatus.SUPERSEDED to R.string.source_status_superseded,
+        SourceStatus.DISPUTED to R.string.source_status_disputed,
+        SourceStatus.UNAVAILABLE to R.string.source_status_unavailable,
+    )
+
+private val GEOGRAPHIC_SCOPE_LABELS: Map<GeographicScope, Int> =
+    mapOf(
+        GeographicScope.GLOBAL to R.string.geo_scope_global,
+        GeographicScope.HEMISPHERE to R.string.geo_scope_hemisphere,
+        GeographicScope.COUNTRY to R.string.geo_scope_country,
+        GeographicScope.REGION to R.string.geo_scope_region,
+        GeographicScope.CLIMATE_ZONE to R.string.geo_scope_climate_zone,
+        GeographicScope.LOCALITY to R.string.geo_scope_locality,
+        GeographicScope.GARDEN to R.string.geo_scope_garden,
+        GeographicScope.UNKNOWN to R.string.vocab_common_unknown,
+    )
+
+@StringRes
+fun sourceStatusLabelRes(status: SourceStatus): Int = SOURCE_STATUS_LABELS[status] ?: R.string.vocab_common_unknown
+
+@StringRes
+fun geographicScopeLabelRes(scope: GeographicScope): Int = GEOGRAPHIC_SCOPE_LABELS[scope] ?: R.string.vocab_common_unknown
+
+@StringRes
+fun hemisphereLabelRes(hemisphere: Hemisphere): Int =
+    when (hemisphere) {
+        Hemisphere.NORTHERN -> R.string.hemisphere_northern
+        Hemisphere.SOUTHERN -> R.string.hemisphere_southern
+        Hemisphere.EQUATORIAL -> R.string.hemisphere_equatorial
+        Hemisphere.GLOBAL -> R.string.hemisphere_global
+        Hemisphere.UNKNOWN -> R.string.hemisphere_unknown
+    }

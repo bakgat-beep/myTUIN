@@ -13,23 +13,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -55,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -68,6 +72,7 @@ import com.mytuin.gardenplanner.domain.transfer.MissingPlantAction
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantReference
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantResolution
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,7 +119,9 @@ fun ImportExportScreen(
             onToggleSection = viewModel::toggleSection,
             onSelectComplete = viewModel::selectComplete,
             onRequestExport = { createDocumentLauncher.launch(viewModel.suggestedFileName()) },
-            onRequestImportPick = { openDocumentLauncher.launch(arrayOf("application/json", "*/*")) },
+            onRequestImportPick = {
+                openDocumentLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
+            },
             onSetPolicy = viewModel::setConflictPolicy,
             onSetMissingResolution = viewModel::setMissingPlantResolution,
             onConfirmImport = viewModel::confirmImport,
@@ -399,28 +406,12 @@ private fun MissingPlantReferencesSection(
                     onClick = { onSetResolution(ref.plantId, MissingPlantResolution(MissingPlantAction.CREATE_PLACEHOLDER)) },
                     label = { Text(stringResource(R.string.plant_transfer_missing_placeholder)) },
                 )
-                Box {
-                    val mappedName = catalogPlants.firstOrNull { it.id == current.targetPlantId }?.canonicalName
-                    FilterChip(
-                        selected = current.action == MissingPlantAction.MAP_TO_EXISTING,
-                        onClick = { showPlantPicker = true },
-                        label = { Text(mappedName ?: stringResource(R.string.plant_transfer_missing_map_prefix)) },
-                    )
-                    DropdownMenu(expanded = showPlantPicker, onDismissRequest = { showPlantPicker = false }) {
-                        catalogPlants.take(MAX_DROPDOWN_PLANTS).forEach { plant ->
-                            DropdownMenuItem(
-                                text = { Text(plant.canonicalName) },
-                                onClick = {
-                                    showPlantPicker = false
-                                    onSetResolution(
-                                        ref.plantId,
-                                        MissingPlantResolution(MissingPlantAction.MAP_TO_EXISTING, plant.id),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+                val mappedName = catalogPlants.firstOrNull { it.id == current.targetPlantId }?.canonicalName
+                FilterChip(
+                    selected = current.action == MissingPlantAction.MAP_TO_EXISTING,
+                    onClick = { showPlantPicker = true },
+                    label = { Text(mappedName ?: stringResource(R.string.plant_transfer_missing_map_prefix)) },
+                )
                 FilterChip(
                     selected = current.action == MissingPlantAction.SKIP,
                     onClick = { onSetResolution(ref.plantId, MissingPlantResolution(MissingPlantAction.SKIP)) },
@@ -428,10 +419,107 @@ private fun MissingPlantReferencesSection(
                 )
             }
         }
+        if (showPlantPicker) {
+            SearchableCatalogPlantPickerDialog(
+                catalogPlants = catalogPlants,
+                selectedPlantId = current.targetPlantId,
+                onDismiss = { showPlantPicker = false },
+                onSelectPlant = { plant ->
+                    showPlantPicker = false
+                    onSetResolution(
+                        ref.plantId,
+                        MissingPlantResolution(MissingPlantAction.MAP_TO_EXISTING, plant.id),
+                    )
+                },
+            )
+        }
     }
 }
 
-private const val MAX_DROPDOWN_PLANTS = 30
+@Composable
+private fun SearchableCatalogPlantPickerDialog(
+    catalogPlants: List<Plant>,
+    selectedPlantId: String?,
+    onDismiss: () -> Unit,
+    onSelectPlant: (Plant) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered =
+        remember(catalogPlants, query) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                catalogPlants
+            } else {
+                catalogPlants.filter { plant ->
+                    plant.canonicalName.contains(trimmed, ignoreCase = true) ||
+                        plant.scientificName?.contains(trimmed, ignoreCase = true) == true
+                }
+            }
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.plant_picker_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.plant_picker_search_hint)) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("import_plant_picker_search_input"),
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.plant_picker_empty_results),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    CatalogPlantPickerList(
+                        plants = filtered,
+                        selectedPlantId = selectedPlantId,
+                        onSelectPlant = onSelectPlant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun CatalogPlantPickerList(
+    plants: List<Plant>,
+    selectedPlantId: String?,
+    onSelectPlant: (Plant) -> Unit,
+) {
+    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+        items(plants, key = { it.id }) { plant ->
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TouchTarget.minimum)
+                        .clickable { onSelectPlant(plant) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = plant.id == selectedPlantId,
+                    onClick = { onSelectPlant(plant) },
+                )
+                Text(
+                    text = plant.canonicalName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun ImportPreviewHeader(

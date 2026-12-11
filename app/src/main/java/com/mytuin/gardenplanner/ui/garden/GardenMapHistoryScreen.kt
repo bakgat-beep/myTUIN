@@ -190,6 +190,7 @@ private fun ReadyHistory(
             onTimeChange = onTimeChange,
             onJumpToNow = onJumpToNow,
             yearMilestones = uiState.timeline.yearMilestones,
+            zoneId = uiState.zoneId,
             modifier = Modifier.fillMaxWidth(),
         )
     }

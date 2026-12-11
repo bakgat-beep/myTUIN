@@ -15,6 +15,9 @@ interface PlantSourceDao {
     @Query("SELECT * FROM plant_source WHERE plant_id = :plantId")
     fun observeForPlant(plantId: String): Flow<List<PlantSourceEntity>>
 
+    @Query("SELECT * FROM plant_source WHERE source_id = :sourceId")
+    suspend fun getForSource(sourceId: String): List<PlantSourceEntity>
+
     @Query("SELECT * FROM plant_source")
     suspend fun getAll(): List<PlantSourceEntity>
 

@@ -26,8 +26,10 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
@@ -83,6 +85,8 @@ class SaveCustomPlantAndCultivarTest {
                         frostSensitivity = FrostSensitivity.MODERATELY_SENSITIVE,
                         containerSuitable = true,
                         growthHabits = listOf(GrowthHabit.BUSHY),
+                        propagationMethods = listOf(PropagationMethod.DIVISION, PropagationMethod.CUTTING),
+                        preservationMethods = listOf(PreservationMethod.DRYING, PreservationMethod.FREEZING),
                         toxicity = Toxicity.MILDLY_TOXIC,
                         spacingCm = NumericRangeDraft(minValue = 30.0, maxValue = 45.0, typicalValue = 35.0),
                         preferredPh = NumericRangeDraft(minValue = 6.0, maxValue = 7.5),
@@ -132,6 +136,15 @@ class SaveCustomPlantAndCultivarTest {
             assertEquals(1, plantRepo.observeRelationshipsForPlant(saved.id).first().size)
             assertEquals(1, plantRepo.observeProblemRelationshipsForPlant(saved.id).first().size)
             assertEquals(1, plantRepo.observeSourcesForPlant(saved.id).first().size)
+            val savedMulti = plantRepo.observeAllMultiValuesForPlant(saved.id).first()
+            assertEquals(
+                setOf(PropagationMethod.DIVISION, PropagationMethod.CUTTING),
+                savedMulti.filterIsInstance<PlantMultiValue.Propagation>().map { it.method }.toSet(),
+            )
+            assertEquals(
+                setOf(PreservationMethod.DRYING, PreservationMethod.FREEZING),
+                savedMulti.filterIsInstance<PlantMultiValue.Preservation>().map { it.method }.toSet(),
+            )
 
             val updated =
                 savePlant(
@@ -149,6 +162,7 @@ class SaveCustomPlantAndCultivarTest {
             assertTrue(plantRepo.observeNumericFactsForPlant(saved.id).first().isEmpty())
             assertTrue(plantRepo.observeTemporalFactsForPlant(saved.id).first().isEmpty())
             assertTrue(plantRepo.observeRelationshipsForPlant(saved.id).first().isEmpty())
+            assertTrue(plantRepo.observeAllMultiValuesForPlant(saved.id).first().isEmpty())
         }
 
     @Test
@@ -359,4 +373,56 @@ class SaveCustomPlantAndCultivarTest {
             assertFalse(resolved.growthHabit.isOverridden)
             assertEquals(GrowthHabit.BUSHY, resolved.growthHabit.value)
         }
+
+    @Test
+    fun `CultivarTraitResolver falls back to parent maturity when override maturity fields are null`() {
+        val parentPlant =
+            Plant(
+                id = "p1",
+                canonicalName = "Pepper",
+                scientificName = "Capsicum annuum",
+                genus = null,
+                species = null,
+                family = "Solanaceae",
+                lifecycle = PlantLifecycle.ANNUAL,
+                description = null,
+                status = RecordStatus.ACTIVE,
+                createdAt = 1L,
+                updatedAt = 1L,
+                growthRate = null,
+                supportRequirement = null,
+                lightRequirement = LightRequirement.FULL_SUN,
+                shadeTolerance = null,
+                temperatureClass = null,
+                frostSensitivity = FrostSensitivity.SENSITIVE,
+                heatTolerance = null,
+                droughtTolerance = null,
+                salinityTolerance = null,
+                waterloggingTolerance = null,
+                maturity = null,
+                maintenanceDemand = null,
+                pollinationRequirement = null,
+                containerSuitable = true,
+                fertilityRequirement = null,
+                toxicity = null,
+            )
+        val cultivar = Cultivar("c1", "p1", "Shishito", null, null, RecordStatus.ACTIVE, 1L, 1L, DataOrigin.USER_CREATED)
+        val resolved =
+            CultivarTraitResolver.resolve(
+                cultivar = cultivar,
+                parentPlant = parentPlant,
+                override = CultivarTraitOverride("c1", spacingCm = 45.0),
+                numericFacts =
+                    listOf(
+                        PlantNumericFact("p1", PlantNumericFactKind.DAYS_TO_MATURITY, 70.0, 90.0, 80.0, QuantityUnit.DAY, null),
+                    ),
+                multiValues = emptyList(),
+            )
+        assertFalse(resolved.daysToMaturity.isOverridden)
+        assertEquals(70, resolved.daysToMaturity.value?.min)
+        assertEquals(80, resolved.daysToMaturity.value?.typical)
+        assertEquals(90, resolved.daysToMaturity.value?.max)
+        assertTrue(resolved.spacingCm.isOverridden)
+        assertEquals(45.0, resolved.spacingCm.value)
+    }
 }

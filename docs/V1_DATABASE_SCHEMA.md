@@ -1,9 +1,9 @@
 Garden Planner & Manager — V1 Database Schema
 
 Document: docs/V1_DATABASE_SCHEMA.md
-Version: 0.6
-Status: Working specification
-Last updated: October 2026
+Version: 0.7
+Status: Active V1 schema specification
+Last updated: December 2026
 
 
 ---
@@ -659,6 +659,14 @@ The implementation must support questions such as:
 
 The exact mechanism is an implementation decision.
 
+Implemented companion tables (`DEC-041`, `DEC-051`):
+
+- `growing_space_history` — tracks historical `GrowingSpace` geometry and
+  dimension intervals `[valid_from, valid_to)`.
+- `spatial_object_history` (schema v28) — append-only table with `id`,
+  `spatial_object_id` (FK `RESTRICT` to `spatial_object`),
+  `geometry_type`, `geometry_data`, `valid_from`, `valid_to`,
+  `recorded_at`, and optional `reason`.
 
 ---
 
@@ -695,6 +703,9 @@ species
 family
 lifecycle
 description
+data_origin (schema v30, DataOrigin vocabulary)
+pack_id (schema v30)
+pack_version (schema v30)
 
 Plant identity is reference data.
 
@@ -705,8 +716,9 @@ The plant record carries additional classifications and knowledge
 beyond the fields listed here. The full plant field set and the
 structures that store it are described in
 PLANT_VOCABULARIES.md §41; the storage structure itself is recorded
-in DEC-047. This section lists the identity and classification
-columns only.
+in DEC-047. Provenance tracking for custom and imported plant packs
+is recorded in DEC-054. This section lists the identity, provenance
+and core classification columns only.
 
 ---
 
@@ -778,8 +790,14 @@ description
 
 notes
 
+data_origin (schema v30, DataOrigin vocabulary)
 
-Cultivar-specific requirements and guidance should be represented through knowledge records where practical rather than continually expanding the Cultivar table.
+pack_id (schema v30)
+
+
+Cultivar-specific requirements and guidance should be represented through knowledge records or sparse overrides where practical rather than continually expanding the Cultivar table.
+
+Companion table `cultivar_override` (schema v30, DEC-054) stores sparse nullable overrides keyed by `cultivar_id` (PK and FK `ON DELETE CASCADE` to `cultivar(id)`): `days_to_maturity_min`, `days_to_maturity_max`, `days_to_maturity_typical`, `spacing_cm`, `mature_height_cm`, `mature_width_cm`, `frost_sensitivity`, `light_requirement`, `growth_habit`, `container_suitable`, `disease_resistance_notes`, `data_origin`. Unset fields inherit from the parent `Plant`.
 
 A user may record an unknown cultivar.
 
@@ -1755,6 +1773,8 @@ quantity
 priority
 
 notes
+
+recurrence (schema v29, PlanRecurrence vocabulary)
 
 
 Potential statuses include:

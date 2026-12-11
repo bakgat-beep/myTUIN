@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,16 +12,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +50,9 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
 import com.mytuin.gardenplanner.domain.model.location.Country
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
-import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.components.ErrorState
-import com.mytuin.gardenplanner.ui.components.labels.areaTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.hemisphereLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recordStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
@@ -74,6 +68,7 @@ fun GardenDetailScreen(
     onNavigateToExperiments: () -> Unit = {},
     onNavigateToSoil: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
+    onNavigateToAreaDetail: (areaId: String) -> Unit = {},
     viewModel: GardenDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -90,14 +85,7 @@ fun GardenDetailScreen(
         uiState = uiState,
         showArchiveConfirm = showArchiveConfirm,
         snackbarHostState = snackbarHostState,
-        onSavedHandled = viewModel::onSavedEventHandled,
-        onUndoLocation = viewModel::undoLocation,
-        onSaveLocation = viewModel::saveLocation,
-        onDismissLocationSheet = viewModel::closeEditSheet,
-        onSaveDetails = viewModel::saveGardenDetails,
-        onDismissDetails = viewModel::closeEditDetailsDialog,
-        onCreateArea = viewModel::createArea,
-        onDismissAreaDialog = viewModel::closeAddAreaDialog,
+        viewModel = viewModel,
         onNavigateToBackup = {
             showArchiveConfirm = false
             onNavigateToBackup()
@@ -129,8 +117,12 @@ fun GardenDetailScreen(
             onNavigateToHistory = onNavigateToHistory,
             onOpenEditDetails = viewModel::openEditDetailsDialog,
             onActivateGarden = viewModel::activateGarden,
+            onToggleShowArchivedAreas = viewModel::toggleShowArchivedAreas,
             onOpenAddArea = viewModel::openAddAreaDialog,
+            onAreaClick = onNavigateToAreaDetail,
+            onEditArea = viewModel::openEditAreaDialog,
             onArchiveArea = viewModel::archiveArea,
+            onRestoreArea = viewModel::restoreArea,
         )
     }
 }
@@ -154,24 +146,26 @@ private fun GardenDetailTopBar(
     )
 }
 
-@Suppress("LongParameterList")
 @Composable
 private fun GardenDetailOverlays(
     uiState: GardenDetailUiState,
     showArchiveConfirm: Boolean,
     snackbarHostState: SnackbarHostState,
-    onSavedHandled: () -> Unit,
-    onUndoLocation: () -> Unit,
-    onSaveLocation: (NewGardenLocation) -> Unit,
-    onDismissLocationSheet: () -> Unit,
-    onSaveDetails: (String, String?) -> Unit,
-    onDismissDetails: () -> Unit,
-    onCreateArea: (String, AreaType, String?) -> Unit,
-    onDismissAreaDialog: () -> Unit,
+    viewModel: GardenDetailViewModel,
     onNavigateToBackup: () -> Unit,
     onConfirmArchive: () -> Unit,
     onDismissArchive: () -> Unit,
 ) {
+    val onSavedHandled = viewModel::onSavedEventHandled
+    val onUndoLocation = viewModel::undoLocation
+    val onSaveLocation = viewModel::saveLocation
+    val onDismissLocationSheet = viewModel::closeEditSheet
+    val onSaveDetails = viewModel::saveGardenDetails
+    val onDismissDetails = viewModel::closeEditDetailsDialog
+    val onCreateArea = viewModel::createArea
+    val onDismissAreaDialog = viewModel::closeAddAreaDialog
+    val onSaveEditedArea = viewModel::saveEditedArea
+    val onDismissEditAreaDialog = viewModel::closeEditAreaDialog
     LocationSavedSnackbar(
         savedEvent = uiState.savedEvent,
         snackbarHostState = snackbarHostState,
@@ -188,7 +182,28 @@ private fun GardenDetailOverlays(
         )
     }
     if (uiState.showAddAreaDialog) {
-        AddAreaDialog(errorText = uiState.areaError, onCreate = onCreateArea, onDismiss = onDismissAreaDialog)
+        AreaEditorDialog(
+            titleRes = R.string.garden_detail_add_area_action,
+            seedKey = "add_area",
+            initialName = "",
+            initialType = AreaType.ZONE,
+            initialDescription = "",
+            errorText = uiState.areaError,
+            onSave = onCreateArea,
+            onDismiss = onDismissAreaDialog,
+        )
+    }
+    uiState.editingArea?.let { area ->
+        AreaEditorDialog(
+            titleRes = R.string.area_edit_title,
+            seedKey = "edit_area_${area.id}",
+            initialName = area.name,
+            initialType = area.areaType,
+            initialDescription = area.description.orEmpty(),
+            errorText = uiState.editAreaError,
+            onSave = { name, type, desc -> onSaveEditedArea(area.id, name, type, desc) },
+            onDismiss = onDismissEditAreaDialog,
+        )
     }
     if (showArchiveConfirm && uiState.garden != null) {
         ArchiveGardenConfirmDialog(
@@ -260,8 +275,12 @@ fun GardenDetailContent(
     onNavigateToHistory: () -> Unit = {},
     onOpenEditDetails: () -> Unit = {},
     onActivateGarden: () -> Unit = {},
+    onToggleShowArchivedAreas: () -> Unit = {},
     onOpenAddArea: () -> Unit = {},
+    onAreaClick: (String) -> Unit = {},
+    onEditArea: (Area) -> Unit = {},
     onArchiveArea: (String) -> Unit = {},
+    onRestoreArea: (String) -> Unit = {},
 ) {
     when {
         uiState.isLoading ->
@@ -272,6 +291,9 @@ fun GardenDetailContent(
             LoadedGardenDetail(
                 garden = uiState.garden,
                 areas = uiState.areas,
+                areaChildCounts = uiState.areaChildCounts,
+                hasArchivedAreas = uiState.hasArchivedAreas,
+                showArchivedAreas = uiState.showArchivedAreas,
                 countries = uiState.countries,
                 isActiveGarden = uiState.isActiveGarden,
                 archiveError = uiState.archiveError,
@@ -287,8 +309,12 @@ fun GardenDetailContent(
                 onNavigateToHistory = onNavigateToHistory,
                 onOpenEditDetails = onOpenEditDetails,
                 onActivateGarden = onActivateGarden,
+                onToggleShowArchivedAreas = onToggleShowArchivedAreas,
                 onOpenAddArea = onOpenAddArea,
+                onAreaClick = onAreaClick,
+                onEditArea = onEditArea,
                 onArchiveArea = onArchiveArea,
+                onRestoreArea = onRestoreArea,
                 modifier = modifier,
             )
     }
@@ -299,6 +325,9 @@ fun GardenDetailContent(
 private fun LoadedGardenDetail(
     garden: Garden,
     areas: List<Area>,
+    areaChildCounts: Map<String, AreaChildCounts>,
+    hasArchivedAreas: Boolean,
+    showArchivedAreas: Boolean,
     countries: List<Country>,
     isActiveGarden: Boolean,
     archiveError: Boolean,
@@ -314,8 +343,12 @@ private fun LoadedGardenDetail(
     onNavigateToHistory: () -> Unit,
     onOpenEditDetails: () -> Unit,
     onActivateGarden: () -> Unit,
+    onToggleShowArchivedAreas: () -> Unit,
     onOpenAddArea: () -> Unit,
+    onAreaClick: (String) -> Unit,
+    onEditArea: (Area) -> Unit,
     onArchiveArea: (String) -> Unit,
+    onRestoreArea: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -330,7 +363,18 @@ private fun LoadedGardenDetail(
             onOpenEditDetails = onOpenEditDetails,
         )
         LocationSection(garden = garden, countries = countries, onEditLocation = onEditLocation)
-        GardenAreasSection(areas = areas, onOpenAddArea = onOpenAddArea, onArchiveArea = onArchiveArea)
+        GardenAreasSection(
+            areas = areas,
+            areaChildCounts = areaChildCounts,
+            hasArchivedAreas = hasArchivedAreas,
+            showArchivedAreas = showArchivedAreas,
+            onToggleShowArchived = onToggleShowArchivedAreas,
+            onOpenAddArea = onOpenAddArea,
+            onAreaClick = onAreaClick,
+            onEditArea = onEditArea,
+            onArchiveArea = onArchiveArea,
+            onRestoreArea = onRestoreArea,
+        )
         GrowingSpacesSection(onNavigateToGrowingSpaces = onNavigateToGrowingSpaces)
         SpatialObjectsSection(onNavigateToSpatialObjects = onNavigateToSpatialObjects)
         SettingsAndBackupSection(
@@ -409,69 +453,6 @@ private fun LocationSection(
     )
     Button(onClick = onEditLocation) {
         Text(stringResource(R.string.garden_detail_edit_location_action))
-    }
-}
-
-@Composable
-private fun GardenAreasSection(
-    areas: List<Area>,
-    onOpenAddArea: () -> Unit,
-    onArchiveArea: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = stringResource(R.string.garden_detail_areas_section), style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = onOpenAddArea, modifier = Modifier.testTag("garden_detail_add_area_button")) {
-            Text(stringResource(R.string.garden_detail_add_area_action))
-        }
-    }
-    if (areas.isEmpty()) {
-        Text(
-            text = stringResource(R.string.garden_detail_areas_empty),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            areas.forEach { area ->
-                AreaRowCard(area = area, onArchive = { onArchiveArea(area.id) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun AreaRowCard(
-    area: Area,
-    onArchive: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("garden_area_${area.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = area.name, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = stringResource(areaTypeLabelRes(area.areaType)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                area.description?.let { desc ->
-                    Text(text = desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            IconButton(onClick = onArchive, modifier = Modifier.testTag("archive_area_${area.id}")) {
-                Icon(Icons.Filled.Archive, contentDescription = stringResource(R.string.garden_detail_archive_action))
-            }
-        }
     }
 }
 
@@ -579,60 +560,6 @@ private fun EditGardenDetailsDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddAreaDialog(
-    errorText: String?,
-    onCreate: (String, AreaType, String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var areaType by rememberSaveable { mutableStateOf(AreaType.ZONE) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.garden_detail_add_area_action)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.garden_detail_area_name_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add_area_name_field"),
-                )
-                Text(stringResource(R.string.garden_detail_area_type_label), style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    AreaType.entries.forEach { type ->
-                        FilterChip(
-                            selected = areaType == type,
-                            onClick = { areaType = type },
-                            label = { Text(stringResource(areaTypeLabelRes(type))) },
-                            modifier = Modifier.testTag("area_type_${type.id}"),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text(stringResource(R.string.garden_detail_area_desc_label)) },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth().testTag("add_area_desc_field"),
-                )
-                errorText?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreate(name, areaType, description) }, modifier = Modifier.testTag("save_area_button")) {
-                Text(stringResource(R.string.form_action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
-        },
-    )
-}
-
 @Composable
 private fun ArchiveGardenConfirmDialog(
     gardenName: String,
@@ -672,12 +599,3 @@ private fun DetailField(
         Text(text = value ?: stringResource(R.string.garden_detail_not_set), style = MaterialTheme.typography.bodyLarge)
     }
 }
-
-private fun hemisphereLabelRes(hemisphere: Hemisphere): Int =
-    when (hemisphere) {
-        Hemisphere.NORTHERN -> R.string.hemisphere_northern
-        Hemisphere.SOUTHERN -> R.string.hemisphere_southern
-        Hemisphere.EQUATORIAL -> R.string.hemisphere_equatorial
-        Hemisphere.GLOBAL -> R.string.hemisphere_global
-        Hemisphere.UNKNOWN -> R.string.hemisphere_unknown
-    }

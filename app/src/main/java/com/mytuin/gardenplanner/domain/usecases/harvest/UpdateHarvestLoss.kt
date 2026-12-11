@@ -10,6 +10,8 @@ import com.mytuin.gardenplanner.domain.usecases.toIsoString
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 
 data class UpdateHarvestLossInput(
@@ -23,6 +25,7 @@ data class UpdateHarvestLossInput(
     val growingSpaceId: String?,
     val notes: String?,
     val correctionReason: String? = null,
+    val zoneId: ZoneId = ZoneOffset.UTC,
 )
 
 class UpdateHarvestLoss
@@ -32,7 +35,7 @@ class UpdateHarvestLoss
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: UpdateHarvestLossInput) {
-            if (input.quantity <= 0.0) {
+            if (!input.quantity.isFinite() || input.quantity <= 0.0) {
                 throw ValidationError(
                     field = "quantity",
                     reason = "Loss quantity must be greater than zero",
@@ -61,6 +64,7 @@ class UpdateHarvestLoss
                     correctedAtMillis = clock.nowMillis(),
                     priorSummary = priorSummary,
                     reason = input.correctionReason,
+                    zoneId = input.zoneId,
                 )
             repository.update(
                 existing.copy(

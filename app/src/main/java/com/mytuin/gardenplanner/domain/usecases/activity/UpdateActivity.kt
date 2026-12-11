@@ -6,9 +6,11 @@ import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.appendHistoricalCorrectionNote
-import com.mytuin.gardenplanner.domain.usecases.toUtcLocalDate
+import com.mytuin.gardenplanner.domain.usecases.toLocalDate
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 
 data class UpdateActivityInput(
@@ -25,6 +27,7 @@ data class UpdateActivityInput(
     val planId: String?,
     val notes: String?,
     val correctionReason: String? = null,
+    val zoneId: ZoneId = ZoneOffset.UTC,
 )
 
 /**
@@ -49,6 +52,7 @@ class UpdateActivity
                     correctedAtMillis = clock.nowMillis(),
                     priorSummary = buildPriorSummary(existing, input),
                     reason = input.correctionReason,
+                    zoneId = input.zoneId,
                 )
             repository.update(
                 existing.copy(
@@ -74,7 +78,7 @@ class UpdateActivity
                     reason = "Quantity and unit must both be set or both be null",
                 )
             }
-            if (input.quantity != null && input.quantity <= 0.0) {
+            if (input.quantity != null && (!input.quantity.isFinite() || input.quantity <= 0.0)) {
                 throw ValidationError(
                     field = "quantity",
                     reason = "Quantity must be greater than zero",
@@ -98,7 +102,7 @@ class UpdateActivity
             return buildString {
                 append(existing.activityType.id)
                 append(" on ")
-                append(existing.occurredAt.toUtcLocalDate())
+                append(existing.occurredAt.toLocalDate(input.zoneId))
                 if (existing.quantity != null && existing.unit != null) {
                     append(" (${existing.quantity} ${existing.unit.id})")
                 }

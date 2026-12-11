@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.repositories
 import com.mytuin.gardenplanner.data.dao.GardenDao
 import com.mytuin.gardenplanner.data.dao.GardenPreferenceDao
 import com.mytuin.gardenplanner.data.dao.PlantDao
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.model.garden.GardenPlantPreference
 import com.mytuin.gardenplanner.domain.model.garden.GardenPreference
@@ -19,6 +20,7 @@ class GardenPreferenceRepositoryImpl
         private val gardenPreferenceDao: GardenPreferenceDao,
         private val gardenDao: GardenDao,
         private val plantDao: PlantDao,
+        private val transactionRunner: TransactionRunner,
     ) : GardenPreferenceRepository {
         override fun observePreferences(gardenId: String): Flow<List<GardenPreference>> =
             gardenPreferenceDao
@@ -76,6 +78,28 @@ class GardenPreferenceRepositoryImpl
         ) {
             requireGardenExists(gardenId)
             gardenPreferenceDao.deletePlantPreference(gardenId, plantId, kind)
+        }
+
+        override suspend fun setPlantPreference(
+            gardenId: String,
+            plantId: String,
+            kind: GardenPlantPreferenceKind?,
+        ) {
+            transactionRunner.runInTransaction {
+                requireGardenExists(gardenId)
+                gardenPreferenceDao.deleteAllPlantPreferencesForPlant(gardenId, plantId)
+                if (kind != null) {
+                    plantDao.getById(plantId)
+                        ?: throw NotFoundError("Plant", plantId)
+                    gardenPreferenceDao.upsertPlantPreference(
+                        GardenPlantPreference(
+                            gardenId = gardenId,
+                            plantId = plantId,
+                            kind = kind,
+                        ).toEntity(),
+                    )
+                }
+            }
         }
 
         private suspend fun requireGardenExists(gardenId: String) {

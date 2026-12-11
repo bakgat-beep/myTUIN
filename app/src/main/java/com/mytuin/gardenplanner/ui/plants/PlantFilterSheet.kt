@@ -53,7 +53,7 @@ fun PlantsQuickFilterRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.s),
     ) {
-        item {
+        item(key = "all_filters") {
             val label =
                 if (filters.activeCount > 0) {
                     "${stringResource(R.string.plants_all_filters_action)} (${filters.activeCount})"
@@ -68,7 +68,7 @@ fun PlantsQuickFilterRow(
                 modifier = Modifier.testTag("plants_open_filters_button"),
             )
         }
-        item {
+        item(key = "custom_only") {
             FilterChip(
                 selected = filters.originFilter == PlantOriginFilter.CUSTOM_ONLY,
                 onClick = onToggleCustomOnly,
@@ -76,7 +76,7 @@ fun PlantsQuickFilterRow(
                 modifier = Modifier.testTag("plants_filter_custom_chip"),
             )
         }
-        item {
+        item(key = "container_only") {
             FilterChip(
                 selected = filters.containerOnly,
                 onClick = onToggleContainerOnly,
@@ -84,7 +84,7 @@ fun PlantsQuickFilterRow(
                 modifier = Modifier.testTag("plants_filter_container_chip"),
             )
         }
-        item {
+        item(key = "suitable_now") {
             FilterChip(
                 selected = filters.suitableNowOnly,
                 onClick = onToggleSuitableNowOnly,
@@ -93,7 +93,7 @@ fun PlantsQuickFilterRow(
             )
         }
         if (filters.activeCount > 0) {
-            item {
+            item(key = "reset_filters") {
                 AssistChip(
                     onClick = onResetFilters,
                     label = { Text(stringResource(R.string.plants_filter_reset_all)) },

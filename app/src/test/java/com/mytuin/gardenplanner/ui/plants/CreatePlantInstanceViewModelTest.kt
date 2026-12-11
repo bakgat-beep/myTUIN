@@ -7,7 +7,9 @@ import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.NewPlan
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGardens
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
@@ -26,6 +28,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
@@ -35,6 +39,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlanRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
+import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.ui.navigation.Routes
@@ -172,12 +177,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
                     transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -226,12 +234,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
                     transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -287,12 +298,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
                     transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -329,12 +343,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
                     transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -392,12 +409,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
                     transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -454,12 +474,15 @@ class CreatePlantInstanceViewModelTest {
                     observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                     observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
                     createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     planRepository = planRepo,
                     completePlanTarget = CompletePlanTarget(planRepo, clock),
                     updatePlanStatus = UpdatePlanStatus(planRepo, clock),
                     completePlanOccurrence = CompletePlanOccurrence(planRepo, countingRunner, idGen, clock),
                     transactionRunner = countingRunner,
+                    clock = clock,
                 )
             testScheduler.advanceUntilIdle()
 
@@ -470,5 +493,127 @@ class CreatePlantInstanceViewModelTest {
             assertEquals(2, transactionCalls)
             assertEquals(1, piRepo.snapshot().size)
             assertEquals(PlanningStatus.COMPLETED, planRepo.getPlan(planId)?.status)
+        }
+
+    @Test
+    fun `live spacing and bed capacity update with cultivar override and quantity`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("bed_1")) }
+            val dwarf =
+                Cultivar(
+                    id = "cult_dwarf",
+                    plantId = "plant_1",
+                    name = "Micro Tom",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant()),
+                    initialCultivars = listOf(dwarf),
+                    initialNumericFacts =
+                        listOf(
+                            PlantNumericFact(
+                                plantId = "plant_1",
+                                factKind = PlantNumericFactKind.SPACING,
+                                minValue = 40.0,
+                                maxValue = 60.0,
+                                typicalValue = 50.0,
+                                unit = QuantityUnit.CENTIMETRE,
+                                notes = null,
+                            ),
+                        ),
+                )
+            val writeRepo =
+                FakePlantKnowledgeWriteRepository(
+                    plantRepository = plantRepo,
+                    initialOverrides =
+                        listOf(
+                            CultivarTraitOverride(cultivarId = "cult_dwarf", spacingCm = 25.0),
+                        ),
+                )
+            val piRepo = FakePlantInstanceRepository()
+            val planRepo = FakePlanRepository()
+            val clock = FakeClock()
+            val idGen = FakeIdGenerator()
+            val vm =
+                CreatePlantInstanceViewModel(
+                    savedStateHandle =
+                        SavedStateHandle(
+                            mapOf(
+                                Routes.CREATE_PLANT_INSTANCE_ARG_PLANT_ID to "plant_1",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_SPACE_ID to "bed_1",
+                            ),
+                        ),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(gardenRepo),
+                    observePlants = ObservePlants(plantRepo),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    planRepository = planRepo,
+                    completePlanTarget = CompletePlanTarget(planRepo, clock),
+                    updatePlanStatus = UpdatePlanStatus(planRepo, clock),
+                    completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+
+            // Bed is 2.0m x 1.0m, base Tomato 50cm spacing -> 4 x 2 = 8 plants
+            assertEquals(
+                50.0,
+                vm.uiState.value.selectedPlantSpacingSpec
+                    ?.spacingCm ?: 0.0,
+                1e-6,
+            )
+            assertEquals(
+                8,
+                vm.uiState.value.selectedCropFit
+                    ?.maxInEmptyBed,
+            )
+            assertEquals(
+                true,
+                vm.uiState.value.selectedCropFit
+                    ?.selectedQuantityFits,
+            )
+
+            // Over-capacity check
+            vm.onQuantityChanged("10")
+            assertEquals(
+                false,
+                vm.uiState.value.selectedCropFit
+                    ?.selectedQuantityFits,
+            )
+
+            // Switching to dwarf cultivar (25cm spacing) -> 8 x 4 = 32 plants fit!
+            vm.onCultivarSelected("cult_dwarf")
+            assertEquals(
+                25.0,
+                vm.uiState.value.selectedPlantSpacingSpec
+                    ?.spacingCm ?: 0.0,
+                1e-6,
+            )
+            assertEquals(
+                32,
+                vm.uiState.value.selectedCropFit
+                    ?.maxInEmptyBed,
+            )
+            assertEquals(
+                true,
+                vm.uiState.value.selectedCropFit
+                    ?.selectedQuantityFits,
+            )
+
+            vm.onUseRecommendedQuantity(32)
+            assertEquals("32", vm.uiState.value.quantity)
         }
 }

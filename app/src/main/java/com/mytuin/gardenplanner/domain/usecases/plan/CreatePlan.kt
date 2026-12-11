@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.plan
 
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.NewPlan
 import com.mytuin.gardenplanner.domain.model.garden.Plan
@@ -25,6 +26,18 @@ class CreatePlan
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: NewPlan): String {
+            if ((input.quantity == null) != (input.unit == null)) {
+                throw ValidationError(
+                    field = "quantity",
+                    reason = "Quantity and unit must both be set or both be null",
+                )
+            }
+            if (input.quantity != null && (!input.quantity.isFinite() || input.quantity <= 0.0)) {
+                throw ValidationError(
+                    field = "quantity",
+                    reason = "Quantity must be greater than zero",
+                )
+            }
             val now = clock.nowMillis()
             val plan =
                 Plan(

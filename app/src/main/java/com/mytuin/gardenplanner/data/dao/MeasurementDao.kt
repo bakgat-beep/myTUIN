@@ -47,4 +47,13 @@ interface MeasurementDao {
     """,
     )
     fun observeForGrowingSpace(growingSpaceId: String): Flow<List<MeasurementEntity>>
+
+    @Query(
+        """
+    SELECT * FROM measurement
+    WHERE source_id = :sourceId
+    ORDER BY measured_at_epoch_day DESC
+    """,
+    )
+    suspend fun getForSource(sourceId: String): List<MeasurementEntity>
 }

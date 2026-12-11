@@ -22,6 +22,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -340,6 +341,48 @@ class SoilProfileEstimatorTest {
             )
 
         assertEquals(6.9, summary.ph.value ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun summarize_uses_garden_zoneId_when_computing_measurement_age_decay() {
+        val measuredDate = LocalDate.of(2026, 1, 1)
+        val measurement =
+            sampleMeasurement("m-tz", MeasurementProperty.PH, 6.5, QuantityUnit.PH).copy(
+                measuredAt = KnownDate(measuredDate),
+                confidence = Confidence.HIGH,
+            )
+        // 180 days after Jan 1 is June 30 UTC; at 2026-06-30T14:00Z it is June 30 in UTC (180d -> HIGH)
+        // and July 1 in Pacific/Auckland UTC+12 (181d > 180 -> decayed to MODERATE).
+        val boundaryMillis =
+            LocalDate
+                .of(2026, 6, 30)
+                .atTime(14, 0)
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+
+        val utcSummary =
+            estimator.summarize(
+                space = sampleSpace(),
+                measurements = listOf(measurement),
+                observations = emptyList(),
+                soilRecords = emptyList(),
+                hemisphere = Hemisphere.NORTHERN,
+                nowMillis = boundaryMillis,
+                zoneId = ZoneOffset.UTC,
+            )
+        val nzSummary =
+            estimator.summarize(
+                space = sampleSpace(),
+                measurements = listOf(measurement),
+                observations = emptyList(),
+                soilRecords = emptyList(),
+                hemisphere = Hemisphere.SOUTHERN,
+                nowMillis = boundaryMillis,
+                zoneId = ZoneId.of("Pacific/Auckland"),
+            )
+
+        assertEquals(Confidence.HIGH, utcSummary.ph.confidence)
+        assertEquals(Confidence.MODERATE, nzSummary.ph.confidence)
     }
 
     private fun sampleSpace(spaceType: GrowingSpaceType = GrowingSpaceType.RAISED_BED): GrowingSpace =

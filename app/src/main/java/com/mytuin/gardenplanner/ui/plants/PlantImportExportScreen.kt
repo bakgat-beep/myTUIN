@@ -131,7 +131,17 @@ private fun rememberTransferLaunchers(viewModel: PlantImportExportViewModel): Tr
             if (uri != null) viewModel.exportStarterTemplate(uri.toString(), PlantImportFormat.CSV_SPREADSHEET)
         }
     return TransferLaunchers(
-        onPickFile = { pickFile.launch(arrayOf("application/json", "text/csv", "text/comma-separated-values", "text/plain", "*/*")) },
+        onPickFile = {
+            pickFile.launch(
+                arrayOf(
+                    "application/json",
+                    "text/json",
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "text/plain",
+                ),
+            )
+        },
         onExportJson = { exportJson.launch(viewModel.suggestedExportFileName(PlantImportFormat.JSON_PACK)) },
         onExportCsv = { exportCsv.launch(viewModel.suggestedExportFileName(PlantImportFormat.CSV_SPREADSHEET)) },
         onTemplateJson = { templateJson.launch(viewModel.suggestedTemplateFileName(PlantImportFormat.JSON_PACK)) },

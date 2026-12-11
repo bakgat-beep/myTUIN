@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.measurement
 
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.NewMeasurement
@@ -15,6 +16,12 @@ class CreateMeasurement
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: NewMeasurement): String {
+            if (!input.value.isFinite()) {
+                throw ValidationError(
+                    field = "value",
+                    reason = "Measurement value must be a finite number",
+                )
+            }
             val measurement =
                 Measurement(
                     id = idGenerator.newMeasurementId(),

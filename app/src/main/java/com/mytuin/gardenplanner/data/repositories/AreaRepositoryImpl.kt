@@ -5,7 +5,9 @@ import com.mytuin.gardenplanner.data.dao.AreaDao
 import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.garden.Area
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.repository.AreaRepository
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +44,36 @@ class AreaRepositoryImpl
                     reason = e.message ?: "constraint violation",
                     cause = e,
                 )
+            }
+        }
+
+        override suspend fun updateFields(
+            id: String,
+            name: String,
+            areaType: AreaType,
+            description: String?,
+            updatedAt: Long,
+        ) {
+            val rows = areaDao.updateFields(id, name, areaType, description, updatedAt)
+            if (rows == 0) {
+                throw NotFoundError("Area", id)
+            }
+        }
+
+        override suspend fun updateGeometry(
+            id: String,
+            geometry: Geometry?,
+            updatedAt: Long,
+        ) {
+            val rows =
+                areaDao.updateGeometry(
+                    id = id,
+                    geometryType = geometry?.geometryType,
+                    geometryData = geometry?.let { GeometryGeoJson.encode(it) },
+                    updatedAt = updatedAt,
+                )
+            if (rows == 0) {
+                throw NotFoundError("Area", id)
             }
         }
 

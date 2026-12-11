@@ -2,20 +2,30 @@ package com.mytuin.gardenplanner.ui.components.labels
 
 import androidx.annotation.StringRes
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
+import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
+import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
+import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
 
 private val ACTIVITY_TYPE_LABELS: Map<ActivityType, Int> =
     mapOf(
@@ -245,3 +255,134 @@ fun inboxItemTypeLabelResById(rawId: String): Int =
 @StringRes
 fun inboxEntityTypeLabelRes(entityType: InboxItemRelatedEntityType): Int =
     INBOX_ENTITY_TYPE_LABELS[entityType] ?: R.string.inbox_triggered_source_rule
+
+@StringRes
+fun plantingMethodLabelRes(method: PlantingMethod): Int =
+    when (method) {
+        PlantingMethod.DIRECT_SOW -> R.string.planting_method_direct_sow
+        PlantingMethod.TRANSPLANT -> R.string.planting_method_transplant
+        PlantingMethod.PLANTING_BARE_ROOT -> R.string.planting_method_bare_root
+        PlantingMethod.PLANTING_CONTAINER -> R.string.planting_method_container
+        PlantingMethod.DIVISION -> R.string.planting_method_division
+        PlantingMethod.PROPAGATION -> R.string.planting_method_propagation
+        PlantingMethod.OTHER -> R.string.vocab_common_other
+        PlantingMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun wateringMethodLabelRes(method: WateringMethod): Int =
+    when (method) {
+        WateringMethod.HAND_WATERED -> R.string.watering_method_hand_watered
+        WateringMethod.HOSE -> R.string.watering_method_hose
+        WateringMethod.WATERING_CAN -> R.string.watering_method_watering_can
+        WateringMethod.DRIP -> R.string.watering_method_drip
+        WateringMethod.SPRINKLER -> R.string.watering_method_sprinkler
+        WateringMethod.IRRIGATION_SYSTEM -> R.string.watering_method_irrigation_system
+        WateringMethod.RAIN -> R.string.watering_method_rain
+        WateringMethod.OTHER -> R.string.vocab_common_other
+        WateringMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun feedingMethodLabelRes(method: FeedingMethod): Int =
+    when (method) {
+        FeedingMethod.SURFACE_APPLICATION -> R.string.feeding_method_surface_application
+        FeedingMethod.INCORPORATED -> R.string.feeding_method_incorporated
+        FeedingMethod.LIQUID_FEED -> R.string.feeding_method_liquid_feed
+        FeedingMethod.FOLIAR_FEED -> R.string.feeding_method_foliar_feed
+        FeedingMethod.COMPOST_APPLICATION -> R.string.feeding_method_compost_application
+        FeedingMethod.OTHER -> R.string.vocab_common_other
+        FeedingMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun pruningMethodLabelRes(method: PruningMethod): Int =
+    when (method) {
+        PruningMethod.DEADHEADING -> R.string.pruning_method_deadheading
+        PruningMethod.THINNING -> R.string.pruning_method_thinning
+        PruningMethod.HEADING_BACK -> R.string.pruning_method_heading_back
+        PruningMethod.SHAPING -> R.string.pruning_method_shaping
+        PruningMethod.REMOVAL_OF_DAMAGED_GROWTH -> R.string.pruning_method_damaged_growth
+        PruningMethod.REJUVENATION -> R.string.pruning_method_rejuvenation
+        PruningMethod.OTHER -> R.string.vocab_common_other
+        PruningMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun soilWorkMethodLabelRes(method: SoilWorkMethod): Int =
+    when (method) {
+        SoilWorkMethod.DIGGING -> R.string.soil_work_method_digging
+        SoilWorkMethod.LOOSENING -> R.string.soil_work_method_loosening
+        SoilWorkMethod.CULTIVATION -> R.string.soil_work_method_cultivation
+        SoilWorkMethod.BED_PREPARATION -> R.string.soil_work_method_bed_preparation
+        SoilWorkMethod.AMENDMENT_INCORPORATION -> R.string.soil_work_method_amendment
+        SoilWorkMethod.MULCHING -> R.string.soil_work_method_mulching
+        SoilWorkMethod.DRAINAGE_WORK -> R.string.soil_work_method_drainage_work
+        SoilWorkMethod.OTHER -> R.string.vocab_common_other
+        SoilWorkMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun interventionTypeLabelRes(type: InterventionType): Int =
+    when (type) {
+        InterventionType.PEST_CONTROL -> R.string.intervention_type_pest_control
+        InterventionType.DISEASE_MANAGEMENT -> R.string.intervention_type_disease_management
+        InterventionType.WEED_CONTROL -> R.string.intervention_type_weed_control
+        InterventionType.PHYSICAL_PROTECTION -> R.string.intervention_type_physical_protection
+        InterventionType.SHADE_OR_FROST_COVER -> R.string.intervention_type_shade_or_frost_cover
+        InterventionType.SUPPORT_OR_STAKING -> R.string.intervention_type_support_or_staking
+        InterventionType.SOIL_AMENDMENT -> R.string.intervention_type_soil_amendment
+        InterventionType.CORRECTIVE_TREATMENT -> R.string.intervention_type_corrective_treatment
+        InterventionType.OTHER -> R.string.vocab_common_other
+        InterventionType.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun harvestSizeCategoryLabelRes(category: HarvestSizeCategory): Int =
+    when (category) {
+        HarvestSizeCategory.VERY_SMALL -> R.string.harvest_size_very_small
+        HarvestSizeCategory.SMALL -> R.string.harvest_size_small
+        HarvestSizeCategory.REGULAR -> R.string.harvest_size_regular
+        HarvestSizeCategory.LARGE -> R.string.harvest_size_large
+        HarvestSizeCategory.VERY_LARGE -> R.string.harvest_size_very_large
+    }
+
+@StringRes
+fun preservationMethodLabelRes(method: PreservationMethod): Int =
+    when (method) {
+        PreservationMethod.CANNING -> R.string.preservation_method_canning
+        PreservationMethod.FREEZING -> R.string.preservation_method_freezing
+        PreservationMethod.DRYING -> R.string.preservation_method_drying
+        PreservationMethod.FERMENTING -> R.string.preservation_method_fermenting
+        PreservationMethod.PICKLING -> R.string.preservation_method_pickling
+        PreservationMethod.STORING -> R.string.preservation_method_storing
+        PreservationMethod.OTHER -> R.string.vocab_common_other
+        PreservationMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun propagationMethodLabelRes(method: PropagationMethod): Int =
+    when (method) {
+        PropagationMethod.SEED -> R.string.propagation_method_seed
+        PropagationMethod.DIVISION -> R.string.propagation_method_division
+        PropagationMethod.CUTTING -> R.string.propagation_method_cutting
+        PropagationMethod.LAYERING -> R.string.propagation_method_layering
+        PropagationMethod.GRAFTING -> R.string.propagation_method_grafting
+        PropagationMethod.BUDDING -> R.string.propagation_method_budding
+        PropagationMethod.OFFSET -> R.string.propagation_method_offset
+        PropagationMethod.RUNNER -> R.string.propagation_method_runner
+        PropagationMethod.TISSUE_CULTURE -> R.string.propagation_method_tissue_culture
+        PropagationMethod.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun activityDetailMethodLabelRes(detail: ActivityDetail): Int? =
+    when (detail) {
+        ActivityDetail.Plain -> null
+        is ActivityDetail.Planting -> detail.method?.let(::plantingMethodLabelRes)
+        is ActivityDetail.Watering -> detail.method?.let(::wateringMethodLabelRes)
+        is ActivityDetail.Feeding -> detail.method?.let(::feedingMethodLabelRes)
+        is ActivityDetail.Pruning -> detail.method?.let(::pruningMethodLabelRes)
+        is ActivityDetail.SoilWork -> detail.method?.let(::soilWorkMethodLabelRes)
+        is ActivityDetail.Intervention -> detail.method?.let(::interventionTypeLabelRes)
+    }

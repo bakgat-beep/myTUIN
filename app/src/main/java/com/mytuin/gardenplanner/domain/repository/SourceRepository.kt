@@ -21,6 +21,8 @@ interface SourceRepository {
 
     suspend fun insert(source: Source)
 
+    suspend fun update(source: Source)
+
     suspend fun updateStatus(
         id: String,
         status: SourceStatus,

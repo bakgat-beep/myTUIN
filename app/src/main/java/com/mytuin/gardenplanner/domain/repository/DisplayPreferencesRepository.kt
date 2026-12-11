@@ -1,23 +1,15 @@
 package com.mytuin.gardenplanner.domain.repository
 
 import com.mytuin.gardenplanner.domain.display.DisplayPreferences
+import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Repository interface for display preferences.
+ * Repository interface for device-local display and notification preferences.
  *
- * DEC-042. A171 split: this is the DataStore side (step 6j). The Room
- * side for garden-affecting preferences is step 6i.
- *
- * S4: a single Flow<DisplayPreferences>, not three separate flows.
- *
- * No production consumer yet. When the settings UI or the theme
- * selection lands, it becomes the first.
- *
- * S2: display preferences are excluded from export per DEC-042. Any
- * future export step must not call this repository.
+ * DEC-042: per-device preferences are excluded from garden JSON export.
  */
 interface DisplayPreferencesRepository {
     val preferences: Flow<DisplayPreferences>
@@ -35,4 +27,21 @@ interface DisplayPreferencesRepository {
     suspend fun setDismissedSoilTestingPrompt(dismissed: Boolean)
 
     suspend fun setIncludeExperimentalRules(enabled: Boolean)
+
+    suspend fun setRemindersEnabled(enabled: Boolean)
+
+    suspend fun setReminderFrequency(frequency: ReminderFrequency)
+
+    suspend fun setQuietHours(
+        enabled: Boolean,
+        startHour: Int,
+        endHour: Int,
+    )
+
+    suspend fun setDisabledReminderCategories(categories: Set<String>)
+
+    suspend fun recordReminderDelivery(
+        sentAtMillis: Long,
+        notifiedSignatures: Set<String>,
+    )
 }

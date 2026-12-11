@@ -4,9 +4,11 @@ import com.mytuin.gardenplanner.domain.error.NotFoundError
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.appendHistoricalCorrectionNote
-import com.mytuin.gardenplanner.domain.usecases.toUtcLocalDate
+import com.mytuin.gardenplanner.domain.usecases.toLocalDate
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 
 data class UpdateObservationInput(
@@ -21,6 +23,7 @@ data class UpdateObservationInput(
     val structuredValues: String?,
     val notes: String?,
     val correctionReason: String? = null,
+    val zoneId: ZoneId = ZoneOffset.UTC,
 )
 
 class UpdateObservation
@@ -42,7 +45,7 @@ class UpdateObservation
                     existing.structuredValues != input.structuredValues
             val priorSummary =
                 if (materialChanged) {
-                    "${existing.observationType.id} on ${existing.observedAt.toUtcLocalDate()}"
+                    "${existing.observationType.id} on ${existing.observedAt.toLocalDate(input.zoneId)}"
                 } else {
                     null
                 }
@@ -52,6 +55,7 @@ class UpdateObservation
                     correctedAtMillis = clock.nowMillis(),
                     priorSummary = priorSummary,
                     reason = input.correctionReason,
+                    zoneId = input.zoneId,
                 )
             repository.update(
                 existing.copy(

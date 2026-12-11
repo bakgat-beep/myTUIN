@@ -7,6 +7,10 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Plan
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
+import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationEvidence
+import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationFactor
+import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
 import com.mytuin.gardenplanner.domain.usecases.plan.AddPlanTarget
 import com.mytuin.gardenplanner.domain.usecases.plan.ArchivePlan
 import com.mytuin.gardenplanner.domain.usecases.plan.CompletePlanOccurrence
@@ -16,7 +20,9 @@ import com.mytuin.gardenplanner.domain.usecases.plan.RestorePlan
 import com.mytuin.gardenplanner.domain.usecases.plan.UncompletePlanTarget
 import com.mytuin.gardenplanner.domain.usecases.plan.UpdatePlan
 import com.mytuin.gardenplanner.domain.usecases.plan.UpdatePlanStatus
+import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveRecommendationHistory
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
@@ -24,15 +30,28 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
+import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlanRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
+import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import java.time.Instant
 import java.time.LocalDate
@@ -63,6 +82,8 @@ class PlanDetailViewModelTest {
     private lateinit var spaceRepo: FakeGrowingSpaceRepository
     private lateinit var plantRepo: FakePlantRepository
     private lateinit var gardenRepo: FakeGardenRepository
+    private lateinit var recRepo: FakeRecommendationRepository
+    private lateinit var decisionRepo: FakeUserDecisionRepository
 
     @Before
     fun setUp() {
@@ -72,6 +93,8 @@ class PlanDetailViewModelTest {
         spaceRepo = FakeGrowingSpaceRepository()
         plantRepo = FakePlantRepository()
         gardenRepo = FakeGardenRepository()
+        recRepo = FakeRecommendationRepository()
+        decisionRepo = FakeUserDecisionRepository()
     }
 
     @After
@@ -87,6 +110,19 @@ class PlanDetailViewModelTest {
             growingSpaceRepository = spaceRepo,
             plantRepository = plantRepo,
             gardenRepository = gardenRepo,
+            userDecisionRepository = decisionRepo,
+            observeRecommendationHistory =
+                ObserveRecommendationHistory(
+                    recommendationRepository = recRepo,
+                    userDecisionRepository = decisionRepo,
+                    planRepository = planRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    sourceRepository = FakeSourceRepository(),
+                    problemRepository = FakeProblemRepository(),
+                    experimentRepository = FakeExperimentRepository(),
+                    clock = clock,
+                ),
             updatePlan = UpdatePlan(planRepo, clock),
             updatePlanStatus = UpdatePlanStatus(planRepo, clock),
             archivePlan = ArchivePlan(planRepo, clock),
@@ -264,5 +300,117 @@ class PlanDetailViewModelTest {
             vm.restore()
             advanceUntilIdle()
             assertEquals(RecordStatus.ACTIVE, planRepo.getPlan("plan_1")?.recordStatus)
+        }
+
+    @Test
+    fun observes_linked_decisions_override_reason_and_origin_recommendation_snapshot() =
+        runTest(dispatcher) {
+            gardenRepo.insert(
+                Garden("g_1", "Plot", null, "ZA", null, null, null, null, "UTC", Hemisphere.SOUTHERN, RecordStatus.ACTIVE, 1L, 1L),
+            )
+            spaceRepo.insert(
+                GrowingSpace(
+                    "s_1",
+                    "g_1",
+                    "North Bed",
+                    GrowingSpaceType.RAISED_BED,
+                    RecordStatus.ACTIVE,
+                    null,
+                    2.0,
+                    1.0,
+                    null,
+                    null,
+                    2.0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    1L,
+                    1L,
+                ),
+            )
+            planRepo.insert(
+                Plan(
+                    id = "plan_1",
+                    gardenId = "g_1",
+                    planType = ActivityType.PLANTING,
+                    status = PlanningStatus.PLANNED,
+                    recordStatus = RecordStatus.ACTIVE,
+                    createdAt = 1_000L,
+                    updatedAt = 1_000L,
+                    plannedStart = KnownDate(LocalDate.of(2026, 4, 15)),
+                    plannedEnd = null,
+                    quantity = null,
+                    unit = null,
+                    priority = PlanningPriority.NORMAL,
+                    recurrence = null,
+                    notes = "Try tomatoes under fleece",
+                ),
+            )
+            recRepo.insertRecommendation(
+                Recommendation(
+                    id = "rec_1",
+                    gardenId = "g_1",
+                    createdAt = 900L,
+                    subjectType = RecommendationSubjectType.GROWING_SPACE,
+                    subjectId = "s_1",
+                    recommendationType = ActivityType.PLANTING,
+                    status = RecommendationStatus.MARGINAL,
+                    confidence = Confidence.MODERATE,
+                    overallResult = "Soil drains slowly after rain",
+                    expiresAt = null,
+                    context = "growing_space:s_1",
+                    notes = null,
+                ),
+            )
+            recRepo.insertFactor(
+                RecommendationFactor(
+                    id = "rf_1",
+                    recommendationId = "rec_1",
+                    dimension = SuitabilityDimension.WATER,
+                    result = RecommendationFactorResult.MARGINAL,
+                    confidence = Confidence.MODERATE,
+                    weight = 1.0,
+                    reasonType = RecommendationReasonType.WATER_CONSTRAINT,
+                    notes = "Add gravel drainage",
+                ),
+            )
+            recRepo.insertEvidence(
+                RecommendationEvidence(
+                    id = "re_1",
+                    recommendationId = "rec_1",
+                    sourceType = RecommendationEvidenceSourceType.MEASUREMENT,
+                    sourceId = "meas_drain",
+                    role = RecommendationEvidenceRole.WEAKLY_CONTRADICTS,
+                    notes = "Recorded 4h puddle after storm",
+                ),
+            )
+            decisionRepo.insert(
+                UserDecision(
+                    id = "dec_override",
+                    gardenId = "g_1",
+                    decisionType = UserDecisionType.OVERRIDDEN,
+                    decidedAt = 950L,
+                    createdAt = 950L,
+                    recommendationId = "rec_1",
+                    planId = "plan_1",
+                    reason = "Raised collar keeps crown dry",
+                    notes = null,
+                ),
+            )
+
+            val vm = buildVm("plan_1")
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(1, state.linkedDecisions.size)
+            assertEquals(UserDecisionType.OVERRIDDEN, state.linkedDecisions.single().decisionType)
+            assertEquals("Raised collar keeps crown dry", state.linkedDecisions.single().reason)
+
+            val snapshot = requireNotNull(state.originRecommendation)
+            assertEquals("rec_1", snapshot.recommendation.id)
+            assertEquals(1, snapshot.factors.size)
+            assertEquals(1, snapshot.evidence.size)
+            assertEquals(1, snapshot.decisions.size)
         }
 }

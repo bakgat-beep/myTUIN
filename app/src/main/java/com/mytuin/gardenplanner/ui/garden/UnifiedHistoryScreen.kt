@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Yard
@@ -56,20 +57,30 @@ import com.mytuin.gardenplanner.ui.activity.EditLogDialog
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.experimentStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.harvestSizeCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planningStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantInstanceLifecycleLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.recommendationStatusLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
+import com.mytuin.gardenplanner.ui.planner.RecommendationSnapshotDialog
+import com.mytuin.gardenplanner.ui.sources.SourceCitationBadge
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnifiedHistoryScreen(
@@ -79,6 +90,8 @@ fun UnifiedHistoryScreen(
     onSpaceClick: (spaceId: String) -> Unit,
     onPlanClick: (planId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDecisionHistory: () -> Unit = {},
+    onSourceClick: (sourceId: String) -> Unit = {},
     viewModel: UnifiedHistoryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -87,37 +100,25 @@ fun UnifiedHistoryScreen(
     var editingRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
     val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
 
-    editingRecord?.let { record ->
-        EditLogDialog(
-            record = record,
-            onDismiss = { editingRecord = null },
-            onSaved = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
-        )
-    }
+    UnifiedHistoryDialogsOverlay(
+        uiState = uiState,
+        editingRecord = editingRecord,
+        onDismissEdit = { editingRecord = null },
+        onEditSaved = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
+        onDismissSnapshot = viewModel::dismissRecommendationSnapshot,
+        onSpaceClick = onSpaceClick,
+        onPlanClick = onPlanClick,
+        onSourceClick = onSourceClick,
+    )
 
     Scaffold(
         modifier = modifier.testTag("unified_history_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.unified_history_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("unified_history_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = onOpenMapHistory,
-                        modifier = Modifier.testTag("unified_history_map_timeline_button"),
-                    ) {
-                        Icon(Icons.Filled.Map, contentDescription = null)
-                        Text(
-                            text = stringResource(R.string.unified_history_map_view_action),
-                            modifier = Modifier.padding(start = Spacing.xs),
-                        )
-                    }
-                },
+            UnifiedHistoryTopBar(
+                onNavigateBack = onNavigateBack,
+                onOpenDecisionHistory = onOpenDecisionHistory,
+                onOpenMapHistory = onOpenMapHistory,
             )
         },
     ) { innerPadding ->
@@ -125,8 +126,13 @@ fun UnifiedHistoryScreen(
             uiState = uiState,
             viewModel = viewModel,
             onEditRecord = { editingRecord = it },
+            onOpenDecisionHistory = onOpenDecisionHistory,
+            onSourceClick = onSourceClick,
             onItemClick = { item ->
                 when {
+                    item.recommendationId != null &&
+                        (item.kind is UnifiedHistoryKind.DecisionEntry || item.kind is UnifiedHistoryKind.RecommendationEntry) ->
+                        viewModel.inspectRecommendation(item.recommendationId)
                     item.plantInstanceId != null -> onPlantInstanceClick(item.plantInstanceId)
                     item.spaceId != null -> onSpaceClick(item.spaceId)
                     item.planId != null -> onPlanClick(item.planId)
@@ -137,11 +143,78 @@ fun UnifiedHistoryScreen(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun UnifiedHistoryDialogsOverlay(
+    uiState: UnifiedHistoryUiState,
+    editingRecord: EditableLogRecord?,
+    onDismissEdit: () -> Unit,
+    onEditSaved: () -> Unit,
+    onDismissSnapshot: () -> Unit,
+    onSpaceClick: (String) -> Unit,
+    onPlanClick: (String) -> Unit,
+    onSourceClick: (String) -> Unit,
+) {
+    editingRecord?.let { record ->
+        EditLogDialog(record = record, onDismiss = onDismissEdit, onSaved = onEditSaved)
+    }
+
+    (uiState as? UnifiedHistoryUiState.Ready)?.inspectedSnapshot?.let { snapshot ->
+        RecommendationSnapshotDialog(
+            snapshot = snapshot,
+            zoneId = uiState.zoneId,
+            onDismiss = onDismissSnapshot,
+            onOpenSpace = { spaceId ->
+                onDismissSnapshot()
+                onSpaceClick(spaceId)
+            },
+            onOpenPlan = { planId ->
+                onDismissSnapshot()
+                onPlanClick(planId)
+            },
+            onOpenSource = { sourceId ->
+                onDismissSnapshot()
+                onSourceClick(sourceId)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UnifiedHistoryTopBar(
+    onNavigateBack: () -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+    onOpenMapHistory: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.unified_history_title)) },
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("unified_history_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
+            }
+        },
+        actions = {
+            TextButton(onClick = onOpenDecisionHistory, modifier = Modifier.testTag("unified_history_decisions_button")) {
+                Icon(Icons.Filled.Insights, contentDescription = null)
+                Text(text = stringResource(R.string.unified_history_decisions_link), modifier = Modifier.padding(start = Spacing.xs))
+            }
+            TextButton(onClick = onOpenMapHistory, modifier = Modifier.testTag("unified_history_map_timeline_button")) {
+                Icon(Icons.Filled.Map, contentDescription = null)
+                Text(text = stringResource(R.string.unified_history_map_view_action), modifier = Modifier.padding(start = Spacing.xs))
+            }
+        },
+    )
+}
+
+@Suppress("LongParameterList")
 @Composable
 private fun UnifiedHistoryContent(
     uiState: UnifiedHistoryUiState,
     viewModel: UnifiedHistoryViewModel,
     onEditRecord: (EditableLogRecord) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+    onSourceClick: (String) -> Unit,
     onItemClick: (UnifiedHistoryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -164,17 +237,22 @@ private fun UnifiedHistoryContent(
                 state = uiState,
                 viewModel = viewModel,
                 onEditRecord = onEditRecord,
+                onOpenDecisionHistory = onOpenDecisionHistory,
+                onSourceClick = onSourceClick,
                 onItemClick = onItemClick,
                 modifier = modifier,
             )
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun UnifiedHistoryReadyBody(
     state: UnifiedHistoryUiState.Ready,
     viewModel: UnifiedHistoryViewModel,
     onEditRecord: (EditableLogRecord) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+    onSourceClick: (String) -> Unit,
     onItemClick: (UnifiedHistoryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -194,6 +272,14 @@ private fun UnifiedHistoryReadyBody(
                 contentPadding = PaddingValues(Spacing.screenMargin),
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
             ) {
+                if (state.findings.isNotEmpty()) {
+                    item(key = "findings_summary_banner") {
+                        FindingsSummaryBanner(
+                            count = state.findings.size,
+                            onReview = onOpenDecisionHistory,
+                        )
+                    }
+                }
                 state.yearGroups.forEach { group ->
                     item(key = "year_${group.year}") {
                         Text(
@@ -206,11 +292,46 @@ private fun UnifiedHistoryReadyBody(
                     items(group.items, key = { it.id }) { item ->
                         UnifiedHistoryItemCard(
                             item = item,
+                            zoneId = state.zoneId,
                             onClick = { onItemClick(item) },
                             onEdit = { item.editableRecord?.let(onEditRecord) },
+                            onSourceClick = onSourceClick,
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FindingsSummaryBanner(
+    count: Int,
+    onReview: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth().testTag("unified_history_findings_banner"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Insights, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(
+                    text = stringResource(R.string.unified_history_findings_banner_format, count),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            TextButton(onClick = onReview, modifier = Modifier.testTag("unified_history_review_findings_button")) {
+                Text(stringResource(R.string.unified_history_open_findings_action))
             }
         }
     }
@@ -323,15 +444,14 @@ private fun HistorySecondaryFiltersRow(
 @Composable
 private fun UnifiedHistoryItemCard(
     item: UnifiedHistoryItem,
+    zoneId: ZoneId,
     onClick: () -> Unit,
     onEdit: () -> Unit,
+    onSourceClick: (String) -> Unit,
 ) {
-    val clickableModifier =
-        if (item.plantInstanceId != null || item.spaceId != null || item.planId != null) {
-            Modifier.clickable(onClick = onClick)
-        } else {
-            Modifier
-        }
+    val clickable =
+        item.recommendationId != null || item.plantInstanceId != null || item.spaceId != null || item.planId != null
+    val clickableModifier = if (clickable) Modifier.clickable(onClick = onClick) else Modifier
     Card(
         modifier = Modifier.fillMaxWidth().then(clickableModifier).testTag("history_item_${item.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -343,7 +463,16 @@ private fun UnifiedHistoryItemCard(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 HistoryItemHeader(item = item)
-                HistoryItemMetadata(item = item)
+                HistoryItemMetadata(item = item, zoneId = zoneId)
+                val measurementKind = item.kind as? UnifiedHistoryKind.MeasurementEntry
+                if (measurementKind?.sourceId != null && measurementKind.sourceTitle != null) {
+                    SourceCitationBadge(
+                        sourceTitle = measurementKind.sourceTitle,
+                        sourceStatus = measurementKind.sourceStatus,
+                        onClick = { onSourceClick(measurementKind.sourceId) },
+                        testTag = "history_item_source_${item.id}",
+                    )
+                }
                 if (!item.notes.isNullOrBlank()) {
                     Text(
                         text = item.notes,
@@ -367,15 +496,9 @@ private fun HistoryItemHeader(item: UnifiedHistoryItem) {
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = historyKindTitle(item.kind),
-            style = MaterialTheme.typography.titleSmall,
-        )
+        Text(text = historyKindTitle(item.kind), style = MaterialTheme.typography.titleSmall)
         if (item.isArchived) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            ) {
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.outlineVariant) {
                 Text(
                     text = stringResource(R.string.status_archived),
                     style = MaterialTheme.typography.labelSmall,
@@ -387,12 +510,15 @@ private fun HistoryItemHeader(item: UnifiedHistoryItem) {
 }
 
 @Composable
-private fun HistoryItemMetadata(item: UnifiedHistoryItem) {
+private fun HistoryItemMetadata(
+    item: UnifiedHistoryItem,
+    zoneId: ZoneId = ZoneOffset.UTC,
+) {
     val dateText =
-        remember(item.timestampMillis) {
+        remember(item.timestampMillis, zoneId) {
             Instant
                 .ofEpochMilli(item.timestampMillis)
-                .atZone(ZoneOffset.UTC)
+                .atZone(zoneId)
                 .toLocalDate()
                 .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
         }
@@ -414,32 +540,63 @@ private fun HistoryItemMetadata(item: UnifiedHistoryItem) {
 private fun historyKindTitle(kind: UnifiedHistoryKind): String =
     when (kind) {
         is UnifiedHistoryKind.Planting -> kind.plantName
-        is UnifiedHistoryKind.ActivityEntry -> {
-            val base = stringResource(activityTypeLabelRes(kind.activityType))
-            kind.quantityText?.let { "$base ($it)" } ?: base
-        }
+        is UnifiedHistoryKind.ActivityEntry -> activityKindTitle(kind)
         is UnifiedHistoryKind.ObservationEntry -> stringResource(observationTypeLabelRes(kind.observationType))
         is UnifiedHistoryKind.HarvestEntry -> stringResource(R.string.unified_history_harvest_format, kind.quantityText)
         is UnifiedHistoryKind.HarvestLossEntry -> stringResource(R.string.unified_history_loss_format, kind.quantityText)
         is UnifiedHistoryKind.MeasurementEntry ->
             "${stringResource(measurementPropertyLabelRes(kind.property))}: ${kind.valueText}"
         is UnifiedHistoryKind.PlanEntry ->
-            stringResource(
-                R.string.unified_history_plan_format,
-                stringResource(activityTypeLabelRes(kind.planType)),
-            )
+            stringResource(R.string.unified_history_plan_format, stringResource(activityTypeLabelRes(kind.planType)))
+        is UnifiedHistoryKind.DecisionEntry ->
+            stringResource(R.string.unified_history_decision_format, stringResource(userDecisionTypeLabelRes(kind.decisionType)))
+        is UnifiedHistoryKind.RecommendationEntry ->
+            stringResource(R.string.unified_history_rec_format, stringResource(recommendationStatusLabelRes(kind.status)))
+        is UnifiedHistoryKind.ExperimentEntry -> kind.name
     }
+
+@Composable
+private fun activityKindTitle(kind: UnifiedHistoryKind.ActivityEntry): String {
+    val typeLabel = stringResource(activityTypeLabelRes(kind.activityType))
+    val methodLabel = activityDetailMethodLabelRes(kind.detail)?.let { stringResource(it) }
+    val base =
+        if (methodLabel != null) {
+            stringResource(R.string.timeline_activity_with_method_format, typeLabel, methodLabel)
+        } else {
+            typeLabel
+        }
+    return kind.quantityText?.let { "$base ($it)" } ?: base
+}
 
 @Composable
 private fun historyKindSubtitle(kind: UnifiedHistoryKind): String? =
     when (kind) {
         is UnifiedHistoryKind.Planting -> kind.lifecycle?.let { stringResource(plantInstanceLifecycleLabelRes(it)) }
         is UnifiedHistoryKind.ObservationEntry -> stringResource(confidenceLabelRes(kind.confidence))
+        is UnifiedHistoryKind.HarvestEntry -> harvestKindSubtitle(kind)
         is UnifiedHistoryKind.HarvestLossEntry -> kind.cause?.let { stringResource(harvestLossCauseLabelRes(it)) }
         is UnifiedHistoryKind.MeasurementEntry -> stringResource(confidenceLabelRes(kind.confidence))
         is UnifiedHistoryKind.PlanEntry -> stringResource(planningStatusLabelRes(kind.status))
-        is UnifiedHistoryKind.ActivityEntry, is UnifiedHistoryKind.HarvestEntry -> null
+        is UnifiedHistoryKind.DecisionEntry ->
+            kind.recommendationStatus?.let { stringResource(recommendationStatusLabelRes(it)) }
+        is UnifiedHistoryKind.RecommendationEntry -> recommendationKindSubtitle(kind)
+        is UnifiedHistoryKind.ExperimentEntry -> stringResource(experimentStatusLabelRes(kind.status))
+        is UnifiedHistoryKind.ActivityEntry -> null
     }
+
+@Composable
+private fun harvestKindSubtitle(kind: UnifiedHistoryKind.HarvestEntry): String? =
+    listOfNotNull(
+        kind.sizeCategory?.let { stringResource(harvestSizeCategoryLabelRes(it)) },
+        kind.preservationMethod?.let { stringResource(preservationMethodLabelRes(it)) },
+    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+@Composable
+private fun recommendationKindSubtitle(kind: UnifiedHistoryKind.RecommendationEntry): String =
+    listOfNotNull(
+        stringResource(confidenceLabelRes(kind.confidence)),
+        if (kind.isExpired) stringResource(R.string.decision_history_expired_badge) else null,
+    ).joinToString(" · ")
 
 private fun categoryLabelRes(category: UnifiedHistoryCategory): Int =
     when (category) {
@@ -450,4 +607,6 @@ private fun categoryLabelRes(category: UnifiedHistoryCategory): Int =
         UnifiedHistoryCategory.HARVESTS_AND_LOSSES -> R.string.unified_history_cat_harvests
         UnifiedHistoryCategory.SOIL -> R.string.unified_history_cat_soil
         UnifiedHistoryCategory.PLANS -> R.string.unified_history_cat_plans
+        UnifiedHistoryCategory.DECISIONS -> R.string.unified_history_cat_decisions
+        UnifiedHistoryCategory.EXPERIMENTS -> R.string.unified_history_cat_experiments
     }

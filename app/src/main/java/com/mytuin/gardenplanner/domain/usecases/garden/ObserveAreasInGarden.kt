@@ -10,5 +10,8 @@ class ObserveAreasInGarden
     constructor(
         private val repository: AreaRepository,
     ) {
-        operator fun invoke(gardenId: String): Flow<List<Area>> = repository.observeAreasInGarden(gardenId, includeArchived = false)
+        operator fun invoke(
+            gardenId: String,
+            includeArchived: Boolean = false,
+        ): Flow<List<Area>> = repository.observeAreasInGarden(gardenId, includeArchived = includeArchived)
     }

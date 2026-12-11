@@ -246,7 +246,13 @@ class GardenBackupAtomicityTest {
                     db.plantProblemRelationshipDao(),
                     db.plantSourceDao(),
                 ),
-            preferenceRepository = GardenPreferenceRepositoryImpl(db.gardenPreferenceDao(), db.gardenDao(), db.plantDao()),
+            preferenceRepository =
+                GardenPreferenceRepositoryImpl(
+                    db.gardenPreferenceDao(),
+                    db.gardenDao(),
+                    db.plantDao(),
+                    RoomTransactionRunner(db),
+                ),
             areaRepository = AreaRepositoryImpl(db.areaDao()),
             growingSpaceRepository = spaceRepo,
             growingSpaceHistoryRepository = GrowingSpaceHistoryRepositoryImpl(db.growingSpaceHistoryDao()),

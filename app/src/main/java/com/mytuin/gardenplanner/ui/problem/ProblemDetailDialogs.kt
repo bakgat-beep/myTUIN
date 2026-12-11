@@ -42,6 +42,7 @@ import com.mytuin.gardenplanner.ui.components.labels.problemStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private val OBS_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -99,10 +100,11 @@ internal fun EditProblemDialog(
         notes: String?,
         correctionReason: String?,
     ) -> Unit,
+    isSaving: Boolean = false,
 ) {
     val draft = remember(problem.id) { EditProblemDraft(problem) }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.problem_detail_edit_title)) },
         text = { EditProblemBody(draft = draft) },
         confirmButton = {
@@ -120,14 +122,14 @@ internal fun EditProblemDialog(
                         draft.correctionReason,
                     )
                 },
-                enabled = draft.name.isNotBlank(),
+                enabled = !isSaving && draft.name.isNotBlank(),
                 modifier = Modifier.testTag("edit_problem_save_button"),
             ) {
                 Text(stringResource(R.string.form_action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text(stringResource(R.string.form_action_cancel))
             }
         },
@@ -253,17 +255,20 @@ internal fun LinkObservationDialog(
     availableObservations: List<Observation>,
     onDismiss: () -> Unit,
     onLink: (observationId: String, direction: ProblemEvidenceDirection?, notes: String?) -> Unit,
+    gardenZoneId: ZoneId = ZoneOffset.UTC,
+    isSaving: Boolean = false,
 ) {
     var selectedObsId by remember(availableObservations) { mutableStateOf(availableObservations.firstOrNull()?.id) }
     var selectedDirection by remember { mutableStateOf(ProblemEvidenceDirection.SUPPORTS) }
     var notes by remember { mutableStateOf("") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.problem_detail_link_obs_title)) },
         text = {
             LinkObservationBody(
                 availableObservations = availableObservations,
+                gardenZoneId = gardenZoneId,
                 selectedObsId = selectedObsId,
                 onSelectObs = { selectedObsId = it },
                 selectedDirection = selectedDirection,
@@ -275,14 +280,14 @@ internal fun LinkObservationDialog(
         confirmButton = {
             TextButton(
                 onClick = { selectedObsId?.let { id -> onLink(id, selectedDirection, notes) } },
-                enabled = selectedObsId != null,
+                enabled = !isSaving && selectedObsId != null,
                 modifier = Modifier.testTag("link_obs_confirm_button"),
             ) {
                 Text(stringResource(R.string.form_action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text(stringResource(R.string.form_action_cancel))
             }
         },
@@ -294,6 +299,7 @@ internal fun LinkObservationDialog(
 @Composable
 private fun LinkObservationBody(
     availableObservations: List<Observation>,
+    gardenZoneId: ZoneId,
     selectedObsId: String?,
     onSelectObs: (String) -> Unit,
     selectedDirection: ProblemEvidenceDirection,
@@ -315,7 +321,7 @@ private fun LinkObservationBody(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
             availableObservations.forEach { obs ->
-                val obsDate = Instant.ofEpochMilli(obs.observedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+                val obsDate = Instant.ofEpochMilli(obs.observedAt).atZone(gardenZoneId).toLocalDate()
                 val dateStr = obsDate.format(OBS_DATE_FORMATTER)
                 val typeStr = stringResource(observationTypeLabelRes(obs.observationType))
                 val snippet =

@@ -9,53 +9,78 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val LightColorScheme =
     lightColorScheme(
         primary = Forest,
-        onPrimary = Color.White,
-        primaryContainer = Sage,
+        onPrimary = IvorySheet,
+        primaryContainer = SoftSageWash,
         onPrimaryContainer = DeepForest,
-        secondary = Sage,
-        onSecondary = Color.White,
+        secondary = Terracotta,
+        onSecondary = IvorySheet,
+        secondaryContainer = SandstoneWash,
+        onSecondaryContainer = LoamBrown,
+        tertiary = Ochre,
+        onTertiary = IvorySheet,
+        tertiaryContainer = HoneyWash,
+        onTertiaryContainer = UmberInk,
         background = WarmWhite,
         onBackground = Charcoal,
         surface = WarmWhite,
         onSurface = Charcoal,
         surfaceVariant = Paper,
-        onSurfaceVariant = Charcoal,
-        outline = Stone,
+        onSurfaceVariant = GraphiteEarth,
+        surfaceContainerLowest = IvorySheet,
+        surfaceContainerLow = Paper,
+        surfaceContainer = LinenPaper,
+        surfaceContainerHigh = OatCard,
+        surfaceContainerHighest = KraftTan,
+        outline = MidStone,
         outlineVariant = Stone,
         error = Clay,
-        onError = Color.White,
+        onError = IvorySheet,
+        errorContainer = BlushClay,
+        onErrorContainer = DeepRust,
     )
 
 private val DarkColorScheme =
     darkColorScheme(
-        primary = Sage,
-        onPrimary = DeepForest,
-        primaryContainer = DeepForest,
-        onPrimaryContainer = Sage,
-        secondary = Sage,
-        onSecondary = DeepForest,
+        primary = DarkSoftFern,
+        onPrimary = DarkDeepCanopy,
+        primaryContainer = DarkCanopyContainer,
+        onPrimaryContainer = SoftSageWash,
+        secondary = DarkSoftTerracotta,
+        onSecondary = DarkLoamText,
+        secondaryContainer = DarkTerracottaContainer,
+        onSecondaryContainer = DarkSandstoneText,
+        tertiary = DarkWarmStraw,
+        onTertiary = DarkUmberText,
+        tertiaryContainer = DarkStrawContainer,
+        onTertiaryContainer = DarkHoneyText,
         background = DarkSurface,
-        onBackground = WarmWhite,
+        onBackground = DarkParchmentText,
         surface = DarkSurface,
-        onSurface = WarmWhite,
+        onSurface = DarkParchmentText,
         surfaceVariant = DarkSurfaceVariant,
-        onSurfaceVariant = WarmWhite,
+        onSurfaceVariant = DarkMutedLinen,
+        surfaceContainerLowest = DarkSurfaceLowest,
+        surfaceContainerLow = DarkSurfaceLow,
+        surfaceContainer = DarkSurfaceVariant,
+        surfaceContainerHigh = DarkSurfaceHigh,
+        surfaceContainerHighest = DarkSurfaceHighest,
         outline = MidStone,
-        outlineVariant = MidStone,
-        error = Clay,
-        onError = Color.White,
+        outlineVariant = DarkOutlineVariant,
+        error = DarkClayError,
+        onError = DarkClayOnError,
+        errorContainer = DarkClayContainer,
+        onErrorContainer = DarkClayOnContainer,
     )
 
 /**
- * V1_VISUAL_DESIGN_SPECIFICATION §53–§55: both themes supported.
- * Light is the default; dark follows the system.
+ * Pressed-paper & soft earthy botanical Material 3 theme supporting
+ * both sunlit parchment light mode and evening compost dark mode.
  */
 @Composable
 fun MyTuinTheme(
@@ -68,15 +93,17 @@ fun MyTuinTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val activity = view.context.findActivity() ?: return@SideEffect
-            WindowCompat
-                .getInsetsController(activity.window, view)
-                .isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(activity.window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
         }
     }
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = MyTuinTypography,
+        shapes = MyTuinShapes,
         content = content,
     )
 }

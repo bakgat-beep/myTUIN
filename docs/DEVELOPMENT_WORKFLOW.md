@@ -1,9 +1,9 @@
 # Development workflow
 
 **Document:** `docs/DEVELOPMENT_WORKFLOW.md`
-**Version:** 0.3
-**Status:** Working specification
-**Last updated:** October 2026
+**Version:** 0.4
+**Status:** Active specification
+**Last updated:** December 2026
 
 ---
 
@@ -215,41 +215,30 @@ change, not just compilation success.
 ### Application and schema versions
 
 - App version: `0.1.0`
-- Database schema: `4`
+- Database schema: `30` (Room auto-migrations v1 → v30, plus `MIGRATION_19_20`)
 
 The schema version is defined once, in `GARDEN_DATABASE_VERSION` in
 `GardenDatabase.kt`. It is referenced by the `@Database` annotation
-and by the debug diagnostic footer.
+and by runtime migration tests.
 
-### What Phase 0 delivered
+### Current implementation status (post-Phase 0 / V1)
 
-A working Android foundation: layered packages, Room with explicit
-migrations, canonical vocabulary enforcement, repository and use-case
-patterns, Hilt DI, the MapLibre proof of concept, an offline
-verification method, and a green `check` pipeline that runs
-formatting, static analysis, and the full test suite.
+All 40 entities (`garden` through `cultivar_override`), repositories,
+domain recommendation engine, offline inline MapLibre Garden canvas
+(`GardenMapStyle.kt`), Plant Library authoring/import/export (`PlantPackCodec`),
+planning/recurrence (`PlanRecurrence`), activities/soil/harvests/problems,
+Inbox, Experiments, and full-garden backup import/export are implemented
+under `app/src/main`. Phase 0 POC artifacts (`MapLibrePoc` and the debug
+`INTERNET` manifest) have been removed (`DEC-052`).
 
-### What Phase 0 did not deliver
+---
 
-Phase 0 is a foundation. No V1 gardening workflow is end-to-end
-functional in the UI. The five primary screens show empty states; the
-Garden tab shows the MapLibre proof of concept in debug builds. The
-vertical slice — Create Garden → Create Growing Space → Persist →
-Reload → Verify history-safe edit — passes as an instrumented test,
-not as a user journey.
+### Historical Phase 0 closure summary (September 2026)
 
-Three specific gaps are recorded, none of them hidden:
-
-1. **Export does not exist.** The Room/DataStore split required by
-   `DEC-042` is in place, and the repository shapes support export.
-   No export or import code exists yet. That is Phase 7 work per
-   `IMPLEMENTATION_PLAN.md` §9.
-2. **MapLibre drag-vertex-to-move is not implemented.** The other
-   five §22 interactions are demonstrated. The gap is documented in
-   `MapLibrePoc.kt`.
-3. **Phase 0 artefacts are debug-gated and scheduled for removal.**
-   `MapLibrePoc`, `DiagnosticsFooter`, and the debug `INTERNET`
-   permission all disappear when their replacements land.
+Phase 0 delivered the initial layered Android foundation (`Room`, `Hilt`,
+`DataStore`, canonical vocabularies, Spotless, Detekt, and CI-ready local
+checks). The sections below preserve its follow-on Phase 1 note for
+historical traceability.
 
 ### Entering Phase 1
 
@@ -351,8 +340,11 @@ The full current pattern list:
     light_requirement, shade_tolerance, temperature_class,
     frost_sensitivity, heat_tolerance, drought_tolerance,
     salinity_tolerance, waterlogging_tolerance, maintenance_demand,
-    pollination_requirement, container_suitable, value_id, valid_from,
-    valid_to, recorded_at
+    pollination_requirement, container_suitable, value_id,
+    pack_id, pack_version, days_to_maturity_min,
+    days_to_maturity_max, days_to_maturity_typical, spacing_cm,
+    mature_height_cm, mature_width_cm, growth_habit,
+    disease_resistance_notes
 
 ---
 

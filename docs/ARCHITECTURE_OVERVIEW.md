@@ -1,6 +1,6 @@
 # Garden Planner & Manager — One-Page Architecture Overview
 
-**Version:** 1.0 consolidated baseline | **Status:** Pre-development | **Date:** August 2026
+**Version:** 1.0 consolidated baseline (app `0.1.0`, Room schema `30`) | **Status:** Implemented V1 baseline | **Date:** December 2026
 
 ## 1. Architecture diagram
 

@@ -81,4 +81,23 @@ class MapOverlapHitTest {
         assertEquals(listOf("gs_bed"), insideHits)
         assertEquals(listOf("gs_bed"), edgeHits)
     }
+
+    @Test
+    fun `hitTestAllShapes returns areas after foreground plants, spatial objects, and spaces`() {
+        val area =
+            MapShape(
+                id = "area_1",
+                kind = MapShapeKind.Area(name = "South Zone"),
+                geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 10.0, 10.0),
+            )
+        val bed =
+            MapShape(
+                id = "gs_1",
+                kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = "Bed", areaId = "area_1"),
+                geometry = MapEditorGeometryOps.rectangle(2.0, 2.0, 5.0, 5.0),
+            )
+
+        val hits = hitTestAllShapes(listOf(area, bed), Coordinate(3.0, 3.0), toleranceMetres = 0.25)
+        assertEquals(listOf("gs_1", "area_1"), hits)
+    }
 }

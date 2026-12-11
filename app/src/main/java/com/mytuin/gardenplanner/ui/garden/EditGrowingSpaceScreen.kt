@@ -91,6 +91,7 @@ fun EditGrowingSpaceScreen(
                     onSave = viewModel::save,
                     onCancel = onNavigateBack,
                     unitSystem = uiState.unitSystem,
+                    areas = uiState.areas,
                     modifier = Modifier.padding(innerPadding),
                 )
         }
@@ -107,6 +108,7 @@ fun EditGrowingSpaceContent(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    areas: List<com.mytuin.gardenplanner.domain.model.garden.Area> = emptyList(),
 ) {
     val seed = GrowingSpaceFormSeed.fromSpace(space, unitSystem)
     val formState = rememberGrowingSpaceFormState(seed, unitSystem = unitSystem)
@@ -115,6 +117,7 @@ fun EditGrowingSpaceContent(
         formState = formState,
         space = space,
         unitSystem = unitSystem,
+        areas = areas,
         isSaving = isSaving,
         saveError = saveError,
         onSave = onSave,
@@ -129,6 +132,7 @@ private fun EditGrowingSpaceLayout(
     formState: GrowingSpaceFormState,
     space: GrowingSpace,
     unitSystem: UnitSystem,
+    areas: List<com.mytuin.gardenplanner.domain.model.garden.Area>,
     isSaving: Boolean,
     saveError: Boolean,
     onSave: (GrowingSpaceFormData) -> Unit,
@@ -154,6 +158,7 @@ private fun EditGrowingSpaceLayout(
             mode = GrowingSpaceFormMode.EDIT,
             existingGeometryType = space.geometry?.geometryType,
             unitSystem = unitSystem,
+            areas = areas,
         )
         if (saveError) {
             Text(

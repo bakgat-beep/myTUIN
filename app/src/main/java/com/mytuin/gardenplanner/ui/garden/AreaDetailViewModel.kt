@@ -1,0 +1,283 @@
+package com.mytuin.gardenplanner.ui.garden
+
+import android.util.Log
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.Area
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.Measurement
+import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.repository.ActivityRepository
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
+import com.mytuin.gardenplanner.domain.repository.ObservationRepository
+import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveArea
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveSpatialObjectsInGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
+import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
+import com.mytuin.gardenplanner.ui.navigation.Routes
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
+import java.time.ZoneOffset
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LongParameterList")
+@HiltViewModel
+class AreaDetailViewModel
+    @Inject
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        observeArea: ObserveArea,
+        observeGrowingSpacesInGarden: ObserveGrowingSpacesInGarden,
+        observeSpatialObjectsInGarden: ObserveSpatialObjectsInGarden,
+        activityRepository: ActivityRepository,
+        observationRepository: ObservationRepository,
+        measurementRepository: MeasurementRepository,
+        displayPreferencesRepository: DisplayPreferencesRepository,
+        private val updateArea: UpdateArea,
+        private val archiveArea: ArchiveArea,
+        private val restoreArea: RestoreArea,
+    ) : ViewModel() {
+        private val areaId: String =
+            checkNotNull(savedStateHandle[Routes.AREA_DETAIL_ARG_AREA_ID]) {
+                "AreaDetailViewModel requires areaId nav argument"
+            }
+
+        private val _uiState = MutableStateFlow(AreaDetailUiState())
+        val uiState: StateFlow<AreaDetailUiState> = _uiState.asStateFlow()
+
+        init {
+            viewModelScope.launch {
+                observeArea(areaId)
+                    .flatMapLatest { area ->
+                        if (area == null) {
+                            flowOf(AreaDetailInputs(area = null))
+                        } else {
+                            val childrenFlow =
+                                combine(
+                                    observeGrowingSpacesInGarden(area.gardenId),
+                                    observeSpatialObjectsInGarden(area.gardenId),
+                                    displayPreferencesRepository.preferences,
+                                ) { spaces, spatialObjects, prefs ->
+                                    Triple(
+                                        spaces.filter { it.areaId == area.id },
+                                        spatialObjects.filter { it.areaId == area.id },
+                                        prefs.unitSystem,
+                                    )
+                                }
+                            val recordsFlow =
+                                combine(
+                                    activityRepository.observeActivitiesInGarden(area.gardenId),
+                                    observationRepository.observeObservationsInGarden(area.gardenId),
+                                    measurementRepository.observeMeasurementsInGarden(area.gardenId),
+                                ) { activities, observations, measurements ->
+                                    Triple(
+                                        activities.filter { it.areaId == area.id && it.activityType != ActivityType.OBSERVATION },
+                                        observations.filter { it.areaId == area.id },
+                                        measurements.filter { it.areaId == area.id },
+                                    )
+                                }
+                            combine(childrenFlow, recordsFlow) { children, records ->
+                                AreaDetailInputs(
+                                    area = area,
+                                    spaces = children.first,
+                                    spatialObjects = children.second,
+                                    unitSystem = children.third,
+                                    activities = records.first,
+                                    observations = records.second,
+                                    measurements = records.third,
+                                )
+                            }
+                        }
+                    }.catch { e ->
+                        Log.w(TAG, "Failed to observe area $areaId", e)
+                        _uiState.update { it.copy(isLoading = false, loadError = true) }
+                    }.collect { inputs ->
+                        val area = inputs.area
+                        if (area == null) {
+                            _uiState.update { it.copy(area = null, isLoading = false, loadError = true) }
+                        } else {
+                            val computed = area.geometry?.let(MapEditorGeometryOps::dimensionsOf)
+                            val box = area.geometry?.let(MapEditorGeometryOps::boundingBoxOf)
+                            val timeline =
+                                buildTimelineEntries(
+                                    activities = inputs.activities,
+                                    observations = inputs.observations,
+                                    measurements = inputs.measurements,
+                                    unitSystem = inputs.unitSystem,
+                                )
+                            _uiState.update { state ->
+                                state.copy(
+                                    area = area,
+                                    growingSpaces = inputs.spaces,
+                                    spatialObjects = inputs.spatialObjects,
+                                    timelineEntries = timeline,
+                                    unitSystem = inputs.unitSystem,
+                                    boundingWidthMetres = computed?.widthMetres ?: box?.width,
+                                    boundingLengthMetres = computed?.lengthMetres ?: box?.height,
+                                    areaSquareMetres = computed?.areaSquareMetres,
+                                    isLoading = false,
+                                    loadError = false,
+                                )
+                            }
+                        }
+                    }
+            }
+        }
+
+        fun openEditDialog() {
+            _uiState.update { it.copy(showEditDialog = true, editError = null) }
+        }
+
+        fun closeEditDialog() {
+            _uiState.update { it.copy(showEditDialog = false, editError = null) }
+        }
+
+        fun saveEdit(
+            name: String,
+            areaType: AreaType,
+            description: String?,
+        ) {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) {
+                _uiState.update { it.copy(editError = "Area name cannot be empty") }
+                return
+            }
+            viewModelScope.launch {
+                try {
+                    updateArea.updateFields(
+                        areaId = areaId,
+                        name = trimmed,
+                        areaType = areaType,
+                        description = description,
+                    )
+                    _uiState.update { it.copy(showEditDialog = false, editError = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to update area $areaId", e)
+                    _uiState.update { it.copy(editError = e.message ?: "Unable to update area") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to update area $areaId", e)
+                    _uiState.update { it.copy(editError = e.message ?: "Unable to update area") }
+                }
+            }
+        }
+
+        fun archive() {
+            viewModelScope.launch {
+                try {
+                    archiveArea(areaId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to archive area $areaId", e)
+                    _uiState.update { it.copy(actionError = e.message ?: "Unable to archive area") }
+                }
+            }
+        }
+
+        fun restore() {
+            viewModelScope.launch {
+                try {
+                    restoreArea(areaId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to restore area $areaId", e)
+                    _uiState.update { it.copy(actionError = e.message ?: "Unable to restore area") }
+                }
+            }
+        }
+
+        fun clearActionError() {
+            _uiState.update { it.copy(actionError = null) }
+        }
+
+        private fun buildTimelineEntries(
+            activities: List<Activity>,
+            observations: List<Observation>,
+            measurements: List<Measurement>,
+            unitSystem: UnitSystem,
+        ): List<AreaTimelineEntry> {
+            val activityEntries =
+                activities.map { activity ->
+                    AreaTimelineEntry(
+                        id = "act_${activity.id}",
+                        kind = AreaTimelineKind.ActivityEntry(activity.activityType, activity.detail),
+                        timestampMillis = activity.occurredAt,
+                        dateLabel = formatDate(activity.occurredAt),
+                        summary = activity.notes.orEmpty(),
+                    )
+                }
+            val observationEntries =
+                observations.map { obs ->
+                    AreaTimelineEntry(
+                        id = "obs_${obs.id}",
+                        kind = AreaTimelineKind.ObservationEntry(obs.observationType),
+                        timestampMillis = obs.observedAt,
+                        dateLabel = formatDate(obs.observedAt),
+                        summary = obs.notes.orEmpty(),
+                    )
+                }
+            val measurementEntries =
+                measurements.map { meas ->
+                    val millis = meas.measuredAt.toEpochMillisFallback(meas.createdAt)
+                    val formatted = UnitConverter.formatMeasurement(meas.value, meas.unit, unitSystem)
+                    AreaTimelineEntry(
+                        id = "meas_${meas.id}",
+                        kind = AreaTimelineKind.MeasurementEntry(meas.property, formatted),
+                        timestampMillis = millis,
+                        dateLabel = meas.measuredAt.date.toString(),
+                        summary = meas.notes.orEmpty(),
+                    )
+                }
+            return (activityEntries + observationEntries + measurementEntries)
+                .sortedByDescending { it.timestampMillis }
+                .take(MAX_TIMELINE_ITEMS)
+        }
+
+        private fun formatDate(millis: Long): String =
+            Instant
+                .ofEpochMilli(millis)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .toString()
+
+        private fun com.mytuin.gardenplanner.domain.model.garden.KnownDate.toEpochMillisFallback(createdAt: Long): Long =
+            date
+                ?.atStartOfDay(ZoneOffset.UTC)
+                ?.toInstant()
+                ?.toEpochMilli()
+                ?: createdAt
+
+        private data class AreaDetailInputs(
+            val area: Area?,
+            val spaces: List<GrowingSpace> = emptyList(),
+            val spatialObjects: List<SpatialObject> = emptyList(),
+            val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+            val activities: List<Activity> = emptyList(),
+            val observations: List<Observation> = emptyList(),
+            val measurements: List<Measurement> = emptyList(),
+        )
+
+        private companion object {
+            const val TAG = "AreaDetailViewModel"
+            const val MAX_TIMELINE_ITEMS = 15
+        }
+    }

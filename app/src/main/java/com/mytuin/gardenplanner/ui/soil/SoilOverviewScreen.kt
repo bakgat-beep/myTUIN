@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.recommendations.AssessedValue
 import com.mytuin.gardenplanner.domain.recommendations.SpaceConditionSummary
 import com.mytuin.gardenplanner.domain.recommendations.ValueProvenance
@@ -69,8 +70,10 @@ import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.evidenceSourceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
+import com.mytuin.gardenplanner.ui.sources.SourceCitationBadge
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -85,6 +88,7 @@ fun SoilOverviewScreen(
     onOpenRecordSoil: (spaceId: String?, tab: SoilEntryTab) -> Unit,
     onNavigateToSpaceDetail: (spaceId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onSourceClick: (sourceId: String) -> Unit = {},
     viewModel: SoilOverviewViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -136,6 +140,7 @@ fun SoilOverviewScreen(
             onRestoreTestingPrompt = viewModel::restoreTestingPrompt,
             onNavigateToSpaceDetail = onNavigateToSpaceDetail,
             onEditLogRecord = { editingRecord = it },
+            onSourceClick = onSourceClick,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -153,6 +158,7 @@ internal fun SoilOverviewContent(
     onNavigateToSpaceDetail: (spaceId: String) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
     modifier: Modifier = Modifier,
+    onSourceClick: (sourceId: String) -> Unit = {},
 ) {
     when (uiState) {
         SoilOverviewUiState.Loading ->
@@ -178,6 +184,7 @@ internal fun SoilOverviewContent(
                 onRestoreTestingPrompt = onRestoreTestingPrompt,
                 onNavigateToSpaceDetail = onNavigateToSpaceDetail,
                 onEditLogRecord = onEditLogRecord,
+                onSourceClick = onSourceClick,
                 modifier = modifier,
             )
     }
@@ -194,8 +201,10 @@ private fun SoilOverviewReadyBody(
     onRestoreTestingPrompt: () -> Unit,
     onNavigateToSpaceDetail: (spaceId: String) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
+    onSourceClick: (sourceId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val zoneId = remember(state.garden) { state.garden.resolvedZoneId() }
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("soil_overview_list"),
         contentPadding = PaddingValues(Spacing.screenMargin, Spacing.m, Spacing.screenMargin, SOIL_BOTTOM_CLEARANCE),
@@ -233,7 +242,12 @@ private fun SoilOverviewReadyBody(
             item { SoilMutedHintText(R.string.soil_overview_entries_empty, Modifier.testTag("soil_overview_entries_empty")) }
         } else {
             items(state.entries, key = { it.id }) { entry ->
-                SoilLogEntryCard(entry = entry, onEdit = { entry.editableRecord?.let(onEditLogRecord) })
+                SoilLogEntryCard(
+                    entry = entry,
+                    zoneId = zoneId,
+                    onEdit = { entry.editableRecord?.let(onEditLogRecord) },
+                    onSourceClick = onSourceClick,
+                )
             }
         }
     }
@@ -567,7 +581,9 @@ private fun SoilEntriesHeaderRow(
 @Composable
 private fun SoilLogEntryCard(
     entry: SoilOverviewLogEntry,
+    zoneId: ZoneId,
     onEdit: () -> Unit,
+    onSourceClick: (String) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("soil_log_entry_${entry.id}"),
@@ -585,7 +601,7 @@ private fun SoilLogEntryCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                SoilEntryDetails(entry = entry)
+                SoilEntryDetails(entry = entry, zoneId = zoneId, onSourceClick = onSourceClick)
             }
             if (entry.editableRecord != null) {
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("soil_entry_edit_${entry.id}")) {
@@ -618,12 +634,16 @@ private fun SoilEntryTitle(entry: SoilOverviewLogEntry) {
 }
 
 @Composable
-private fun SoilEntryDetails(entry: SoilOverviewLogEntry) {
+private fun SoilEntryDetails(
+    entry: SoilOverviewLogEntry,
+    zoneId: ZoneId = ZoneOffset.UTC,
+    onSourceClick: (String) -> Unit = {},
+) {
     val dateText =
-        remember(entry.timestampMillis) {
+        remember(entry.timestampMillis, zoneId) {
             Instant
                 .ofEpochMilli(entry.timestampMillis)
-                .atZone(ZoneOffset.UTC)
+                .atZone(zoneId)
                 .toLocalDate()
                 .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
         }
@@ -640,6 +660,18 @@ private fun SoilEntryDetails(entry: SoilOverviewLogEntry) {
             is SoilOverviewLogEntry.SoilContainerItem -> dateText
         }
     Text(text = subLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (entry is SoilOverviewLogEntry.MeasurementItem &&
+        entry.measurement.sourceId != null &&
+        entry.sourceTitle != null
+    ) {
+        Spacer(Modifier.size(Spacing.xs))
+        SourceCitationBadge(
+            sourceTitle = entry.sourceTitle,
+            sourceStatus = entry.sourceStatus,
+            onClick = { onSourceClick(entry.measurement.sourceId) },
+            testTag = "soil_entry_source_${entry.id}",
+        )
+    }
     val notes =
         when (entry) {
             is SoilOverviewLogEntry.MeasurementItem -> entry.measurement.notes

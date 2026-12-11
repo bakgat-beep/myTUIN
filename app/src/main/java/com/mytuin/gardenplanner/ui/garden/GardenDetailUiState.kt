@@ -5,6 +5,11 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
 import com.mytuin.gardenplanner.domain.model.location.Country
 
+data class AreaChildCounts(
+    val spaceCount: Int = 0,
+    val spatialObjectCount: Int = 0,
+)
+
 /**
  * State for Garden Detail.
  *
@@ -14,6 +19,9 @@ import com.mytuin.gardenplanner.domain.model.location.Country
 data class GardenDetailUiState(
     val garden: Garden? = null,
     val areas: List<Area> = emptyList(),
+    val hasArchivedAreas: Boolean = false,
+    val showArchivedAreas: Boolean = false,
+    val areaChildCounts: Map<String, AreaChildCounts> = emptyMap(),
     val isLoading: Boolean = true,
     val loadError: Boolean = false,
     val isActiveGarden: Boolean = false,
@@ -25,8 +33,10 @@ data class GardenDetailUiState(
     val editSaveError: Boolean = false,
     val showEditDetailsDialog: Boolean = false,
     val showAddAreaDialog: Boolean = false,
+    val editingArea: Area? = null,
     val editDetailsError: String? = null,
     val areaError: String? = null,
+    val editAreaError: String? = null,
     val savedEvent: SavedEvent? = null,
 ) {
     /** Non-null after a successful save; drives the snackbar and undo. */

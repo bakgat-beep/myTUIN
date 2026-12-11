@@ -27,6 +27,16 @@ class FakeSourceRepository : SourceRepository {
         store.value = store.value + source
     }
 
+    override suspend fun update(source: Source) {
+        if (store.value.none { it.id == source.id }) {
+            throw NotFoundError("Source", source.id)
+        }
+        store.value =
+            store.value.map { existing ->
+                if (existing.id == source.id) source else existing
+            }
+    }
+
     override suspend fun updateStatus(
         id: String,
         status: SourceStatus,

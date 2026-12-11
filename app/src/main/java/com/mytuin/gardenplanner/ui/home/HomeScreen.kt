@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -29,8 +30,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Yard
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,7 +66,7 @@ import com.mytuin.gardenplanner.ui.components.labels.inboxItemTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planningStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.seasonLabelRes
-import com.mytuin.gardenplanner.ui.theme.Moss
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private val HOME_BOTTOM_CLEARANCE = 88.dp
@@ -85,6 +86,7 @@ fun HomeScreen(
     onNavigateToSoil: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToExperiments: () -> Unit = {},
+    onNavigateToSources: () -> Unit = {},
     onPlanClick: (planId: String) -> Unit = {},
     onFeedItemClick: (HomeFeedItem) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
@@ -103,6 +105,7 @@ fun HomeScreen(
         onNavigateToSoil = onNavigateToSoil,
         onNavigateToHistory = onNavigateToHistory,
         onNavigateToExperiments = onNavigateToExperiments,
+        onNavigateToSources = onNavigateToSources,
         onPlanClick = onPlanClick,
         onFeedItemClick = onFeedItemClick,
         onSelectGarden = viewModel::selectGarden,
@@ -127,6 +130,7 @@ fun HomeContent(
     onNavigateToSoil: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToExperiments: () -> Unit = {},
+    onNavigateToSources: () -> Unit = {},
     onPlanClick: (planId: String) -> Unit = {},
     onFeedItemClick: (HomeFeedItem) -> Unit = {},
     onSelectGarden: (gardenId: String) -> Unit = {},
@@ -161,6 +165,7 @@ fun HomeContent(
                 onNavigateToSoil = onNavigateToSoil,
                 onNavigateToHistory = onNavigateToHistory,
                 onNavigateToExperiments = onNavigateToExperiments,
+                onNavigateToSources = onNavigateToSources,
                 onPlanClick = onPlanClick,
                 onFeedItemClick = onFeedItemClick,
                 onDismissSetup = onDismissSetup,
@@ -190,6 +195,7 @@ private fun HomeDashboard(
     onNavigateToSoil: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToExperiments: () -> Unit,
+    onNavigateToSources: () -> Unit,
     onPlanClick: (planId: String) -> Unit,
     onFeedItemClick: (HomeFeedItem) -> Unit,
     onDismissSetup: () -> Unit,
@@ -209,6 +215,7 @@ private fun HomeDashboard(
                 onNavigateToSoil = onNavigateToSoil,
                 onNavigateToHistory = onNavigateToHistory,
                 onNavigateToExperiments = onNavigateToExperiments,
+                onNavigateToSources = onNavigateToSources,
                 onNavigateToPreferences = onNavigateToPreferences,
                 onNavigateToBackup = onNavigateToBackup,
             )
@@ -270,7 +277,9 @@ private fun GardenSummaryCard(
     val garden = state.garden
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("home_garden_summary_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = PaperCardDefaults.botanicalWashColors(),
+        border = PaperCardDefaults.hairlineBorder(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             GardenSummaryHeader(
@@ -396,6 +405,7 @@ private fun QuickToolsRow(
     onNavigateToSoil: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToExperiments: () -> Unit,
+    onNavigateToSources: () -> Unit,
     onNavigateToPreferences: () -> Unit,
     onNavigateToBackup: () -> Unit,
 ) {
@@ -404,43 +414,40 @@ private fun QuickToolsRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        AssistChip(
-            onClick = onNavigateToPlanner,
-            label = { Text(stringResource(R.string.home_action_what_to_grow)) },
-            leadingIcon = { Icon(Icons.Filled.EditCalendar, contentDescription = null) },
-            modifier = Modifier.testTag("home_planner_shortcut"),
-        )
-        AssistChip(
-            onClick = onNavigateToSoil,
-            label = { Text(stringResource(R.string.soil_overview_title)) },
-            leadingIcon = { Icon(Icons.Filled.Layers, contentDescription = null) },
-            modifier = Modifier.testTag("home_soil_shortcut"),
-        )
-        AssistChip(
-            onClick = onNavigateToHistory,
-            label = { Text(stringResource(R.string.unified_history_action_short)) },
-            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
-            modifier = Modifier.testTag("home_history_shortcut"),
-        )
-        AssistChip(
-            onClick = onNavigateToExperiments,
-            label = { Text(stringResource(R.string.experiments_action_short)) },
-            leadingIcon = { Icon(Icons.Filled.Science, contentDescription = null) },
-            modifier = Modifier.testTag("home_experiments_shortcut"),
-        )
-        AssistChip(
-            onClick = onNavigateToPreferences,
-            label = { Text(stringResource(R.string.preferences_screen_title)) },
-            leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-            modifier = Modifier.testTag("home_preferences_shortcut"),
-        )
-        AssistChip(
-            onClick = onNavigateToBackup,
-            label = { Text(stringResource(R.string.import_export_title)) },
-            leadingIcon = { Icon(Icons.Filled.ImportExport, contentDescription = null) },
-            modifier = Modifier.testTag("home_backup_shortcut"),
-        )
+        PaperQuickToolChip(R.string.home_action_what_to_grow, Icons.Filled.EditCalendar, "home_planner_shortcut", onNavigateToPlanner)
+        PaperQuickToolChip(R.string.soil_overview_title, Icons.Filled.Layers, "home_soil_shortcut", onNavigateToSoil)
+        PaperQuickToolChip(R.string.unified_history_action_short, Icons.Filled.History, "home_history_shortcut", onNavigateToHistory)
+        PaperQuickToolChip(R.string.experiments_action_short, Icons.Filled.Science, "home_experiments_shortcut", onNavigateToExperiments)
+        PaperQuickToolChip(R.string.home_tool_sources, Icons.AutoMirrored.Filled.MenuBook, "home_sources_shortcut", onNavigateToSources)
+        PaperQuickToolChip(R.string.preferences_screen_title, Icons.Filled.Settings, "home_preferences_shortcut", onNavigateToPreferences)
+        PaperQuickToolChip(R.string.import_export_title, Icons.Filled.ImportExport, "home_backup_shortcut", onNavigateToBackup)
     }
+}
+
+@Composable
+private fun PaperQuickToolChip(
+    @StringRes labelRes: Int,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(stringResource(labelRes)) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        colors =
+            AssistChipDefaults.assistChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                labelColor = MaterialTheme.colorScheme.onSurface,
+                leadingIconContentColor = MaterialTheme.colorScheme.primary,
+            ),
+        border =
+            AssistChipDefaults.assistChipBorder(
+                enabled = true,
+                borderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 @Composable
@@ -449,7 +456,12 @@ private fun SetupChecklistCard(
     onStepClick: (SetupStepKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("home_setup_checklist")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_setup_checklist"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -470,7 +482,7 @@ private fun SetupChecklistCard(
                     Icon(
                         imageVector = if (step.isComplete) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                         contentDescription = null,
-                        tint = if (step.isComplete) Moss else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (step.isComplete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(setupStepTitleRes(step.kind)), style = MaterialTheme.typography.bodyMedium)
@@ -491,7 +503,12 @@ private fun PriorityInboxCard(
     items: List<InboxItem>,
     onOpenInbox: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("home_priority_inbox")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_priority_inbox"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -524,7 +541,12 @@ private fun ActivePlansCard(
     onOpenPlanner: () -> Unit,
     onPlanClick: (String) -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("home_active_plans")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_active_plans"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -557,7 +579,12 @@ private fun ActiveExperimentsCard(
     experiments: List<Experiment>,
     onOpenExperiments: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("home_active_experiments")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_active_experiments"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -584,7 +611,12 @@ private fun RecentActivityCard(
     feed: List<HomeFeedItem>,
     onFeedItemClick: (HomeFeedItem) -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("home_recent_feed")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("home_recent_feed"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Text(stringResource(R.string.home_recent_activity_title), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.padding(2.dp))

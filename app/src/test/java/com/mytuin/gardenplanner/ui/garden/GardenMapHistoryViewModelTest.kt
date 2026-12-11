@@ -672,7 +672,7 @@ class GardenMapHistoryViewModelTest {
             val clock = FakeClock(nowMillisValue = initialNow)
 
             val bed = sampleSpace(id = "gs_1", name = "Main Bed", createdAt = startOfToday - 86_400_000L)
-            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden().copy(timezone = zone.id)) }
             val spaceRepo = FakeGrowingSpaceRepository().apply { insert(bed) }
             val removedToday =
                 PlantInstance(
@@ -724,5 +724,39 @@ class GardenMapHistoryViewModelTest {
             val refreshedNow = vm.uiState.value as GardenMapHistoryUiState.Ready
             assertEquals(laterNow, refreshedNow.currentTime)
             assertEquals(laterNow, refreshedNow.timeline.maxTime)
+        }
+
+    @Test
+    fun `exposes garden timezone and resolves date boundaries in garden zone`() =
+        runTest {
+            val aucklandZone = ZoneId.of("Pacific/Auckland")
+            val now = 1_750_000_000_000L
+            val space = sampleSpace(createdAt = now - 10_000L)
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden().copy(timezone = aucklandZone.id)) }
+            val spaceHistory =
+                FakeGrowingSpaceHistoryRepository().apply {
+                    seed(
+                        listOf(
+                            sampleHistoryRow(
+                                spaceId = space.id,
+                                geometry = oldGeometry(),
+                                validFrom = space.createdAt,
+                                validTo = now - 5_000L,
+                            ),
+                        ),
+                    )
+                }
+            val vm =
+                newViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = FakeGrowingSpaceRepository().apply { insert(space) },
+                    spaceHistory = spaceHistory,
+                    clock = FakeClock(nowMillisValue = now),
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.uiState.value as GardenMapHistoryUiState.Ready
+            assertEquals(aucklandZone, state.zoneId)
         }
 }

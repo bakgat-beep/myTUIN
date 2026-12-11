@@ -27,6 +27,7 @@ data class MapFilterState(
     val showActivePlants: Boolean = true,
     val showHistoricalPlants: Boolean = false,
     val activeOverlay: MapThematicOverlay = MapThematicOverlay.NONE,
+    val selectedAreaId: String? = null,
 ) {
     val isDefault: Boolean
         get() =
@@ -38,6 +39,7 @@ data class MapFilterState(
                 showActivePlants &&
                 !showHistoricalPlants &&
                 activeOverlay == MapThematicOverlay.NONE &&
+                selectedAreaId == null &&
                 hiddenGrowingSpaceTypes.isEmpty() &&
                 hiddenInfrastructureTypes.isEmpty()
 
@@ -48,8 +50,14 @@ data class MapFilterState(
                 (if (showSpatialObjects) 1 else 0) +
                 (if (showPlants) 1 else 0)
 
-    fun isShapeVisible(shape: MapShape): Boolean =
-        when (val kind = shape.kind) {
+    fun isShapeVisible(shape: MapShape): Boolean {
+        if (!isKindVisible(shape.kind)) return false
+        val areaFilter = selectedAreaId ?: return true
+        return matchesSelectedArea(shape, areaFilter)
+    }
+
+    private fun isKindVisible(kind: MapShapeKind): Boolean =
+        when (kind) {
             is MapShapeKind.Area -> showAreas
             is MapShapeKind.GrowingSpace -> showGrowingSpaces && kind.type !in hiddenGrowingSpaceTypes
             is MapShapeKind.SpatialObject -> showSpatialObjects && kind.type !in hiddenInfrastructureTypes
@@ -60,5 +68,16 @@ data class MapFilterState(
                         kind.isPlanned -> showPlannedPlants
                         else -> showActivePlants
                     }
+        }
+
+    private fun matchesSelectedArea(
+        shape: MapShape,
+        areaFilter: String,
+    ): Boolean =
+        when (val kind = shape.kind) {
+            is MapShapeKind.Area -> shape.id == areaFilter
+            is MapShapeKind.GrowingSpace -> kind.areaId == areaFilter
+            is MapShapeKind.SpatialObject -> kind.areaId == areaFilter
+            is MapShapeKind.Plant -> kind.areaId == areaFilter
         }
 }

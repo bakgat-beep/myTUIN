@@ -104,14 +104,15 @@ class SoilProfileEstimator
                         )
                 }
 
-            val ph = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.PH, "pH", nowMillis)
-            val moisture = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.MOISTURE, "moisture %", nowMillis)
-            val sunlight = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.SUNLIGHT_HOURS, "sunlight hrs", nowMillis)
-            val tempRaw = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.TEMPERATURE, "temp", nowMillis)
+            val ph = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.PH, "pH", nowMillis, zoneId)
+            val moisture = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.MOISTURE, "moisture %", nowMillis, zoneId)
+            val sunlight =
+                latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.SUNLIGHT_HOURS, "sunlight hrs", nowMillis, zoneId)
+            val tempRaw = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.TEMPERATURE, "temp", nowMillis, zoneId)
             val light = deriveLightCondition(sunlight, scopedObservations, nowMillis)
-            val drainageOutcome = deriveDrainage(space, scopedMeasurements, scopedObservations, nowMillis)
+            val drainageOutcome = deriveDrainage(space, scopedMeasurements, scopedObservations, nowMillis, zoneId)
             val texture = deriveSoilTexture(scopedObservations)
-            val fertility = deriveSoilFertility(scopedMeasurements, scopedObservations, scopedActivities, nowMillis)
+            val fertility = deriveSoilFertility(scopedMeasurements, scopedObservations, scopedActivities, nowMillis, zoneId)
             val tempC =
                 SoilProfileInference.toCelsiusValue(
                     tempRaw.value,
@@ -205,6 +206,7 @@ class SoilProfileEstimator
             property: MeasurementProperty,
             label: String,
             nowMillis: Long,
+            zoneId: ZoneId,
         ): AssessedValue<Double> {
             val latest =
                 measurements
@@ -212,7 +214,7 @@ class SoilProfileEstimator
                     .maxWithOrNull(LATEST_MEASUREMENT_COMPARATOR)
                     ?: return AssessedValue(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null)
 
-            val ageDays = SoilProfileInference.daysSinceLocalDate(latest.measuredAt.date, nowMillis)
+            val ageDays = SoilProfileInference.daysSinceLocalDate(latest.measuredAt.date, nowMillis, zoneId)
             val decayedConfidence = SoilProfileInference.decayConfidence(latest.confidence, ageDays)
             val ageSuffix = if (ageDays > SoilProfileInference.STALE_MEASUREMENT_DAYS) " (older reading)" else ""
 
@@ -292,6 +294,7 @@ class SoilProfileEstimator
             measurements: List<Measurement>,
             observations: List<Observation>,
             nowMillis: Long,
+            zoneId: ZoneId,
         ): DrainageOutcome {
             val drainMeasure =
                 measurements
@@ -302,7 +305,7 @@ class SoilProfileEstimator
                     .sortedByDescending { it.observedAt }
                     .mapNotNull { obs -> SoilProfileInference.extractDrainageObservation(obs)?.let { obs to it } }
             return when {
-                drainMeasure != null -> drainageFromMeasurement(drainMeasure, obsMatches, nowMillis)
+                drainMeasure != null -> drainageFromMeasurement(drainMeasure, obsMatches, nowMillis, zoneId)
                 obsMatches.isNotEmpty() -> drainageFromObservations(obsMatches)
                 else -> DrainageOutcome(proxyDrainageForSpace(space), conflictNote = null)
             }
@@ -312,10 +315,11 @@ class SoilProfileEstimator
             drainMeasure: Measurement,
             obsMatches: List<Pair<Observation, SoilDrainage>>,
             nowMillis: Long,
+            zoneId: ZoneId,
         ): DrainageOutcome {
             val (minutes, level) = SoilProfileInference.drainageMinutesToLevel(drainMeasure.value, drainMeasure.unit)
             val obsConflict = obsMatches.firstOrNull { SoilProfileInference.isOppositeDrainage(level, it.second) }
-            val ageDays = SoilProfileInference.daysSinceLocalDate(drainMeasure.measuredAt.date, nowMillis)
+            val ageDays = SoilProfileInference.daysSinceLocalDate(drainMeasure.measuredAt.date, nowMillis, zoneId)
             val conf = SoilProfileInference.decayConfidence(Confidence.HIGH, ageDays)
             return DrainageOutcome(
                 assessed =
@@ -407,8 +411,9 @@ class SoilProfileEstimator
             observations: List<Observation>,
             activities: List<Activity>,
             nowMillis: Long,
+            zoneId: ZoneId,
         ): AssessedValue<FertilityRequirement> =
-            fertilityFromOrganicMatter(measurements, nowMillis)
+            fertilityFromOrganicMatter(measurements, nowMillis, zoneId)
                 ?: fertilityFromAmendment(activities, nowMillis)
                 ?: fertilityFromObservations(observations)
                 ?: AssessedValue(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null)
@@ -416,6 +421,7 @@ class SoilProfileEstimator
         private fun fertilityFromOrganicMatter(
             measurements: List<Measurement>,
             nowMillis: Long,
+            zoneId: ZoneId,
         ): AssessedValue<FertilityRequirement>? {
             val organicMatter =
                 measurements
@@ -428,7 +434,7 @@ class SoilProfileEstimator
                     organicMatter.value >= MODERATE_ORGANIC_MATTER_PERCENT -> FertilityRequirement.MODERATE
                     else -> FertilityRequirement.LOW
                 }
-            val ageDays = SoilProfileInference.daysSinceLocalDate(organicMatter.measuredAt.date, nowMillis)
+            val ageDays = SoilProfileInference.daysSinceLocalDate(organicMatter.measuredAt.date, nowMillis, zoneId)
             val conf = SoilProfileInference.decayConfidence(organicMatter.confidence, ageDays)
             return AssessedValue(
                 value = level,

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 
 sealed interface MapToolMode {
@@ -15,4 +16,10 @@ sealed interface MapToolMode {
     ) : MapToolMode
 
     data object PlaceNewSpace : MapToolMode
+
+    data class PlaceArea(
+        val area: Area,
+    ) : MapToolMode
+
+    data object PlaceNewArea : MapToolMode
 }

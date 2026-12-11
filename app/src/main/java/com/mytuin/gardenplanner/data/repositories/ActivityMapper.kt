@@ -5,6 +5,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
 import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
@@ -23,6 +24,7 @@ private const val COLUMN_WATERING = "watering_method"
 private const val COLUMN_FEEDING = "feeding_method"
 private const val COLUMN_PRUNING = "pruning_method"
 private const val COLUMN_SOIL_WORK = "soil_work_method"
+private const val COLUMN_INTERVENTION = "intervention_type"
 
 fun ActivityEntity.toDomain(): Activity =
     Activity(
@@ -46,6 +48,7 @@ fun ActivityEntity.toDomain(): Activity =
                 feedingMethod = feeding_method,
                 pruningMethod = pruning_method,
                 soilWorkMethod = soil_work_method,
+                interventionType = intervention_type,
             ),
         dataOrigin = data_origin,
         status = status,
@@ -78,6 +81,7 @@ fun Activity.toEntity(): ActivityEntity {
         feeding_method = columns.feeding,
         pruning_method = columns.pruning,
         soil_work_method = columns.soilWork,
+        intervention_type = columns.intervention,
         data_origin = dataOrigin,
         status = status,
         notes = notes,
@@ -90,6 +94,7 @@ private data class SubtypeColumns(
     val feeding: FeedingMethod? = null,
     val pruning: PruningMethod? = null,
     val soilWork: SoilWorkMethod? = null,
+    val intervention: InterventionType? = null,
 )
 
 private fun expectedSubtypeColumnFor(type: ActivityType): String? =
@@ -99,6 +104,7 @@ private fun expectedSubtypeColumnFor(type: ActivityType): String? =
         ActivityType.FEEDING -> COLUMN_FEEDING
         ActivityType.PRUNING -> COLUMN_PRUNING
         ActivityType.SOIL_WORK -> COLUMN_SOIL_WORK
+        ActivityType.INTERVENTION -> COLUMN_INTERVENTION
         else -> null
     }
 
@@ -109,6 +115,7 @@ private fun detailFromEntity(
     feedingMethod: FeedingMethod?,
     pruningMethod: PruningMethod?,
     soilWorkMethod: SoilWorkMethod?,
+    interventionType: InterventionType?,
 ): ActivityDetail {
     val expectedColumn = expectedSubtypeColumnFor(type)
     val offending =
@@ -118,6 +125,7 @@ private fun detailFromEntity(
             COLUMN_FEEDING to feedingMethod,
             COLUMN_PRUNING to pruningMethod,
             COLUMN_SOIL_WORK to soilWorkMethod,
+            COLUMN_INTERVENTION to interventionType,
         ).firstOrNull { (name, value) -> value != null && name != expectedColumn }
     require(offending == null) {
         "Activity type $type must not carry ${offending?.first}"
@@ -129,6 +137,7 @@ private fun detailFromEntity(
         ActivityType.FEEDING -> ActivityDetail.Feeding(feedingMethod)
         ActivityType.PRUNING -> ActivityDetail.Pruning(pruningMethod)
         ActivityType.SOIL_WORK -> ActivityDetail.SoilWork(soilWorkMethod)
+        ActivityType.INTERVENTION -> ActivityDetail.Intervention(interventionType)
         else -> ActivityDetail.Plain
     }
 }
@@ -167,6 +176,12 @@ private fun detailToColumns(
                 "Activity type $type requires ActivityDetail.SoilWork; got ${detail::class.simpleName}"
             }
             SubtypeColumns(soilWork = detail.method)
+        }
+        ActivityType.INTERVENTION -> {
+            require(detail is ActivityDetail.Intervention) {
+                "Activity type $type requires ActivityDetail.Intervention; got ${detail::class.simpleName}"
+            }
+            SubtypeColumns(intervention = detail.method)
         }
         else -> {
             require(detail == ActivityDetail.Plain) {

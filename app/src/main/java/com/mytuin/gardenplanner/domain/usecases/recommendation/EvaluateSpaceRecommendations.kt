@@ -263,12 +263,16 @@ class EvaluateSpaceRecommendations
                             plantId to toCentimetres(raw, fact.unit)
                         }.toMap()
 
+                val cultivarsByPlant = cultivarsDeferred.await()
+                val cultivarsById = cultivarsByPlant.values.flatten().associateBy { it.id }
+
                 PlantKnowledgeBatch(
                     plants = plants,
                     plantsById = plants.associateBy { it.id },
                     rotationGroupsById = groupsDeferred.await(),
                     multiValuesByPlant = multiDeferred.await(),
-                    cultivarsByPlant = cultivarsDeferred.await(),
+                    cultivarsByPlant = cultivarsByPlant,
+                    cultivarsById = cultivarsById,
                     cultivarOverridesById = overridesByCultivar,
                     numericFactsByPlant = numericFactsByPlant,
                     temporalFactsByPlant = temporalDeferred.await(),
@@ -453,6 +457,9 @@ class EvaluateSpaceRecommendations
                     latestDecisionsByPlantId = latestDecisionsByPlant,
                     latestRecommendationsByPlantId = latestRecsByPlant,
                     includeExperimentalRules = includeExperimentalRules,
+                    numericFactsByPlantId = batch.numericFactsByPlant,
+                    cultivarsById = batch.cultivarsById,
+                    cultivarOverridesById = batch.cultivarOverridesById,
                 )
             }
         }
@@ -463,6 +470,7 @@ class EvaluateSpaceRecommendations
             val rotationGroupsById: Map<String, RotationGroup>,
             val multiValuesByPlant: Map<String, List<PlantMultiValue>>,
             val cultivarsByPlant: Map<String, List<Cultivar>>,
+            val cultivarsById: Map<String, Cultivar>,
             val cultivarOverridesById: Map<String, CultivarTraitOverride>,
             val numericFactsByPlant: Map<String, List<PlantNumericFact>>,
             val temporalFactsByPlant: Map<String, List<PlantTemporalFact>>,

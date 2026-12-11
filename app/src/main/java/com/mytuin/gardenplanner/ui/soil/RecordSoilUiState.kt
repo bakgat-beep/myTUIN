@@ -3,8 +3,10 @@ package com.mytuin.gardenplanner.ui.soil
 import androidx.annotation.StringRes
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
@@ -72,6 +74,8 @@ enum class SoilConditionPreset(
 data class RecordSoilUiState(
     val garden: Garden? = null,
     val growingSpaces: List<GrowingSpace> = emptyList(),
+    val areas: List<Area> = emptyList(),
+    val selectedAreaId: String? = null,
     val selectedSpaceId: String? = null,
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
     val activeTab: SoilEntryTab = SoilEntryTab.MEASUREMENT,
@@ -80,6 +84,8 @@ data class RecordSoilUiState(
     val observationType: ObservationType = ObservationType.SOIL,
     val selectedPresets: Set<SoilConditionPreset> = emptySet(),
     val notes: String = "",
+    val availableSources: List<Source> = emptyList(),
+    val selectedSourceId: String? = null,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,

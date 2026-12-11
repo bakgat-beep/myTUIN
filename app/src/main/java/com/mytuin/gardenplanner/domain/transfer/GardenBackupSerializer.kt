@@ -257,6 +257,7 @@ object GardenBackupSerializer {
             is ActivityDetail.Feeding -> jsonObj("kind" to "feeding".toJson(), "method" to detail.method?.id.toJson())
             is ActivityDetail.Pruning -> jsonObj("kind" to "pruning".toJson(), "method" to detail.method?.id.toJson())
             is ActivityDetail.SoilWork -> jsonObj("kind" to "soil_work".toJson(), "method" to detail.method?.id.toJson())
+            is ActivityDetail.Intervention -> jsonObj("kind" to "intervention".toJson(), "method" to detail.method?.id.toJson())
         }
 
     private fun encodeHarvest(h: Harvest): JsonValue =
@@ -268,6 +269,7 @@ object GardenBackupSerializer {
             "quantity" to h.quantity.toJson(),
             "unit" to h.unit.id.toJson(),
             "sizeCategory" to h.sizeCategory?.id.toJson(),
+            "preservationMethod" to h.preservationMethod?.id.toJson(),
             "plantInstanceId" to h.plantInstanceId.toJson(),
             "growingSpaceId" to h.growingSpaceId.toJson(),
             "notes" to h.notes.toJson(),

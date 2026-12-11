@@ -174,7 +174,22 @@ object GardenMapEditorBridge {
                     MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
                 )
             }.getOrDefault(emptyList())
-        return (plantHits + fillHits + edgeOrLineHits)
+        val areaFillHits =
+            runCatching {
+                map.queryRenderedFeatures(
+                    pixel,
+                    MapLibreStyleConstants.LAYER_AREAS_FILL,
+                )
+            }.getOrDefault(emptyList())
+        val areaEdgeHits =
+            runCatching {
+                map.queryRenderedFeatures(
+                    touchBox,
+                    MapLibreStyleConstants.LAYER_AREAS_LINE,
+                    MapLibreStyleConstants.LAYER_AREAS_FILL,
+                )
+            }.getOrDefault(emptyList())
+        return (plantHits + fillHits + edgeOrLineHits + areaFillHits + areaEdgeHits)
             .mapNotNull { it.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) }
             .distinct()
     }
@@ -260,6 +275,8 @@ object GardenMapEditorBridge {
                     MapLibreStyleConstants.LAYER_GROWING_SPACES_FILL,
                     MapLibreStyleConstants.LAYER_GROWING_SPACES_LINE,
                     MapLibreStyleConstants.LAYER_GROWING_SPACES_CIRCLE,
+                    MapLibreStyleConstants.LAYER_AREAS_FILL,
+                    MapLibreStyleConstants.LAYER_AREAS_LINE,
                 )
             }.getOrDefault(emptyList())
         return hits.any { it.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) == selected.id }

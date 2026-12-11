@@ -8,7 +8,10 @@ import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.appendHistoricalCorrectionNote
 import com.mytuin.gardenplanner.domain.usecases.toIsoString
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 
 data class UpdateHarvestInput(
@@ -21,6 +24,8 @@ data class UpdateHarvestInput(
     val growingSpaceId: String?,
     val notes: String?,
     val correctionReason: String? = null,
+    val zoneId: ZoneId = ZoneOffset.UTC,
+    val preservationMethod: PreservationMethod? = null,
 )
 
 class UpdateHarvest
@@ -30,7 +35,7 @@ class UpdateHarvest
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: UpdateHarvestInput) {
-            if (input.quantity <= 0.0) {
+            if (!input.quantity.isFinite() || input.quantity <= 0.0) {
                 throw ValidationError(
                     field = "quantity",
                     reason = "Harvest quantity must be greater than zero",
@@ -44,6 +49,7 @@ class UpdateHarvest
                     existing.quantity != input.quantity ||
                     existing.unit != input.unit ||
                     existing.sizeCategory != input.sizeCategory ||
+                    existing.preservationMethod != input.preservationMethod ||
                     existing.plantInstanceId != input.plantInstanceId ||
                     existing.growingSpaceId != input.growingSpaceId
             val priorSummary =
@@ -58,6 +64,7 @@ class UpdateHarvest
                     correctedAtMillis = clock.nowMillis(),
                     priorSummary = priorSummary,
                     reason = input.correctionReason,
+                    zoneId = input.zoneId,
                 )
             repository.update(
                 existing.copy(
@@ -65,6 +72,7 @@ class UpdateHarvest
                     quantity = input.quantity,
                     unit = input.unit,
                     sizeCategory = input.sizeCategory,
+                    preservationMethod = input.preservationMethod,
                     plantInstanceId = input.plantInstanceId,
                     growingSpaceId = input.growingSpaceId,
                     notes = updatedNotes,

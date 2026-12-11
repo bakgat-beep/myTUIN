@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -63,6 +62,7 @@ import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
 import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planRecurrenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planningPriorityLabelRes
@@ -81,6 +81,7 @@ fun PlanDetailScreen(
     onSpaceClick: (String) -> Unit = {},
     onPlantClick: (String) -> Unit = {},
     onPlantFromPlan: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit = { _, _, _, _ -> },
+    onSourceClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlanDetailViewModel = hiltViewModel(),
 ) {
@@ -90,19 +91,19 @@ fun PlanDetailScreen(
     var showAddTargetDialog by remember { mutableStateOf(false) }
     var showQuickLogDialog by remember { mutableStateOf(false) }
     var editingActivity by remember { mutableStateOf<Activity?>(null) }
+    var showRecommendationSnapshot by remember { mutableStateOf(false) }
 
-    LaunchedEffect(uiState.actionMessage, uiState.errorMessage) {
-        val msg = uiState.actionMessage ?: uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearMessages()
-    }
-
-    PlanDetailModals(
+    PlanDetailEffectsAndOverlays(
         uiState = uiState,
+        snackbarHostState = snackbarHostState,
+        showRecommendationSnapshot = showRecommendationSnapshot,
         showEditDialog = showEditDialog,
         showAddTargetDialog = showAddTargetDialog,
         showQuickLogDialog = showQuickLogDialog,
         editingActivity = editingActivity,
+        onDismissSnapshot = { showRecommendationSnapshot = false },
+        onSpaceClick = onSpaceClick,
+        onSourceClick = onSourceClick,
         onDismissEdit = { showEditDialog = false },
         onDismissAddTarget = { showAddTargetDialog = false },
         onDismissQuickLog = { showQuickLogDialog = false },
@@ -130,10 +131,68 @@ fun PlanDetailScreen(
             onSpaceClick = onSpaceClick,
             onPlantClick = onPlantClick,
             onPlantFromPlan = onPlantFromPlan,
+            onInspectRecommendation = { showRecommendationSnapshot = true },
             viewModel = viewModel,
             modifier = Modifier.padding(innerPadding),
         )
     }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlanDetailEffectsAndOverlays(
+    uiState: PlanDetailUiState,
+    snackbarHostState: SnackbarHostState,
+    showRecommendationSnapshot: Boolean,
+    showEditDialog: Boolean,
+    showAddTargetDialog: Boolean,
+    showQuickLogDialog: Boolean,
+    editingActivity: Activity?,
+    onDismissSnapshot: () -> Unit,
+    onSpaceClick: (String) -> Unit,
+    onSourceClick: (String) -> Unit,
+    onDismissEdit: () -> Unit,
+    onDismissAddTarget: () -> Unit,
+    onDismissQuickLog: () -> Unit,
+    onDismissEditActivity: () -> Unit,
+    viewModel: PlanDetailViewModel,
+) {
+    LaunchedEffect(uiState.actionMessage, uiState.errorMessage) {
+        val msg = uiState.actionMessage ?: uiState.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearMessages()
+    }
+
+    if (showRecommendationSnapshot) {
+        uiState.originRecommendation?.let { snapshot ->
+            RecommendationSnapshotDialog(
+                snapshot = snapshot,
+                zoneId = uiState.gardenZoneId,
+                onDismiss = onDismissSnapshot,
+                onOpenSpace = { spaceId ->
+                    onDismissSnapshot()
+                    onSpaceClick(spaceId)
+                },
+                onOpenSource = { sourceId ->
+                    onDismissSnapshot()
+                    onSourceClick(sourceId)
+                },
+            )
+        }
+    }
+
+    PlanDetailModals(
+        uiState = uiState,
+        showEditDialog = showEditDialog,
+        showAddTargetDialog = showAddTargetDialog,
+        showQuickLogDialog = showQuickLogDialog,
+        editingActivity = editingActivity,
+        onDismissEdit = onDismissEdit,
+        onDismissAddTarget = onDismissAddTarget,
+        onDismissQuickLog = onDismissQuickLog,
+        onDismissEditActivity = onDismissEditActivity,
+        viewModel = viewModel,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -178,10 +237,11 @@ private fun PlanDetailModals(
     if (showEditDialog) {
         EditPlanDialog(
             plan = plan,
+            gardenZoneId = uiState.gardenZoneId,
+            isSaving = uiState.isSaving,
             onDismiss = onDismissEdit,
             onSave = { type, status, priority, recurrence, start, end, notes, reason ->
-                viewModel.savePlanEdits(type, status, priority, recurrence, start, end, notes, reason)
-                onDismissEdit()
+                viewModel.savePlanEdits(type, status, priority, recurrence, start, end, notes, reason, onSuccess = onDismissEdit)
             },
         )
     }
@@ -190,31 +250,15 @@ private fun PlanDetailModals(
             spaces = uiState.spaces,
             plants = uiState.plants,
             existingTargets = uiState.targets,
+            isSaving = uiState.isSaving,
             onDismiss = onDismissAddTarget,
             onAddTarget = { type, id, notes ->
-                viewModel.addTarget(type, id, notes)
-                onDismissAddTarget()
+                viewModel.addTarget(type, id, notes, onSuccess = onDismissAddTarget)
             },
         )
     }
     if (showQuickLogDialog) {
-        val spaceId =
-            uiState.targets
-                .firstOrNull { it.target.targetType == PlanTargetType.GROWING_SPACE }
-                ?.target
-                ?.targetId
-        val instanceId =
-            uiState.targets
-                .firstOrNull { it.target.targetType == PlanTargetType.PLANT_INSTANCE }
-                ?.target
-                ?.targetId
-        QuickLogDialog(
-            mode = quickLogModeForPlanType(plan.planType),
-            onDismiss = onDismissQuickLog,
-            initialSpaceId = spaceId,
-            initialPlantInstanceId = instanceId,
-            initialPlanId = plan.id,
-        )
+        PlanDetailQuickLogModal(plan = plan, targets = uiState.targets, onDismiss = onDismissQuickLog)
     }
     editingActivity?.let { activity ->
         EditLogDialog(
@@ -222,6 +266,31 @@ private fun PlanDetailModals(
             onDismiss = onDismissEditActivity,
         )
     }
+}
+
+@Composable
+private fun PlanDetailQuickLogModal(
+    plan: Plan,
+    targets: List<PlanTargetUi>,
+    onDismiss: () -> Unit,
+) {
+    val spaceId =
+        targets
+            .firstOrNull { it.target.targetType == PlanTargetType.GROWING_SPACE }
+            ?.target
+            ?.targetId
+    val instanceId =
+        targets
+            .firstOrNull { it.target.targetType == PlanTargetType.PLANT_INSTANCE }
+            ?.target
+            ?.targetId
+    QuickLogDialog(
+        mode = quickLogModeForPlanType(plan.planType),
+        onDismiss = onDismiss,
+        initialSpaceId = spaceId,
+        initialPlantInstanceId = instanceId,
+        initialPlanId = plan.id,
+    )
 }
 
 @Suppress("LongParameterList")
@@ -235,6 +304,7 @@ private fun PlanDetailScaffoldBody(
     onSpaceClick: (String) -> Unit,
     onPlantClick: (String) -> Unit,
     onPlantFromPlan: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit,
+    onInspectRecommendation: () -> Unit,
     viewModel: PlanDetailViewModel,
     modifier: Modifier = Modifier,
 ) {
@@ -253,6 +323,7 @@ private fun PlanDetailScaffoldBody(
                 onSpaceClick = onSpaceClick,
                 onPlantClick = onPlantClick,
                 onPlantFromPlan = onPlantFromPlan,
+                onInspectRecommendation = onInspectRecommendation,
                 onUpdateStatus = viewModel::setStatus,
                 onToggleTarget = viewModel::toggleTargetCompletion,
                 onRemoveTarget = viewModel::removeTarget,
@@ -275,6 +346,7 @@ internal fun PlanDetailContent(
     onSpaceClick: (String) -> Unit,
     onPlantClick: (String) -> Unit,
     onPlantFromPlan: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit,
+    onInspectRecommendation: () -> Unit = {},
     onUpdateStatus: (PlanningStatus) -> Unit,
     onToggleTarget: (PlanTarget) -> Unit,
     onRemoveTarget: (PlanTarget) -> Unit,
@@ -317,24 +389,50 @@ internal fun PlanDetailContent(
                 onPlantClick = onPlantClick,
             )
         }
-        item {
-            Text(
-                text = stringResource(R.string.plan_detail_activities_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        if (uiState.linkedActivities.isEmpty()) {
+        if (uiState.linkedDecisions.isNotEmpty() || uiState.originRecommendation != null) {
             item {
-                Text(
-                    text = stringResource(R.string.plan_detail_activities_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                PlanDecisionProvenanceCard(
+                    decisions = uiState.linkedDecisions,
+                    originRecommendation = uiState.originRecommendation,
+                    zoneId = uiState.gardenZoneId,
+                    onInspectRecommendation = onInspectRecommendation,
                 )
             }
-        } else {
-            items(uiState.linkedActivities, key = { it.id }) { activity ->
-                LinkedActivityCard(activity = activity, onEdit = { onEditActivity(activity) })
-            }
+        }
+        planDetailActivitiesItems(
+            activities = uiState.linkedActivities,
+            zoneId = uiState.gardenZoneId,
+            onEditActivity = onEditActivity,
+        )
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.planDetailActivitiesItems(
+    activities: List<Activity>,
+    zoneId: ZoneId,
+    onEditActivity: (Activity) -> Unit,
+) {
+    item {
+        Text(
+            text = stringResource(R.string.plan_detail_activities_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    if (activities.isEmpty()) {
+        item {
+            Text(
+                text = stringResource(R.string.plan_detail_activities_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        items(activities, key = { it.id }) { activity ->
+            LinkedActivityCard(
+                activity = activity,
+                zoneId = zoneId,
+                onEdit = { onEditActivity(activity) },
+            )
         }
     }
 }
@@ -380,18 +478,27 @@ private fun PlanSummaryCard(
                     Text(stringResource(R.string.plan_detail_edit_action))
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                AssistChip(onClick = {}, label = { Text(stringResource(planningStatusLabelRes(plan.status))) })
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                StatusPill(text = stringResource(planningStatusLabelRes(plan.status)))
                 plan.priority?.let { prio ->
-                    AssistChip(onClick = {}, label = { Text(stringResource(planningPriorityLabelRes(prio))) })
+                    StatusPill(text = stringResource(planningPriorityLabelRes(prio)))
                 }
                 plan.recurrence?.let { rec ->
-                    AssistChip(onClick = {}, label = { Text(stringResource(planRecurrenceLabelRes(rec))) })
+                    StatusPill(
+                        text = stringResource(planRecurrenceLabelRes(rec)),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
                 }
                 if (isOverdue) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(stringResource(R.string.planner_overdue_badge), color = MaterialTheme.colorScheme.error) },
+                    StatusPill(
+                        text = stringResource(R.string.planner_overdue_badge),
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
                     )
                 }
             }
@@ -524,12 +631,13 @@ private fun PlanDetailTargetsCard(
 @Composable
 private fun LinkedActivityCard(
     activity: Activity,
+    zoneId: ZoneId,
     onEdit: () -> Unit,
 ) {
     val dateText =
         Instant
             .ofEpochMilli(activity.occurredAt)
-            .atZone(ZoneId.systemDefault())
+            .atZone(zoneId)
             .toLocalDate()
             .format(DATE_FORMATTER)
     Card(

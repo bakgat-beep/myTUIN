@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mytuin.gardenplanner.data.database.GardenDatabase
 import com.mytuin.gardenplanner.data.database.GardenDatabaseFactory
+import com.mytuin.gardenplanner.data.database.RoomTransactionRunner
 import com.mytuin.gardenplanner.data.entities.GardenEntity
 import com.mytuin.gardenplanner.data.entities.PlantEntity
 import com.mytuin.gardenplanner.domain.error.NotFoundError
@@ -51,6 +52,7 @@ class GardenPreferenceRepositoryTest {
                     gardenPreferenceDao = db.gardenPreferenceDao(),
                     gardenDao = db.gardenDao(),
                     plantDao = db.plantDao(),
+                    transactionRunner = RoomTransactionRunner(db),
                 )
 
             db.gardenDao().insert(sampleGarden())

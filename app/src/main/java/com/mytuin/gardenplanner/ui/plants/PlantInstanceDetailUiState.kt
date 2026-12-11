@@ -1,20 +1,25 @@
 package com.mytuin.gardenplanner.ui.plants
 
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
+import java.time.LocalDate
 
 sealed interface PlantHistoryKind {
     data object MovedSpot : PlantHistoryKind
 
     data class ActivityEvent(
         val type: ActivityType,
+        val detail: ActivityDetail = ActivityDetail.Plain,
     ) : PlantHistoryKind
 
     data class ObservationEvent(
@@ -23,6 +28,8 @@ sealed interface PlantHistoryKind {
 
     data class HarvestEvent(
         val formattedQuantity: String,
+        val sizeCategory: HarvestSizeCategory? = null,
+        val preservationMethod: PreservationMethod? = null,
     ) : PlantHistoryKind
 
     data class LossEvent(
@@ -50,8 +57,10 @@ data class PlantInstanceDetailUiState(
     val availableSpaces: List<GrowingSpace> = emptyList(),
     val historyItems: List<PlantInstanceHistoryItem> = emptyList(),
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    val defaultDate: LocalDate = LocalDate.EPOCH,
     val isSavingDetails: Boolean = false,
     val detailError: String? = null,
+    val actionError: String? = null,
     val isArchived: Boolean = false,
     val loadError: Boolean = false,
 )

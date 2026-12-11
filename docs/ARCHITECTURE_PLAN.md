@@ -1,9 +1,9 @@
 # Garden Planner & Manager — Architecture Plan
 
 **Document:** `ARCHITECTURE_PLAN.md`  
-**Version:** 1.0 consolidated baseline  
-**Status:** Pre-development baseline  
-**Date:** August 2026
+**Version:** 1.0 consolidated baseline (app `0.1.0`, Room schema `30`)  
+**Status:** Implemented V1 baseline  
+**Date:** December 2026
 
 ## 1. Architectural objective
 

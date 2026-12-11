@@ -1,5 +1,14 @@
 package com.mytuin.gardenplanner.ui.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,26 +34,36 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.BuildConfig
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.data.database.GARDEN_DATABASE_VERSION
+import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPreferenceKey
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.labels.gardenPriorityLabelRes
 import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
@@ -58,9 +77,21 @@ fun GardenPreferencesScreen(
     viewModel: GardenPreferencesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            viewModel.refreshPermissionState()
+        }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshPermissionState()
+    }
+    ObservePreferenceMessages(uiState = uiState, snackbarHostState = snackbarHostState, viewModel = viewModel)
 
     Scaffold(
         modifier = modifier.testTag("garden_preferences_screen"),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.preferences_screen_title)) },
@@ -79,9 +110,71 @@ fun GardenPreferencesScreen(
             onSetThemeMode = viewModel::setThemeMode,
             onSetUnitSystem = viewModel::setUnitSystem,
             onSetIncludeExperimentalRules = viewModel::setIncludeExperimentalRules,
+            onToggleReminders = { enabled ->
+                viewModel.setRemindersEnabled(enabled)
+                if (enabled && needsRuntimeNotificationPermission(context)) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onSelectReminderFrequency = viewModel::setReminderFrequency,
+            onSetQuietHours = viewModel::setQuietHours,
+            onToggleReminderCategory = viewModel::toggleReminderCategory,
+            onOpenNotificationSettings = { openAppNotificationSettings(context) },
+            onCheckRemindersNow = viewModel::checkRemindersNow,
             modifier = Modifier.padding(innerPadding),
         )
     }
+}
+
+@Composable
+private fun ObservePreferenceMessages(
+    uiState: GardenPreferencesUiState,
+    snackbarHostState: SnackbarHostState,
+    viewModel: GardenPreferencesViewModel,
+) {
+    val resolvedStatusText =
+        uiState.statusMessageRes?.let { resId ->
+            uiState.statusMessageArg?.let { arg -> stringResource(resId, arg) } ?: stringResource(resId)
+        } ?: uiState.statusMessage
+
+    LaunchedEffect(uiState.errorMessage) {
+        val message = uiState.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearError()
+    }
+
+    LaunchedEffect(resolvedStatusText) {
+        val message = resolvedStatusText ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearStatus()
+    }
+}
+
+private fun needsRuntimeNotificationPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED
+
+private fun openAppNotificationSettings(context: Context) {
+    val notificationSettingsIntent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    val fallbackIntent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    val resolved =
+        if (notificationSettingsIntent.resolveActivity(context.packageManager) != null) {
+            notificationSettingsIntent
+        } else {
+            fallbackIntent
+        }
+    context.startActivity(resolved)
 }
 
 @Suppress("LongParameterList")
@@ -94,6 +187,12 @@ fun GardenPreferencesContent(
     onSetThemeMode: (ThemeMode) -> Unit = {},
     onSetUnitSystem: (UnitSystem) -> Unit = {},
     onSetIncludeExperimentalRules: (Boolean) -> Unit = {},
+    onToggleReminders: (Boolean) -> Unit = {},
+    onSelectReminderFrequency: (ReminderFrequency) -> Unit = {},
+    onSetQuietHours: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
+    onToggleReminderCategory: (InboxItemType) -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onCheckRemindersNow: () -> Unit = {},
 ) {
     if (uiState.isLoading) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -119,6 +218,17 @@ fun GardenPreferencesContent(
             RecommendationRulesCard(
                 includeExperimentalRules = uiState.includeExperimentalRules,
                 onToggleExperimentalRules = onSetIncludeExperimentalRules,
+            )
+        }
+        item(key = "reminders_card") {
+            ReminderPreferencesCard(
+                uiState = uiState,
+                onToggleReminders = onToggleReminders,
+                onSelectFrequency = onSelectReminderFrequency,
+                onSetQuietHours = onSetQuietHours,
+                onToggleCategory = onToggleReminderCategory,
+                onOpenNotificationSettings = onOpenNotificationSettings,
+                onCheckRemindersNow = onCheckRemindersNow,
             )
         }
         gardenPreferenceItems(

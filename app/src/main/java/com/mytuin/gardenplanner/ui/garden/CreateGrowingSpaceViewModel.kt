@@ -12,6 +12,7 @@ import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGardens
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.ui.navigation.Routes
@@ -36,17 +37,29 @@ class CreateGrowingSpaceViewModel
         private val observeGardens: ObserveGardens,
         private val setActiveGarden: SetActiveGarden,
         private val growingSpaceRepository: GrowingSpaceRepository,
+        private val observeAreasInGarden: ObserveAreasInGarden,
         private val displayPreferencesRepository: DisplayPreferencesRepository,
     ) : ViewModel() {
         private val initialGardenId: String? = savedStateHandle[Routes.CREATE_GROWING_SPACE_ARG_GARDEN_ID]
+        private val initialAreaId: String? =
+            savedStateHandle
+                .get<String>(Routes.CREATE_GROWING_SPACE_ARG_AREA_ID)
+                ?.takeIf { it.isNotBlank() && it !in PLACEHOLDER_IDS }
         private var resolvedGardenId: String? = initialGardenId
 
-        private val _uiState = MutableStateFlow(CreateGrowingSpaceUiState())
+        private val _uiState =
+            MutableStateFlow(
+                CreateGrowingSpaceUiState(initialAreaId = initialAreaId),
+            )
         val uiState: StateFlow<CreateGrowingSpaceUiState> = _uiState.asStateFlow()
 
         init {
             viewModelScope.launch {
-                resolvedGardenId = resolveTargetGardenId()
+                val targetGardenId = resolveTargetGardenId()
+                resolvedGardenId = targetGardenId
+                observeAreasInGarden(targetGardenId).collect { areas ->
+                    _uiState.update { it.copy(areas = areas) }
+                }
             }
             viewModelScope.launch {
                 displayPreferencesRepository.preferences.collect { prefs ->
@@ -104,6 +117,7 @@ class CreateGrowingSpaceViewModel
                                 areaSquareMetres = formData.fields.areaSquareMetres,
                                 volumeCubicMetres = formData.fields.volumeCubicMetres,
                                 description = formData.fields.description,
+                                areaId = formData.fields.areaId,
                                 notes = formData.fields.notes,
                             ),
                         )

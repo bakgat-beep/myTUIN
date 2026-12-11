@@ -32,11 +32,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +54,7 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.ui.components.EmptyState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.experimentStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
@@ -66,19 +69,21 @@ fun ExperimentsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val selectedExperiment = uiState.experiments.firstOrNull { it.id == uiState.selectedExperimentId }
+
+    LaunchedEffect(uiState.errorMessage, showCreateDialog, selectedExperiment) {
+        val msg = uiState.errorMessage
+        if (msg != null && !showCreateDialog && selectedExperiment == null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearError()
+        }
+    }
 
     Scaffold(
         modifier = modifier.testTag("experiments_screen"),
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.experiments_screen_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("experiments_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
-                    }
-                },
-            )
-        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = { ExperimentsTopBar(onNavigateBack = onNavigateBack) },
         floatingActionButton = {
             if (uiState.gardenId != null) {
                 FloatingActionButton(
@@ -101,6 +106,7 @@ fun ExperimentsScreen(
 
     ExperimentsDialogsOverlay(
         uiState = uiState,
+        selectedExperiment = selectedExperiment,
         showCreateDialog = showCreateDialog,
         onDismissCreate = {
             viewModel.clearError()
@@ -120,10 +126,27 @@ fun ExperimentsScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExperimentsTopBar(onNavigateBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.experiments_screen_title)) },
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("experiments_back_button")) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back_action),
+                )
+            }
+        },
+    )
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun ExperimentsDialogsOverlay(
     uiState: ExperimentsUiState,
+    selectedExperiment: Experiment?,
     showCreateDialog: Boolean,
     onDismissCreate: () -> Unit,
     onSaveNew: (name: String, question: String, hypothesis: String?, notes: String?, startNow: Boolean) -> Unit,
@@ -138,13 +161,13 @@ private fun ExperimentsDialogsOverlay(
         )
     }
 
-    val selectedExperiment = uiState.experiments.firstOrNull { it.id == uiState.selectedExperimentId }
     selectedExperiment?.let { exp ->
         ExperimentDetailDialog(
             experiment = exp,
             links = uiState.selectedLinks,
             candidates = uiState.linkCandidates,
             isSaving = uiState.isSaving,
+            errorMessage = uiState.errorMessage,
             onDismiss = { viewModel.selectExperiment(null) },
             onSaveFindings = { setupNotes, observedResult, conclusion ->
                 viewModel.saveFindings(
@@ -230,9 +253,8 @@ private fun ExperimentCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(text = experiment.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                SuggestionChip(
-                    onClick = {},
-                    label = { Text(stringResource(experimentStatusLabelRes(experiment.status))) },
+                StatusPill(
+                    text = stringResource(experimentStatusLabelRes(experiment.status)),
                 )
             }
             Text(text = experiment.question, style = MaterialTheme.typography.bodyMedium)

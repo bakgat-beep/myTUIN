@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
+import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Harvest
@@ -11,11 +12,18 @@ import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.Plan
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
+import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationFactor
+import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveGardenFindings
+import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveRecommendationHistory
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
@@ -27,10 +35,20 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
+import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
+import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
+import com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestLossRepository
@@ -40,6 +58,10 @@ import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlanRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
+import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +92,13 @@ class UnifiedHistoryViewModelTest {
     private lateinit var harvestLossRepo: FakeHarvestLossRepository
     private lateinit var measurementRepo: FakeMeasurementRepository
     private lateinit var planRepo: FakePlanRepository
+    private lateinit var experimentRepo: FakeExperimentRepository
+    private lateinit var problemRepo: FakeProblemRepository
+    private lateinit var recRepo: FakeRecommendationRepository
+    private lateinit var decisionRepo: FakeUserDecisionRepository
+    private lateinit var sourceRepo: FakeSourceRepository
+    private val displayPrefsRepo = FakeDisplayPreferencesRepository()
+    private val clock = FakeClock(Instant.parse("2026-04-10T10:00:00Z").toEpochMilli())
 
     @Before
     fun setUp() {
@@ -84,6 +113,11 @@ class UnifiedHistoryViewModelTest {
         harvestLossRepo = FakeHarvestLossRepository()
         measurementRepo = FakeMeasurementRepository()
         planRepo = FakePlanRepository()
+        experimentRepo = FakeExperimentRepository()
+        problemRepo = FakeProblemRepository()
+        recRepo = FakeRecommendationRepository()
+        decisionRepo = FakeUserDecisionRepository()
+        sourceRepo = FakeSourceRepository()
     }
 
     @After
@@ -91,8 +125,37 @@ class UnifiedHistoryViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun buildVm() =
-        UnifiedHistoryViewModel(
+    private fun buildVm(): UnifiedHistoryViewModel {
+        val observeGardenFindings =
+            ObserveGardenFindings(
+                gardenRepository = gardenRepo,
+                growingSpaceRepository = spaceRepo,
+                plantRepository = plantRepo,
+                plantInstanceRepository = plantInstanceRepo,
+                harvestRepository = harvestRepo,
+                harvestLossRepository = harvestLossRepo,
+                measurementRepository = measurementRepo,
+                problemRepository = problemRepo,
+                experimentRepository = experimentRepo,
+                recommendationRepository = recRepo,
+                userDecisionRepository = decisionRepo,
+                planRepository = planRepo,
+                displayPreferencesRepository = displayPrefsRepo,
+                clock = clock,
+            )
+        val observeRecommendationHistory =
+            ObserveRecommendationHistory(
+                recommendationRepository = recRepo,
+                userDecisionRepository = decisionRepo,
+                planRepository = planRepo,
+                growingSpaceRepository = spaceRepo,
+                plantRepository = plantRepo,
+                sourceRepository = sourceRepo,
+                problemRepository = problemRepo,
+                experimentRepository = experimentRepo,
+                clock = clock,
+            )
+        return UnifiedHistoryViewModel(
             observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
             growingSpaceRepository = spaceRepo,
             plantInstanceRepository = plantInstanceRepo,
@@ -103,8 +166,13 @@ class UnifiedHistoryViewModelTest {
             harvestLossRepository = harvestLossRepo,
             measurementRepository = measurementRepo,
             planRepository = planRepo,
-            displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+            experimentRepository = experimentRepo,
+            observeGardenFindings = observeGardenFindings,
+            observeRecommendationHistory = observeRecommendationHistory,
+            displayPreferencesRepository = displayPrefsRepo,
+            sourceRepository = sourceRepo,
         )
+    }
 
     @Test
     fun emits_NoGarden_without_active_garden() =
@@ -158,6 +226,194 @@ class UnifiedHistoryViewModelTest {
             vm.setIncludeArchived(true)
             testScheduler.advanceUntilIdle()
             assertEquals(8, (vm.uiState.value as UnifiedHistoryUiState.Ready).totalCount)
+            job.cancel()
+        }
+
+    @Test
+    fun includes_decisions_recommendations_experiments_findings_and_snapshot_inspection() =
+        runTest(dispatcher) {
+            seedHistoryRecords()
+            recRepo.insertRecommendation(
+                Recommendation(
+                    id = "rec_1",
+                    gardenId = "g_1",
+                    createdAt = Instant.parse("2026-03-10T09:00:00Z").toEpochMilli(),
+                    subjectType = RecommendationSubjectType.PLANT,
+                    subjectId = "p_tomato",
+                    recommendationType = ActivityType.PLANTING,
+                    status = RecommendationStatus.NOT_RECOMMENDED,
+                    confidence = Confidence.HIGH,
+                    overallResult = "Early frost risk",
+                    expiresAt = null,
+                    context = "growing_space:s_1",
+                    notes = null,
+                ),
+            )
+            recRepo.insertFactor(
+                RecommendationFactor(
+                    id = "rf_1",
+                    recommendationId = "rec_1",
+                    dimension = SuitabilityDimension.TEMPERATURE,
+                    result = RecommendationFactorResult.POOR,
+                    confidence = Confidence.HIGH,
+                    weight = 1.0,
+                    reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
+                    notes = "Cold nights expected",
+                ),
+            )
+            recRepo.insertRecommendation(
+                Recommendation(
+                    id = "rec_standalone",
+                    gardenId = "g_1",
+                    createdAt = Instant.parse("2026-03-11T09:00:00Z").toEpochMilli(),
+                    subjectType = RecommendationSubjectType.PLANT,
+                    subjectId = "p_tomato",
+                    recommendationType = ActivityType.PLANTING,
+                    status = RecommendationStatus.RECOMMENDED,
+                    confidence = Confidence.MODERATE,
+                    overallResult = "Great sunlight",
+                    expiresAt = null,
+                    context = "growing_space:s_1",
+                    notes = null,
+                ),
+            )
+            decisionRepo.insert(
+                UserDecision(
+                    id = "dec_1",
+                    gardenId = "g_1",
+                    decisionType = UserDecisionType.OVERRIDDEN,
+                    decidedAt = Instant.parse("2026-03-12T09:00:00Z").toEpochMilli(),
+                    createdAt = Instant.parse("2026-03-12T09:00:00Z").toEpochMilli(),
+                    recommendationId = "rec_1",
+                    planId = "plan_1",
+                    reason = "Using row cover tunnel",
+                    notes = null,
+                ),
+            )
+            experimentRepo.insert(
+                Experiment(
+                    id = "exp_1",
+                    gardenId = "g_1",
+                    name = "Basalt Mulch Trial",
+                    question = "Does rock dust hold soil moisture?",
+                    status = ExperimentStatus.COMPLETED,
+                    createdAt = Instant.parse("2026-03-05T08:00:00Z").toEpochMilli(),
+                    updatedAt = Instant.parse("2026-03-20T08:00:00Z").toEpochMilli(),
+                    hypothesis = "Higher retention in summer",
+                    startDate = KnownDate(LocalDate.of(2026, 3, 5)),
+                    endDate = KnownDate(LocalDate.of(2026, 3, 20)),
+                    notes = "Garden conclusion: Straw outperformed basalt mulch.",
+                ),
+            )
+
+            val vm = buildVm()
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val ready = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertTrue(ready.findings.isNotEmpty())
+
+            vm.selectCategory(UnifiedHistoryCategory.DECISIONS)
+            testScheduler.advanceUntilIdle()
+            val decisionState = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertEquals(2, decisionState.totalCount)
+
+            vm.setSearchQuery("tunnel")
+            testScheduler.advanceUntilIdle()
+            val overrideMatch = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertEquals(1, overrideMatch.totalCount)
+            assertTrue(
+                overrideMatch.yearGroups
+                    .single()
+                    .items
+                    .single()
+                    .kind is UnifiedHistoryKind.DecisionEntry,
+            )
+
+            vm.selectCategory(UnifiedHistoryCategory.EXPERIMENTS)
+            vm.setSearchQuery("rock dust")
+            testScheduler.advanceUntilIdle()
+            val expState = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertEquals(1, expState.totalCount)
+            assertTrue(
+                expState.yearGroups
+                    .single()
+                    .items
+                    .single()
+                    .kind is UnifiedHistoryKind.ExperimentEntry,
+            )
+
+            vm.inspectRecommendation("rec_1")
+            testScheduler.advanceUntilIdle()
+            val snapshotState = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertEquals("rec_1", snapshotState.inspectedSnapshot?.recommendation?.id)
+            assertEquals(1, snapshotState.inspectedSnapshot?.factors?.size)
+            assertEquals(1, snapshotState.inspectedSnapshot?.decisions?.size)
+
+            vm.dismissRecommendationSnapshot()
+            testScheduler.advanceUntilIdle()
+            assertEquals(null, (vm.uiState.value as UnifiedHistoryUiState.Ready).inspectedSnapshot)
+            job.cancel()
+        }
+
+    @Test
+    fun resolves_measurement_source_title_and_status_and_matches_source_search_query() =
+        runTest(dispatcher) {
+            seedHistoryRecords()
+            sourceRepo.insert(
+                Source(
+                    id = "src_meter_1",
+                    sourceType = SourceType.EXTENSION_SERVICE,
+                    status = SourceStatus.PARTIALLY_VERIFIED,
+                    createdAt = 10L,
+                    title = "Extension Calibration Protocol",
+                    authorOrOrganisation = "AgriLab",
+                    publicationDate = null,
+                    accessDate = null,
+                    url = null,
+                    geographicScope = null,
+                    hemisphere = null,
+                    context = null,
+                    notes = null,
+                ),
+            )
+            measurementRepo.insert(
+                Measurement(
+                    id = "meas_cited",
+                    gardenId = "g_1",
+                    property = MeasurementProperty.MOISTURE,
+                    value = 42.0,
+                    unit = QuantityUnit.PERCENT,
+                    measuredAt = KnownDate(LocalDate.of(2026, 2, 10)),
+                    confidence = Confidence.HIGH,
+                    createdAt = 1L,
+                    areaId = null,
+                    growingSpaceId = "s_1",
+                    spatialObjectId = null,
+                    plantInstanceId = null,
+                    sourceId = "src_meter_1",
+                    notes = "Morning reading",
+                ),
+            )
+
+            val vm = buildVm()
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            vm.setSearchQuery("Calibration Protocol")
+            testScheduler.advanceUntilIdle()
+
+            val ready = vm.uiState.value as UnifiedHistoryUiState.Ready
+            assertEquals(1, ready.totalCount)
+            val entry =
+                ready.yearGroups
+                    .single()
+                    .items
+                    .single()
+                    .kind as UnifiedHistoryKind.MeasurementEntry
+            assertEquals("src_meter_1", entry.sourceId)
+            assertEquals("Extension Calibration Protocol", entry.sourceTitle)
+            assertEquals(SourceStatus.PARTIALLY_VERIFIED, entry.sourceStatus)
             job.cancel()
         }
 

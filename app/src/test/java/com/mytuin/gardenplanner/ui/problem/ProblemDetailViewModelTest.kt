@@ -27,6 +27,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
@@ -81,6 +82,7 @@ class ProblemDetailViewModelTest {
             activityRepository = activityRepo,
             growingSpaceRepository = spaceRepo,
             plantInstanceRepository = plantInstanceRepo,
+            gardenRepository = FakeGardenRepository(),
             updateProblem = UpdateProblem(problemRepo, clock),
             updateProblemStatus = UpdateProblemStatus(problemRepo, clock),
             archiveProblem = ArchiveProblem(problemRepo, clock),

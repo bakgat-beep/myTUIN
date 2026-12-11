@@ -1,5 +1,8 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
+import com.mytuin.gardenplanner.domain.garden.BedCapacityCalculator
+import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
+import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
@@ -72,6 +75,9 @@ data class GardenContextInput(
     val latestDecisionsByPlantId: Map<String, UserDecision> = emptyMap(),
     val latestRecommendationsByPlantId: Map<String, Recommendation> = emptyMap(),
     val includeExperimentalRules: Boolean = true,
+    val numericFactsByPlantId: Map<String, List<PlantNumericFact>> = emptyMap(),
+    val cultivarsById: Map<String, Cultivar> = emptyMap(),
+    val cultivarOverridesById: Map<String, CultivarTraitOverride> = emptyMap(),
 )
 
 /**
@@ -99,9 +105,10 @@ class RecommendationEngine
                     activities = context.activities,
                     zoneId = context.garden.resolvedZoneId(),
                 )
+            val capacitySummary = computeBedCapacitySummary(context, candidates)
             val sorted =
                 candidates
-                    .map { evaluateCandidate(context, spaceCondition, it) }
+                    .map { evaluateCandidate(context, spaceCondition, it, capacitySummary = capacitySummary) }
                     .sortedWith(RecommendationSynthesis.evaluationComparator())
             val suitableCount = sorted.count { it.status in READY_OR_VIABLE_STATUSES }
             val blockingReasons =
@@ -120,6 +127,7 @@ class RecommendationEngine
                 evaluations = sorted,
                 nothingSuitableRightNow = suitableCount == 0,
                 topBlockingReasons = blockingReasons,
+                bedCapacitySummary = capacitySummary,
             )
         }
 
@@ -140,7 +148,44 @@ class RecommendationEngine
                     activities = context.activities,
                     zoneId = context.garden.resolvedZoneId(),
                 )
-            return evaluateCandidate(context, spaceCondition, bundle, forcedCultivarId = cultivarId)
+            val capacitySummary = computeBedCapacitySummary(context, listOf(bundle))
+            return evaluateCandidate(
+                context = context,
+                condition = spaceCondition,
+                bundle = bundle,
+                forcedCultivarId = cultivarId,
+                capacitySummary = capacitySummary,
+            )
+        }
+
+        private fun computeBedCapacitySummary(
+            context: GardenContextInput,
+            candidates: List<PlantKnowledgeBundle>,
+        ): BedCapacitySummary {
+            val factsByPlant =
+                buildMap {
+                    putAll(context.numericFactsByPlantId)
+                    candidates.forEach { if (it.plant.id !in this) put(it.plant.id, it.numericFacts) }
+                }
+            val cultivarsById =
+                buildMap {
+                    putAll(context.cultivarsById)
+                    candidates.forEach { b -> b.cultivars.forEach { putIfAbsent(it.id, it) } }
+                }
+            val overridesById =
+                buildMap {
+                    putAll(context.cultivarOverridesById)
+                    candidates.forEach { b -> b.cultivarOverrides.forEach { (id, ov) -> putIfAbsent(id, ov) } }
+                }
+            return BedCapacityCalculator.summarizeBedCapacity(
+                space = context.space,
+                instances = context.plantInstances,
+                plantsById = context.allPlantsById,
+                numericFactsByPlantId = factsByPlant,
+                cultivarsById = cultivarsById,
+                cultivarOverridesById = overridesById,
+                fallbackSpacingCmByPlantId = context.spacingCmByPlantId,
+            )
         }
 
         private fun evaluateCandidate(
@@ -148,6 +193,7 @@ class RecommendationEngine
             condition: SpaceConditionSummary,
             bundle: PlantKnowledgeBundle,
             forcedCultivarId: String? = null,
+            capacitySummary: BedCapacitySummary? = null,
         ): PlantRecommendationEvaluation {
             val factors = mutableListOf<EvaluatedFactor>()
             val conditions = mutableListOf<ConditionRequirement>()
@@ -179,6 +225,7 @@ class RecommendationEngine
                 resolvedTraits = cultivarOutcome.resolvedTraits,
                 factors = factors,
                 conditions = conditions,
+                capacitySummary = capacitySummary,
             )
             RecommendationPlanningEvaluators.evaluateRotationAndRelationships(context, bundle, factors)
             val historyOutcome =
@@ -187,20 +234,37 @@ class RecommendationEngine
             val stageOutcome =
                 RecommendationGrowthStageEvaluator.evaluate(context, bundle, condition, factors, conditions)
             val experimentNotes = evaluateExperimentsIfEnabled(context, bundle, factors)
-            val activeFactors = filterVisibleFactors(factors, context.includeExperimentalRules)
+            val cropFit = resolveCandidateCropFit(bundle, cultivarOutcome.selected, capacitySummary)
 
             return buildEvaluationResult(
                 context = context,
                 condition = condition,
                 bundle = bundle,
-                factors = activeFactors,
+                factors = filterVisibleFactors(factors, context.includeExperimentalRules),
                 conditions = conditions,
                 timingOutcome = timingOutcome,
                 cultivarOutcome = cultivarOutcome,
                 historyOutcome = historyOutcome,
                 stageOutcome = stageOutcome,
                 experimentNotes = experimentNotes,
+                cropFitEstimate = cropFit,
             )
+        }
+
+        private fun resolveCandidateCropFit(
+            bundle: PlantKnowledgeBundle,
+            selectedCultivar: Cultivar?,
+            capacitySummary: BedCapacitySummary?,
+        ): CropFitEstimate? {
+            if (capacitySummary == null) return null
+            val candidateSpec =
+                BedCapacityCalculator.resolveSpacingSpec(
+                    plant = bundle.plant,
+                    numericFacts = bundle.numericFacts,
+                    cultivar = selectedCultivar,
+                    cultivarOverride = selectedCultivar?.id?.let { bundle.cultivarOverrides[it] },
+                )
+            return BedCapacityCalculator.estimateCropFit(capacitySummary, candidateSpec)
         }
 
         private fun evaluateExperimentsIfEnabled(
@@ -237,6 +301,7 @@ class RecommendationEngine
             historyOutcome: RecommendationSynthesis.HistoryOutcome,
             stageOutcome: RecommendationGrowthStageEvaluator.GrowthStageOutcome,
             experimentNotes: String?,
+            cropFitEstimate: CropFitEstimate? = null,
         ): PlantRecommendationEvaluation {
             val conflictNotes = RecommendationSynthesis.detectConflicts(factors, condition, historyOutcome)
             val synthesis = RecommendationSynthesis.synthesizeStatusAndConfidence(factors, conditions, condition, conflictNotes)
@@ -283,6 +348,7 @@ class RecommendationEngine
                         historyEffect = historyOutcome.effect,
                         timingDistance = timingOutcome.timingDistance,
                     ),
+                cropFitEstimate = cropFitEstimate,
             )
         }
 

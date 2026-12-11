@@ -68,12 +68,13 @@ internal fun EditPlantInstanceDialog(
         stock: PlantingStockType?,
         notes: String,
     ) -> Unit,
+    defaultDate: LocalDate = LocalDate.now(ZoneOffset.UTC),
 ) {
     var name by remember(instance.id) { mutableStateOf(instance.name.orEmpty()) }
     var quantityText by remember(instance.id) { mutableStateOf(instance.quantity?.toString().orEmpty()) }
     var selectedCultivarId by remember(instance.id) { mutableStateOf(instance.cultivarId) }
     var isPlanted by remember(instance.id) { mutableStateOf(instance.isInitiallyPlanted()) }
-    var date by remember(instance.id) { mutableStateOf(instance.initialEditableDate()) }
+    var date by remember(instance.id) { mutableStateOf(instance.initialEditableDate(defaultDate)) }
     var selectedStock by remember(instance.id) { mutableStateOf(instance.plantingStock) }
     var notes by remember(instance.id) { mutableStateOf(instance.notes.orEmpty()) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -127,7 +128,7 @@ internal fun EditPlantInstanceDialog(
 private fun PlantInstance.isInitiallyPlanted(): Boolean =
     plantedDate != null || (plannedDate == null && lifecycle != PlantInstanceLifecycle.PLANNED)
 
-private fun PlantInstance.initialEditableDate(): LocalDate = plantedDate?.date ?: plannedDate?.date ?: LocalDate.now()
+private fun PlantInstance.initialEditableDate(defaultDate: LocalDate): LocalDate = plantedDate?.date ?: plannedDate?.date ?: defaultDate
 
 @Composable
 private fun EditPlantSaveButton(
@@ -244,8 +245,12 @@ private fun EditTimingAndStockSection(
         Text("${stringResource(R.string.create_plant_date_label)}: $date")
     }
     Text(text = stringResource(R.string.create_plant_stock_label), style = MaterialTheme.typography.labelMedium)
-    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        listOf(PlantingStockType.SEEDLING, PlantingStockType.SEED, PlantingStockType.ESTABLISHED_PLANT).forEach { stock ->
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        PlantingStockType.entries.filter { it != PlantingStockType.UNKNOWN }.forEach { stock ->
             FilterChip(
                 selected = selectedStock == stock,
                 onClick = { onSelectStock(stock) },

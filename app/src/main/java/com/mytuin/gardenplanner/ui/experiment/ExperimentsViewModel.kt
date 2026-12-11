@@ -142,10 +142,10 @@ class ExperimentsViewModel
                                     (array[IDX_DISPLAY_PREFS] as com.mytuin.gardenplanner.domain.display.DisplayPreferences).unitSystem
                                 val candidates =
                                     buildLinkCandidates(
-                                        observations = obs.take(MAX_CANDIDATES_PER_TYPE),
-                                        measurements = measurements.take(MAX_CANDIDATES_PER_TYPE),
-                                        activities = activities.take(MAX_CANDIDATES_PER_TYPE),
-                                        plans = plans.take(MAX_CANDIDATES_PER_TYPE),
+                                        observations = obs,
+                                        measurements = measurements,
+                                        activities = activities,
+                                        plans = plans,
                                         unitSystem = unitSystem,
                                     )
                                 ExperimentsBundle(garden, experiments, candidates)
@@ -199,6 +199,7 @@ class ExperimentsViewModel
             startImmediately: Boolean,
             onSuccess: () -> Unit,
         ) {
+            if (_uiState.value.isSaving) return
             val gardenId = _uiState.value.gardenId ?: return
             val trimmedName = name.trim()
             val trimmedQuestion = question.trim()
@@ -232,6 +233,9 @@ class ExperimentsViewModel
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to save experiment.") }
                 } catch (e: IllegalArgumentException) {
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to save experiment.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to create experiment", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to save experiment.") }
                 }
             }
         }
@@ -243,6 +247,7 @@ class ExperimentsViewModel
             conclusion: String,
             onSuccess: () -> Unit = {},
         ) {
+            if (_uiState.value.isSaving) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isSaving = true, errorMessage = null) }
                 try {
@@ -256,6 +261,11 @@ class ExperimentsViewModel
                     onSuccess()
                 } catch (e: DomainError) {
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update notes.") }
+                } catch (e: IllegalArgumentException) {
+                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update notes.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update notes", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to update notes.") }
                 }
             }
         }
@@ -276,6 +286,13 @@ class ExperimentsViewModel
                     )
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to link record", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to link record.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to link record", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to link record.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to link record", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to link record.") }
                 }
             }
         }
@@ -286,7 +303,18 @@ class ExperimentsViewModel
             linkedId: String,
         ) {
             viewModelScope.launch {
-                experimentRepository.removeLink(experimentId, linkedType, linkedId)
+                try {
+                    experimentRepository.removeLink(experimentId, linkedType, linkedId)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to remove link", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to remove link.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to remove link", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to remove link.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to remove link", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to remove link.") }
+                }
             }
         }
 
@@ -299,6 +327,13 @@ class ExperimentsViewModel
                     updateExperimentStatus(experimentId, status)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update experiment status", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update experiment status.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to update experiment status", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update experiment status.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update experiment status", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to update experiment status.") }
                 }
             }
         }
@@ -366,7 +401,6 @@ class ExperimentsViewModel
 
         private companion object {
             const val TAG = "ExperimentsVM"
-            const val MAX_CANDIDATES_PER_TYPE = 8
             const val IDX_EXPERIMENTS = 0
             const val IDX_OBSERVATIONS = 1
             const val IDX_MEASUREMENTS = 2

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -35,6 +36,11 @@ sealed interface ProblemTargetScope {
     data class Plant(
         val plantInstanceId: String,
     ) : ProblemTargetScope
+
+    data class Area(
+        val gardenId: String,
+        val areaId: String,
+    ) : ProblemTargetScope
 }
 
 data class ReportProblemRequest(
@@ -46,6 +52,7 @@ data class ReportProblemRequest(
     val severity: ProblemSeverity,
     val status: ProblemStatus,
     val notes: String?,
+    val areaId: String? = null,
 )
 
 data class GardenProblemsUiState(
@@ -80,6 +87,10 @@ class GardenProblemsViewModel
                             ProblemTargetScope.None -> flowOf(emptyList())
                             is ProblemTargetScope.Space -> problemRepository.observeProblemsInGrowingSpace(scope.spaceId)
                             is ProblemTargetScope.Plant -> problemRepository.observeProblemsForPlantInstance(scope.plantInstanceId)
+                            is ProblemTargetScope.Area ->
+                                problemRepository
+                                    .observeProblemsInGarden(scope.gardenId)
+                                    .map { problems -> problems.filter { it.areaId == scope.areaId } }
                         }
                     }.catch { e ->
                         Log.w(TAG, "Failed to observe scoped problems", e)
@@ -101,10 +112,21 @@ class GardenProblemsViewModel
             }
         }
 
+        fun setAreaScope(
+            gardenId: String,
+            areaId: String,
+        ) {
+            val next = ProblemTargetScope.Area(gardenId = gardenId, areaId = areaId)
+            if (targetScope.value != next) {
+                targetScope.value = next
+            }
+        }
+
         fun reportProblem(
             request: ReportProblemRequest,
             onSuccess: () -> Unit,
         ) {
+            if (_uiState.value.isSaving) return
             val trimmedName = request.name.trim()
             if (trimmedName.isEmpty()) {
                 _uiState.update { it.copy(errorMessage = "Enter an issue title") }
@@ -120,6 +142,7 @@ class GardenProblemsViewModel
                             problemType = request.category,
                             status = request.status,
                             severity = request.severity,
+                            areaId = request.areaId,
                             growingSpaceId = request.growingSpaceId,
                             plantInstanceId = request.plantInstanceId,
                             notes = request.notes?.trim()?.ifEmpty { null },
@@ -131,6 +154,9 @@ class GardenProblemsViewModel
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to record issue.") }
                 } catch (e: IllegalArgumentException) {
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to record issue.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to record issue", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to record issue.") }
                 }
             }
         }
@@ -138,22 +164,42 @@ class GardenProblemsViewModel
         fun updateStatus(
             problemId: String,
             status: ProblemStatus,
+            onSuccess: () -> Unit = {},
         ) {
             viewModelScope.launch {
                 try {
                     updateProblemStatus(problemId, status)
+                    onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update problem status", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update issue.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to update problem status", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update issue.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update problem status", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to update issue.") }
                 }
             }
         }
 
-        fun archive(problemId: String) {
+        fun archive(
+            problemId: String,
+            onSuccess: () -> Unit = {},
+        ) {
             viewModelScope.launch {
                 try {
                     archiveProblem(problemId)
+                    onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive problem", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to archive issue.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to archive problem", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to archive issue.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to archive problem", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to archive issue.") }
                 }
             }
         }

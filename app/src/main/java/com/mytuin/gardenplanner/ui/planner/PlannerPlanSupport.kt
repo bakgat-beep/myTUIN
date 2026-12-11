@@ -147,6 +147,7 @@ internal object PlannerPlanSupport {
         completePlanTarget: CompletePlanTarget,
         completePlanOccurrence: CompletePlanOccurrence,
         updatePlanStatus: UpdatePlanStatus,
+        zoneId: ZoneId = ZoneOffset.UTC,
     ): PlanActivityCompletionUndo? {
         val targets = planItem.targets.map { it.target }
         val loggedPlantId = result.plantInstanceId?.let { plantInstanceRepository.getPlantInstance(it)?.plantId }
@@ -157,7 +158,7 @@ internal object PlannerPlanSupport {
         val remaining = targets.count { it !in matched && it.completedAt == null }
         val spawnedNextPlanId =
             when {
-                targets.isEmpty() || remaining == 0 -> completePlanOccurrence(planItem.plan.id, targets)
+                targets.isEmpty() || remaining == 0 -> completePlanOccurrence(planItem.plan.id, targets, zoneId = zoneId)
                 matched.isNotEmpty() -> {
                     updatePlanStatus(planItem.plan.id, PlanningStatus.PARTIALLY_COMPLETED)
                     null
@@ -278,17 +279,19 @@ internal object PlannerPlanSupport {
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun completeSingleTarget(
         planItem: PlanItemUi,
         target: PlanTarget,
         completePlanTarget: CompletePlanTarget,
         completePlanOccurrence: CompletePlanOccurrence,
         updatePlanStatus: UpdatePlanStatus,
+        zoneId: ZoneId = ZoneOffset.UTC,
     ) {
         completePlanTarget(planItem.plan.id, target.targetType, target.targetId)
         val remaining = planItem.targets.count { it.target != target && it.target.completedAt == null }
         if (remaining == 0) {
-            completePlanOccurrence(planItem.plan.id, planItem.targets.map { it.target })
+            completePlanOccurrence(planItem.plan.id, planItem.targets.map { it.target }, zoneId = zoneId)
         } else {
             updatePlanStatus(planItem.plan.id, PlanningStatus.PARTIALLY_COMPLETED)
         }
@@ -306,5 +309,18 @@ internal object PlannerPlanSupport {
             PlanTargetType.PLANT -> loggedPlantId != null && target.targetId == loggedPlantId
             else -> false
         }
+    }
+
+    suspend fun undoPlanCompletion(
+        undoData: PlanActivityCompletionUndo,
+        uncompletePlanTarget: com.mytuin.gardenplanner.domain.usecases.plan.UncompletePlanTarget,
+        updatePlanStatus: UpdatePlanStatus,
+        archivePlan: com.mytuin.gardenplanner.domain.usecases.plan.ArchivePlan,
+    ) {
+        undoData.completedTargets.forEach { target ->
+            uncompletePlanTarget(undoData.planId, target.targetType, target.targetId)
+        }
+        updatePlanStatus(undoData.planId, undoData.previousStatus)
+        undoData.spawnedNextPlanId?.let { archivePlan(it) }
     }
 }

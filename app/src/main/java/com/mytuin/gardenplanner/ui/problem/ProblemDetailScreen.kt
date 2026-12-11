@@ -30,7 +30,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -57,6 +56,8 @@ import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
 import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
+import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
@@ -174,20 +175,21 @@ private fun ProblemDetailModals(
     if (showEditDialog) {
         EditProblemDialog(
             problem = problem,
+            isSaving = uiState.isSaving,
             onDismiss = onDismissEdit,
             onSave = { name, cat, st, sev, prio, conf, desc, notes, reason ->
-                viewModel.saveProblemEdits(name, cat, st, sev, prio, conf, desc, notes, reason)
-                onDismissEdit()
+                viewModel.saveProblemEdits(name, cat, st, sev, prio, conf, desc, notes, reason, onSuccess = onDismissEdit)
             },
         )
     }
     if (showLinkObsDialog) {
         LinkObservationDialog(
             availableObservations = uiState.availableObservations,
+            gardenZoneId = uiState.gardenZoneId,
+            isSaving = uiState.isSaving,
             onDismiss = onDismissLinkObs,
             onLink = { obsId, direction, notes ->
-                viewModel.linkObservation(obsId, direction, notes)
-                onDismissLinkObs()
+                viewModel.linkObservation(obsId, direction, notes, onSuccess = onDismissLinkObs)
             },
         )
     }
@@ -302,6 +304,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.problemDetailHistoryI
         items(uiState.linkedObservations, key = { it.observation.id }) { item ->
             LinkedObservationCard(
                 item = item,
+                zoneId = uiState.gardenZoneId,
                 onUnlink = { onUnlinkObs(item.observation.id) },
                 onEdit = { onEditRecord(EditableLogRecord.ObservationRecord(item.observation)) },
             )
@@ -321,6 +324,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.problemDetailHistoryI
         items(uiState.relatedActivities, key = { it.id }) { activity ->
             ProblemRelatedActivityCard(
                 activity = activity,
+                zoneId = uiState.gardenZoneId,
                 onEdit = { onEditRecord(EditableLogRecord.ActivityRecord(activity)) },
             )
         }
@@ -382,12 +386,15 @@ private fun ProblemSummaryCard(
                     Text(stringResource(R.string.problem_detail_edit_action))
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                SuggestionChip(onClick = {}, label = { Text(stringResource(problemCategoryLabelRes(problem.problemType))) })
-                SuggestionChip(onClick = {}, label = { Text(stringResource(problemStatusLabelRes(problem.status))) })
-                problem.severity?.let { SuggestionChip(onClick = {}, label = { Text(stringResource(problemSeverityLabelRes(it))) }) }
-                problem.priority?.let { SuggestionChip(onClick = {}, label = { Text(stringResource(problemPriorityLabelRes(it))) }) }
-                problem.confidence?.let { SuggestionChip(onClick = {}, label = { Text(stringResource(confidenceLabelRes(it))) }) }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                StatusPill(text = stringResource(problemCategoryLabelRes(problem.problemType)))
+                StatusPill(text = stringResource(problemStatusLabelRes(problem.status)))
+                problem.severity?.let { StatusPill(text = stringResource(problemSeverityLabelRes(it))) }
+                problem.priority?.let { StatusPill(text = stringResource(problemPriorityLabelRes(it))) }
+                problem.confidence?.let { StatusPill(text = stringResource(confidenceLabelRes(it))) }
             }
             problem.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             problem.notes?.let {
@@ -481,6 +488,7 @@ private fun SectionTitleWithAction(
 @Composable
 private fun LinkedObservationCard(
     item: LinkedObservationUi,
+    zoneId: ZoneId,
     onUnlink: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -488,7 +496,7 @@ private fun LinkedObservationCard(
     val dateStr =
         Instant
             .ofEpochMilli(obs.observedAt)
-            .atZone(ZoneId.systemDefault())
+            .atZone(zoneId)
             .toLocalDate()
             .format(PROBLEM_DATE_FORMATTER)
     Card(
@@ -525,12 +533,13 @@ private fun LinkedObservationCard(
 @Composable
 private fun ProblemRelatedActivityCard(
     activity: Activity,
+    zoneId: ZoneId,
     onEdit: () -> Unit,
 ) {
     val dateStr =
         Instant
             .ofEpochMilli(activity.occurredAt)
-            .atZone(ZoneId.systemDefault())
+            .atZone(zoneId)
             .toLocalDate()
             .format(PROBLEM_DATE_FORMATTER)
     Card(
@@ -543,8 +552,16 @@ private fun ProblemRelatedActivityCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                val typeLabel = stringResource(activityTypeLabelRes(activity.activityType))
+                val methodLabel = activityDetailMethodLabelRes(activity.detail)?.let { stringResource(it) }
+                val activityTitle =
+                    if (methodLabel != null) {
+                        stringResource(R.string.timeline_activity_with_method_format, typeLabel, methodLabel)
+                    } else {
+                        typeLabel
+                    }
                 Text(
-                    text = "${stringResource(activityTypeLabelRes(activity.activityType))} · $dateStr",
+                    text = "$activityTitle · $dateStr",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 activity.notes?.let { Text(text = it, style = MaterialTheme.typography.bodySmall) }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.files.FileAccess
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.time.Clock
@@ -19,7 +20,6 @@ import com.mytuin.gardenplanner.domain.usecases.transfer.ImportGardenBackup
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
 import java.time.Instant
-import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,7 +69,7 @@ class ImportExportViewModel
         }
 
         fun suggestedFileName(): String {
-            val date = Instant.ofEpochMilli(clock.nowMillis()).atZone(ZoneOffset.UTC).toLocalDate()
+            val date = Instant.ofEpochMilli(clock.nowMillis()).atZone(uiState.value.garden.resolvedZoneId()).toLocalDate()
             val slug =
                 uiState.value.garden
                     ?.name
@@ -99,6 +99,7 @@ class ImportExportViewModel
 
         fun exportToUri(uri: String) {
             val state = _uiState.value
+            if (state.isBusy) return
             val garden = state.garden
             if (garden == null) {
                 _uiState.update { it.copy(errorMessage = "Create a garden before exporting a backup.") }
@@ -131,11 +132,14 @@ class ImportExportViewModel
                     handleFailure("Export failed", e, "Export failed.")
                 } catch (e: IllegalArgumentException) {
                     handleFailure("Export failed", e, "Export failed.")
+                } catch (e: IllegalStateException) {
+                    handleFailure("Export failed", e, "Export failed.")
                 }
             }
         }
 
         fun inspectUri(uri: String) {
+            if (_uiState.value.isBusy) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null, lastResult = null) }
                 try {
@@ -181,6 +185,7 @@ class ImportExportViewModel
 
         fun confirmImport() {
             val state = _uiState.value
+            if (state.isBusy) return
             val bundle = state.preview?.bundle ?: return
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
@@ -198,6 +203,8 @@ class ImportExportViewModel
                         )
                     }
                 } catch (e: DomainError) {
+                    handleFailure("Import apply failed", e, "Import failed.")
+                } catch (e: IllegalArgumentException) {
                     handleFailure("Import apply failed", e, "Import failed.")
                 } catch (e: IllegalStateException) {
                     handleFailure("Import apply failed", e, "Import failed.")

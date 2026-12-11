@@ -6,10 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.garden.ProblemObservation
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
+import com.mytuin.gardenplanner.domain.repository.GardenRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
@@ -31,6 +35,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +61,7 @@ class ProblemDetailViewModel
         private val activityRepository: ActivityRepository,
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val plantInstanceRepository: PlantInstanceRepository,
+        private val gardenRepository: GardenRepository,
         private val updateProblem: UpdateProblem,
         private val updateProblemStatus: UpdateProblemStatus,
         private val archiveProblem: ArchiveProblem,
@@ -71,6 +78,25 @@ class ProblemDetailViewModel
             observeProblemDetail()
         }
 
+        private data class RawProblemContext(
+            val links: List<ProblemObservation>,
+            val observations: List<Observation>,
+            val activities: List<Activity>,
+            val space: GrowingSpace?,
+            val instance: PlantInstance?,
+        )
+
+        private data class ProblemDetailSnapshot(
+            val notFound: Boolean,
+            val problem: Problem? = null,
+            val space: GrowingSpace? = null,
+            val plantInstance: PlantInstance? = null,
+            val linkedObservations: List<LinkedObservationUi> = emptyList(),
+            val availableObservations: List<Observation> = emptyList(),
+            val relatedActivities: List<Activity> = emptyList(),
+            val gardenZoneId: ZoneId = ZoneOffset.UTC,
+        )
+
         private fun observeProblemDetail() {
             if (problemId.isBlank()) {
                 _uiState.update { it.copy(isLoading = false, notFound = true) }
@@ -81,46 +107,65 @@ class ProblemDetailViewModel
                     .observeProblem(problemId)
                     .flatMapLatest { problem ->
                         if (problem == null) {
-                            flowOf(ProblemDetailUiState(isLoading = false, notFound = true))
+                            flowOf(ProblemDetailSnapshot(notFound = true))
                         } else {
                             observeContextForProblem(problem)
                         }
                     }.catch { e ->
                         Log.w(TAG, "Failed to load problem detail $problemId", e)
-                        _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Failed to load problem") }
-                    }.collect { state ->
-                        _uiState.value = state
+                        _uiState.update { it.copy(isLoading = false, errorMessage = "Failed to load problem") }
+                    }.collect { snapshot ->
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                notFound = snapshot.notFound,
+                                problem = snapshot.problem,
+                                space = snapshot.space,
+                                plantInstance = snapshot.plantInstance,
+                                linkedObservations = snapshot.linkedObservations,
+                                availableObservations = snapshot.availableObservations,
+                                relatedActivities = snapshot.relatedActivities,
+                                gardenZoneId = snapshot.gardenZoneId,
+                            )
+                        }
                     }
             }
         }
 
         private fun observeContextForProblem(problem: Problem) =
             combine(
-                problemRepository.observeLinkedObservations(problem.id),
-                observationRepository.observeObservationsInGarden(problem.gardenId),
-                activityRepository.observeActivitiesInGarden(problem.gardenId),
-                problem.growingSpaceId?.let { growingSpaceRepository.observeGrowingSpace(it) } ?: flowOf(null),
-                problem.plantInstanceId?.let { plantInstanceRepository.observePlantInstance(it) } ?: flowOf(null),
-            ) { links, observations, activities, space, instance ->
-                buildReadyState(
+                combine(
+                    problemRepository.observeLinkedObservations(problem.id),
+                    observationRepository.observeObservationsInGarden(problem.gardenId),
+                    activityRepository.observeActivitiesInGarden(problem.gardenId),
+                    problem.growingSpaceId?.let { growingSpaceRepository.observeGrowingSpace(it) } ?: flowOf(null),
+                    problem.plantInstanceId?.let { plantInstanceRepository.observePlantInstance(it) } ?: flowOf(null),
+                ) { links, observations, activities, space, instance ->
+                    RawProblemContext(links, observations, activities, space, instance)
+                },
+                gardenRepository.observeGarden(problem.gardenId),
+            ) { raw, garden ->
+                buildReadySnapshot(
                     problem = problem,
-                    links = links,
-                    observations = observations,
-                    activities = activities,
-                    space = space,
-                    instance = instance,
+                    links = raw.links,
+                    observations = raw.observations,
+                    activities = raw.activities,
+                    space = raw.space,
+                    instance = raw.instance,
+                    gardenZoneId = garden?.resolvedZoneId() ?: ZoneOffset.UTC,
                 )
             }
 
         @Suppress("LongParameterList")
-        private fun buildReadyState(
+        private fun buildReadySnapshot(
             problem: Problem,
             links: List<ProblemObservation>,
             observations: List<Observation>,
             activities: List<Activity>,
-            space: com.mytuin.gardenplanner.domain.model.garden.GrowingSpace?,
-            instance: com.mytuin.gardenplanner.domain.model.garden.PlantInstance?,
-        ): ProblemDetailUiState {
+            space: GrowingSpace?,
+            instance: PlantInstance?,
+            gardenZoneId: ZoneId,
+        ): ProblemDetailSnapshot {
             val obsById = observations.associateBy { it.id }
             val linked =
                 links
@@ -144,8 +189,7 @@ class ProblemDetailViewModel
                             (problem.growingSpaceId != null && activity.growingSpaceId == problem.growingSpaceId)
                     }.sortedByDescending { it.occurredAt }
                     .take(MAX_RELATED_ACTIVITIES)
-            return ProblemDetailUiState(
-                isLoading = false,
+            return ProblemDetailSnapshot(
                 notFound = false,
                 problem = problem,
                 space = space,
@@ -153,9 +197,7 @@ class ProblemDetailViewModel
                 linkedObservations = linked,
                 availableObservations = available,
                 relatedActivities = relatedActivities,
-                isSaving = _uiState.value.isSaving,
-                actionMessage = _uiState.value.actionMessage,
-                errorMessage = _uiState.value.errorMessage,
+                gardenZoneId = gardenZoneId,
             )
         }
 
@@ -170,7 +212,9 @@ class ProblemDetailViewModel
             description: String?,
             notes: String?,
             correctionReason: String?,
+            onSuccess: () -> Unit = {},
         ) {
+            if (_uiState.value.isSaving) return
             val current = _uiState.value.problem ?: return
             viewModelScope.launch {
                 _uiState.update { it.copy(isSaving = true, errorMessage = null) }
@@ -199,12 +243,16 @@ class ProblemDetailViewModel
                         ),
                     )
                     _uiState.update { it.copy(isSaving = false, actionMessage = "Problem updated") }
+                    onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update problem", e)
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update problem") }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update problem", e)
                     _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update problem") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to update problem", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to update problem") }
                 }
             }
         }
@@ -234,15 +282,31 @@ class ProblemDetailViewModel
             observationId: String,
             direction: ProblemEvidenceDirection?,
             notes: String?,
+            onSuccess: () -> Unit = {},
         ) {
+            if (_uiState.value.isSaving) return
             val current = _uiState.value.problem ?: return
-            runAction("Observation linked") {
-                linkObservationToProblem(
-                    problemId = current.id,
-                    observationId = observationId,
-                    evidenceDirection = direction,
-                    notes = notes?.trim()?.ifBlank { null },
-                )
+            viewModelScope.launch {
+                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                try {
+                    linkObservationToProblem(
+                        problemId = current.id,
+                        observationId = observationId,
+                        evidenceDirection = direction,
+                        notes = notes?.trim()?.ifBlank { null },
+                    )
+                    _uiState.update { it.copy(isSaving = false, actionMessage = "Observation linked") }
+                    onSuccess()
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Problem action failed", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Action failed") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Problem action failed", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Action failed") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Problem action failed", e)
+                    _uiState.update { it.copy(isSaving = false, errorMessage = "Action failed") }
+                }
             }
         }
 
@@ -271,6 +335,9 @@ class ProblemDetailViewModel
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Problem action failed", e)
                     _uiState.update { it.copy(errorMessage = e.message ?: "Action failed") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Problem action failed", e)
+                    _uiState.update { it.copy(errorMessage = "Action failed") }
                 }
             }
         }

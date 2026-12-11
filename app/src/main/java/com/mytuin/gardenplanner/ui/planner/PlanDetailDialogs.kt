@@ -46,6 +46,7 @@ import com.mytuin.gardenplanner.ui.components.labels.planningStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 private val EDIT_PLAN_TYPES =
@@ -97,12 +98,14 @@ internal fun EditPlanDialog(
         notes: String?,
         correctionReason: String?,
     ) -> Unit,
+    gardenZoneId: ZoneId = ZoneOffset.UTC,
+    isSaving: Boolean = false,
 ) {
     val draft = remember(plan.id) { EditPlanDraft(plan) }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.plan_detail_edit_title)) },
-        text = { EditPlanBody(draft = draft) },
+        text = { EditPlanBody(draft = draft, gardenZoneId = gardenZoneId) },
         confirmButton = {
             TextButton(
                 onClick = {
@@ -117,13 +120,14 @@ internal fun EditPlanDialog(
                         draft.correctionReason,
                     )
                 },
+                enabled = !isSaving,
                 modifier = Modifier.testTag("edit_plan_save_button"),
             ) {
                 Text(stringResource(R.string.form_action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text(stringResource(R.string.form_action_cancel))
             }
         },
@@ -131,7 +135,10 @@ internal fun EditPlanDialog(
 }
 
 @Composable
-private fun EditPlanBody(draft: EditPlanDraft) {
+private fun EditPlanBody(
+    draft: EditPlanDraft,
+    gardenZoneId: ZoneId,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -166,7 +173,7 @@ private fun EditPlanBody(draft: EditPlanDraft) {
                 )
             }
         }
-        EditPlanRecurrenceAndDates(draft = draft)
+        EditPlanRecurrenceAndDates(draft = draft, gardenZoneId = gardenZoneId)
         OutlinedTextField(
             value = draft.notes,
             onValueChange = { draft.notes = it },
@@ -194,7 +201,10 @@ private fun EditPlanHorizontalRow(content: @Composable androidx.compose.foundati
 }
 
 @Composable
-private fun EditPlanRecurrenceAndDates(draft: EditPlanDraft) {
+private fun EditPlanRecurrenceAndDates(
+    draft: EditPlanDraft,
+    gardenZoneId: ZoneId,
+) {
     Text(stringResource(R.string.planner_recurrence_label), style = MaterialTheme.typography.labelMedium)
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -216,11 +226,13 @@ private fun EditPlanRecurrenceAndDates(draft: EditPlanDraft) {
     PlanDatePickerField(
         label = stringResource(R.string.plan_detail_start_date_label),
         date = draft.startDate,
+        gardenZoneId = gardenZoneId,
         onDateSelected = { draft.startDate = it },
     )
     PlanDatePickerField(
         label = stringResource(R.string.plan_detail_end_date_label),
         date = draft.endDate,
+        gardenZoneId = gardenZoneId,
         onDateSelected = { draft.endDate = it },
     )
 }
@@ -230,6 +242,7 @@ private fun EditPlanRecurrenceAndDates(draft: EditPlanDraft) {
 private fun PlanDatePickerField(
     label: String,
     date: LocalDate?,
+    gardenZoneId: ZoneId,
     onDateSelected: (LocalDate?) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -257,7 +270,7 @@ private fun PlanDatePickerField(
         }
     }
     if (showPicker) {
-        val initialMillis = (date ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val initialMillis = (date ?: LocalDate.now(gardenZoneId)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
@@ -280,6 +293,7 @@ private fun PlanDatePickerField(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AddPlanTargetDialog(
@@ -288,6 +302,7 @@ internal fun AddPlanTargetDialog(
     existingTargets: List<PlanTargetUi>,
     onDismiss: () -> Unit,
     onAddTarget: (PlanTargetType, String, String?) -> Unit,
+    isSaving: Boolean = false,
 ) {
     var targetType by remember { mutableStateOf(PlanTargetType.GROWING_SPACE) }
     val existingIds =
@@ -295,7 +310,7 @@ internal fun AddPlanTargetDialog(
             existingTargets.filter { it.target.targetType == targetType }.map { it.target.targetId }.toSet()
         }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.plan_detail_add_target_title)) },
         text = {
             Column(
@@ -306,11 +321,13 @@ internal fun AddPlanTargetDialog(
                     FilterChip(
                         selected = targetType == PlanTargetType.GROWING_SPACE,
                         onClick = { targetType = PlanTargetType.GROWING_SPACE },
+                        enabled = !isSaving,
                         label = { Text(stringResource(R.string.plan_detail_target_type_space)) },
                     )
                     FilterChip(
                         selected = targetType == PlanTargetType.PLANT,
                         onClick = { targetType = PlanTargetType.PLANT },
+                        enabled = !isSaving,
                         label = { Text(stringResource(R.string.plan_detail_target_type_plant)) },
                     )
                 }
@@ -319,6 +336,7 @@ internal fun AddPlanTargetDialog(
                         spaces.filter { it.id !in existingIds }.forEach { space ->
                             FilterChip(
                                 selected = false,
+                                enabled = !isSaving,
                                 onClick = { onAddTarget(PlanTargetType.GROWING_SPACE, space.id, space.name) },
                                 label = { Text(space.name) },
                             )
@@ -327,6 +345,7 @@ internal fun AddPlanTargetDialog(
                         plants.filter { it.id !in existingIds }.forEach { plant ->
                             FilterChip(
                                 selected = false,
+                                enabled = !isSaving,
                                 onClick = { onAddTarget(PlanTargetType.PLANT, plant.id, plant.canonicalName) },
                                 label = { Text(plant.canonicalName) },
                             )
@@ -336,7 +355,7 @@ internal fun AddPlanTargetDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text(stringResource(R.string.form_action_cancel)) }
         },
     )
 }

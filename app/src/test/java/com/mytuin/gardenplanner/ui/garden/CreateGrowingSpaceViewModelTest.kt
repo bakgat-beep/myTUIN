@@ -5,10 +5,12 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGardens
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
@@ -64,6 +66,7 @@ class CreateGrowingSpaceViewModelTest {
                 observeGardens = ObserveGardens(gardenRepo),
                 setActiveGarden = SetActiveGarden(activeGardenRepo),
                 growingSpaceRepository = repository,
+                observeAreasInGarden = ObserveAreasInGarden(FakeAreaRepository()),
                 displayPreferencesRepository = FakeDisplayPreferencesRepository(),
             )
     }
@@ -173,6 +176,7 @@ class CreateGrowingSpaceViewModelTest {
                     observeGardens = ObserveGardens(localGardenRepo),
                     setActiveGarden = SetActiveGarden(localActiveRepo),
                     growingSpaceRepository = localSpaceRepo,
+                    observeAreasInGarden = ObserveAreasInGarden(FakeAreaRepository()),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
 
@@ -208,6 +212,7 @@ class CreateGrowingSpaceViewModelTest {
                     observeGardens = ObserveGardens(localGardenRepo),
                     setActiveGarden = SetActiveGarden(localActiveRepo),
                     growingSpaceRepository = localSpaceRepo,
+                    observeAreasInGarden = ObserveAreasInGarden(FakeAreaRepository()),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
 

@@ -159,6 +159,7 @@ class GrowingSpaceRepositoryImpl
             fields: GrowingSpaceFields,
             updatedAt: Long,
         ) {
+            fields.areaId?.let { requireAreaExists(it) }
             val rows =
                 growingSpaceDao.updateFields(
                     id = id,
@@ -172,6 +173,7 @@ class GrowingSpaceRepositoryImpl
                     diameter = fields.diameterMetres,
                     area = fields.areaSquareMetres,
                     volume = fields.volumeCubicMetres,
+                    areaId = fields.areaId,
                     updatedAt = updatedAt,
                 )
             if (rows == 0) {

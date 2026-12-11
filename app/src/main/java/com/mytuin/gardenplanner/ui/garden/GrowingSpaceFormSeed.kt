@@ -32,6 +32,7 @@ data class GrowingSpaceFormSeed(
     val rectY1: String = "",
     val rectX2: String = "",
     val rectY2: String = "",
+    val areaId: String? = null,
 ) {
     companion object {
         fun fromSpace(
@@ -63,6 +64,7 @@ data class GrowingSpaceFormSeed(
                         }
                     } ?: "",
                 notes = space.notes ?: "",
+                areaId = space.areaId,
             )
 
         private fun formatLen(

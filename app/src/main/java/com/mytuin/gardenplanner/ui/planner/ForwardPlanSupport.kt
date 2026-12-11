@@ -66,9 +66,13 @@ internal object ForwardPlanSupport {
                                 it.growingSpaceId == space.id && it.lifecycle == PlantInstanceLifecycle.PLANNED
                             }
                         val plannedCount = plannedInstanceCount + (plannedBySpaceId[space.id] ?: 0)
+                        var capacitySummary: com.mytuin.gardenplanner.domain.garden.BedCapacitySummary? = null
                         val slices =
-                            months.map { month ->
+                            months.mapIndexed { index, month ->
                                 val report = evaluateSpaceRecommendations(gardenId, space.id, month)
+                                if (index == 0) {
+                                    capacitySummary = report?.bedCapacitySummary
+                                }
                                 val top = selectTopEvaluations(report?.evaluations.orEmpty())
                                 ForwardMonthSlice(month = month, topEvaluations = top)
                             }
@@ -78,6 +82,7 @@ internal object ForwardPlanSupport {
                             plannedCount = plannedCount,
                             isUnplanned = activeCount == 0 && plannedCount == 0,
                             monthSlices = slices,
+                            bedCapacity = capacitySummary,
                         )
                     }
                 }.awaitAll()

@@ -2,12 +2,16 @@ package com.mytuin.gardenplanner.ui.garden
 
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
@@ -41,11 +45,14 @@ class GrowingSpacesListViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val areaRepo = FakeAreaRepository()
+
     private fun buildViewModel(): GrowingSpacesListViewModel {
         val handle = SavedStateHandle(mapOf(Routes.GROWING_SPACES_ARG_GARDEN_ID to gardenId))
         return GrowingSpacesListViewModel(
             savedStateHandle = handle,
             observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(repository),
+            observeAreasInGarden = ObserveAreasInGarden(areaRepo),
             observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
             displayPreferencesRepository = FakeDisplayPreferencesRepository(),
         )
@@ -78,9 +85,50 @@ class GrowingSpacesListViewModelTest {
             }
         }
 
+    @Test
+    fun selectAreaFilter_filters_by_area_and_unassigned() =
+        runTest(testDispatcher) {
+            areaRepo.insert(
+                Area(
+                    id = "area_1",
+                    gardenId = gardenId,
+                    name = "South Plot",
+                    areaType = AreaType.ZONE,
+                    description = null,
+                    geometry = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            repository.insert(sampleSpace("gs_1", "Assigned Bed", areaId = "area_1"))
+            repository.insert(sampleSpace("gs_2", "Loose Pot", areaId = null))
+            val vm = buildViewModel()
+
+            vm.uiState.test {
+                assertEquals(GrowingSpacesListUiState.Loading, awaitItem())
+                advanceUntilIdle()
+                val allReady = awaitItem() as GrowingSpacesListUiState.Ready
+                assertEquals(2, allReady.spaces.size)
+                assertEquals(true, allReady.hasUnassignedSpaces)
+
+                vm.selectAreaFilter("area_1")
+                advanceUntilIdle()
+                val areaReady = awaitItem() as GrowingSpacesListUiState.Ready
+                assertEquals(listOf("Assigned Bed"), areaReady.spaces.map { it.name })
+
+                vm.selectAreaFilter(GrowingSpacesListUiState.UNASSIGNED_AREA_FILTER)
+                advanceUntilIdle()
+                val unassignedReady = awaitItem() as GrowingSpacesListUiState.Ready
+                assertEquals(listOf("Loose Pot"), unassignedReady.spaces.map { it.name })
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
     private fun sampleSpace(
         id: String,
         name: String,
+        areaId: String? = null,
     ): GrowingSpace =
         GrowingSpace(
             id = id,
@@ -96,7 +144,7 @@ class GrowingSpacesListViewModelTest {
             areaSquareMetres = null,
             volumeCubicMetres = null,
             description = null,
-            areaId = null,
+            areaId = areaId,
             notes = null,
             createdAt = 1_700_000_000_000L,
             updatedAt = 1_700_000_000_000L,

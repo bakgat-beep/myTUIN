@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 
@@ -43,7 +44,7 @@ object MapShapeStyle {
         when (kind) {
             is MapShapeKind.GrowingSpace -> kind.thematicStyle ?: forGrowingSpace(kind.type)
             is MapShapeKind.SpatialObject -> forSpatialObject(kind.type)
-            MapShapeKind.Area -> areaStyle
+            is MapShapeKind.Area -> forArea(kind.areaType)
             is MapShapeKind.Plant ->
                 when {
                     kind.isHistorical -> plantHistoricalStyle
@@ -54,97 +55,114 @@ object MapShapeStyle {
 
     val overlayGoodStyle =
         ShapeStyle(
-            fillColor = "#4CAF50",
+            fillColor = "#6C946F",
             fillOpacity = FILL_OPACITY_STRONG,
-            strokeColor = "#2E7D32",
+            strokeColor = "#4A6B53",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
     val overlayModerateStyle =
         ShapeStyle(
-            fillColor = "#E6A23C",
+            fillColor = "#CFA052",
             fillOpacity = FILL_OPACITY_STRONG,
-            strokeColor = "#9E6B1E",
+            strokeColor = "#8F6A28",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
     val overlayAlertStyle =
         ShapeStyle(
-            fillColor = "#C7524A",
+            fillColor = "#B96354",
             fillOpacity = FILL_OPACITY_HEAVY,
-            strokeColor = "#8A2C25",
+            strokeColor = "#7D352B",
             strokeWidth = STROKE_WIDTH_THICK,
         )
 
     val overlayCoolStyle =
         ShapeStyle(
-            fillColor = "#60788A",
+            fillColor = "#627B8A",
             fillOpacity = FILL_OPACITY_STRONG,
-            strokeColor = "#3A4954",
+            strokeColor = "#3B4C56",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
     val overlayUnknownStyle =
         ShapeStyle(
-            fillColor = "#9A978D",
+            fillColor = "#918A7B",
             fillOpacity = FILL_OPACITY_VERY_LIGHT,
-            strokeColor = "#6E6B62",
+            strokeColor = "#686256",
             strokeWidth = STROKE_WIDTH_THIN,
         )
 
     private val plantActiveStyle =
         ShapeStyle(
-            fillColor = "#4CAF50",
+            fillColor = "#6C946F",
             fillOpacity = FILL_OPACITY_STRONG,
-            strokeColor = "#2E7D32",
+            strokeColor = "#4A6B53",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
     private val plantPlannedStyle =
         ShapeStyle(
-            fillColor = "#81C784",
+            fillColor = "#9BB498",
             fillOpacity = FILL_OPACITY_LIGHT,
-            strokeColor = "#388E3C",
+            strokeColor = "#567A5A",
             strokeWidth = STROKE_WIDTH_THIN,
         )
 
     private val plantHistoricalStyle =
         ShapeStyle(
-            fillColor = "#8D948A",
+            fillColor = "#949286",
             fillOpacity = FILL_OPACITY_LIGHT,
-            strokeColor = "#5E635C",
+            strokeColor = "#615F56",
             strokeWidth = STROKE_WIDTH_THIN,
         )
 
-    private val areaStyle =
-        ShapeStyle(
-            fillColor = "#F2F0E9",
-            fillOpacity = FILL_OPACITY_LIGHT,
-            strokeColor = "#DDD9CE",
-            strokeWidth = STROKE_WIDTH_THIN,
-        )
+    private fun forArea(areaType: AreaType): ShapeStyle =
+        when (areaType) {
+            AreaType.GARDEN ->
+                ShapeStyle(
+                    fillColor = "#E6DEC8",
+                    fillOpacity = FILL_OPACITY_VERY_LIGHT,
+                    strokeColor = "#8C826B",
+                    strokeWidth = STROKE_WIDTH_NORMAL,
+                )
+            AreaType.ZONE ->
+                ShapeStyle(
+                    fillColor = "#DCE6D5",
+                    fillOpacity = FILL_OPACITY_VERY_LIGHT,
+                    strokeColor = "#6F8563",
+                    strokeWidth = STROKE_WIDTH_NORMAL,
+                )
+            AreaType.SECTION ->
+                ShapeStyle(
+                    fillColor = "#EFE6D5",
+                    fillOpacity = FILL_OPACITY_VERY_LIGHT,
+                    strokeColor = "#9C8462",
+                    strokeWidth = STROKE_WIDTH_THIN,
+                )
+        }
 
     private val growingSpaceDefault =
         ShapeStyle(
-            fillColor = "#7D9A82",
+            fillColor = "#839E85",
             fillOpacity = FILL_OPACITY_STRONG,
-            strokeColor = "#356859",
+            strokeColor = "#4A6B53",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
     private val spatialObjectLine =
         ShapeStyle(
-            fillColor = "#2D302C",
+            fillColor = "#2B2A26",
             fillOpacity = FILL_OPACITY_NONE,
-            strokeColor = "#2D302C",
+            strokeColor = "#2B2A26",
             strokeWidth = STROKE_WIDTH_THICK,
         )
 
     private val spatialObjectPolygon =
         ShapeStyle(
-            fillColor = "#9A978D",
+            fillColor = "#918A7B",
             fillOpacity = FILL_OPACITY_LIGHT,
-            strokeColor = "#2D302C",
+            strokeColor = "#2B2A26",
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
@@ -153,20 +171,20 @@ object MapShapeStyle {
             GrowingSpaceType.GARDEN_BED,
             GrowingSpaceType.RAISED_BED,
             GrowingSpaceType.IN_GROUND_BED,
-            -> ShapeStyle("#8A6A4A", FILL_OPACITY_MEDIUM, "#5A4330", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#8E6E4F", FILL_OPACITY_MEDIUM, "#59432F", STROKE_WIDTH_NORMAL)
 
             GrowingSpaceType.CONTAINER,
             GrowingSpaceType.POT,
             GrowingSpaceType.PLANTER,
-            -> ShapeStyle("#A95645", FILL_OPACITY_MEDIUM, "#6D2E23", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#B0674E", FILL_OPACITY_MEDIUM, "#6E3826", STROKE_WIDTH_NORMAL)
 
             GrowingSpaceType.GREENHOUSE,
             GrowingSpaceType.POLYTUNNEL,
-            -> ShapeStyle("#60788A", FILL_OPACITY_MEDIUM, "#3A4954", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#627B8A", FILL_OPACITY_MEDIUM, "#3B4C56", STROKE_WIDTH_NORMAL)
 
             GrowingSpaceType.ORCHARD,
             GrowingSpaceType.LAWN,
-            -> ShapeStyle("#557A55", FILL_OPACITY_MEDIUM, "#356859", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#5E8061", FILL_OPACITY_MEDIUM, "#3E5B43", STROKE_WIDTH_NORMAL)
 
             GrowingSpaceType.ROW,
             GrowingSpaceType.BORDER,
@@ -185,20 +203,20 @@ object MapShapeStyle {
 
             InfrastructureType.PATH,
             InfrastructureType.DRAIN,
-            -> ShapeStyle("#9A978D", FILL_OPACITY_VERY_LIGHT, "#6E6B62", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#A19988", FILL_OPACITY_VERY_LIGHT, "#6D675B", STROKE_WIDTH_NORMAL)
 
             InfrastructureType.BUILDING,
             InfrastructureType.SHED,
             InfrastructureType.GATE,
-            -> ShapeStyle("#7A7670", FILL_OPACITY_HEAVY, "#2D302C", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#7A756B", FILL_OPACITY_HEAVY, "#2B2A26", STROKE_WIDTH_NORMAL)
 
             InfrastructureType.WATER_SOURCE,
             InfrastructureType.IRRIGATION,
-            -> ShapeStyle("#60788A", FILL_OPACITY_MEDIUM, "#3A4954", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#627B8A", FILL_OPACITY_MEDIUM, "#3B4C56", STROKE_WIDTH_NORMAL)
 
             InfrastructureType.COMPOST_AREA,
             InfrastructureType.STORAGE_AREA,
-            -> ShapeStyle("#8A6A4A", FILL_OPACITY_LIGHT, "#5A4330", STROKE_WIDTH_NORMAL)
+            -> ShapeStyle("#8E6E4F", FILL_OPACITY_LIGHT, "#59432F", STROKE_WIDTH_NORMAL)
 
             InfrastructureType.GREENHOUSE_STRUCTURE,
             InfrastructureType.SUPPORT_STRUCTURE,

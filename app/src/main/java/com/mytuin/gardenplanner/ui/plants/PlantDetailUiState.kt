@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.plants
 
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
@@ -12,6 +13,7 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
@@ -21,6 +23,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 
 data class RelatedPlantUi(
@@ -41,6 +44,10 @@ data class PlantSourceUi(
     val url: String?,
     val typeEnum: SourceType? = null,
     val relationshipEnum: SourceRelationship? = null,
+    val status: SourceStatus = SourceStatus.UNVERIFIED,
+    val publicationDate: KnownDate? = null,
+    val geographicScope: GeographicScope? = null,
+    val notes: String? = null,
 )
 
 data class SeasonalWindowUi(

@@ -74,4 +74,13 @@ interface GardenPreferenceDao {
         plantId: String,
         kind: GardenPlantPreferenceKind,
     )
+
+    @Query(
+        "DELETE FROM garden_plant_preference " +
+            "WHERE garden_id = :gardenId AND plant_id = :plantId",
+    )
+    suspend fun deleteAllPlantPreferencesForPlant(
+        gardenId: String,
+        plantId: String,
+    )
 }

@@ -7,6 +7,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
 import com.mytuin.gardenplanner.domain.recommendations.SpaceConditionSummary
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 
 enum class SoilOverviewEntryFilter {
@@ -35,6 +36,8 @@ sealed interface SoilOverviewLogEntry {
         val formattedValue: String,
         override val spaceName: String?,
         override val timestampMillis: Long,
+        val sourceTitle: String? = null,
+        val sourceStatus: SourceStatus? = null,
     ) : SoilOverviewLogEntry {
         override val id: String = "meas_${measurement.id}"
         override val spaceId: String? = measurement.growingSpaceId

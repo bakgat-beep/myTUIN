@@ -5,9 +5,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.NewArea
 import com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.repository.CountryRepository
 import com.mytuin.gardenplanner.domain.repository.GardenRepository
 import com.mytuin.gardenplanner.domain.time.Clock
@@ -17,8 +20,11 @@ import com.mytuin.gardenplanner.domain.usecases.garden.CreateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveSpatialObjectsInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGardenLocation
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
@@ -43,11 +49,14 @@ class GardenDetailViewModel
         observeGarden: ObserveGarden,
         observeActiveGarden: ObserveActiveGarden,
         observeAreasInGarden: ObserveAreasInGarden,
+        observeGrowingSpacesInGarden: ObserveGrowingSpacesInGarden,
+        observeSpatialObjectsInGarden: ObserveSpatialObjectsInGarden,
         private val setActiveGarden: SetActiveGarden,
         private val archiveGarden: ArchiveGarden,
         private val updateGardenLocation: UpdateGardenLocation,
         private val gardenRepository: GardenRepository,
         private val createAreaUseCase: CreateArea,
+        private val updateAreaUseCase: UpdateArea,
         private val archiveAreaUseCase: ArchiveArea,
         private val restoreAreaUseCase: RestoreArea,
         private val clock: Clock,
@@ -58,6 +67,7 @@ class GardenDetailViewModel
                 "GardenDetailViewModel requires gardenId nav argument"
             }
 
+        private val showArchivedAreas = MutableStateFlow(false)
         private val _uiState = MutableStateFlow(GardenDetailUiState())
         val uiState: StateFlow<GardenDetailUiState> = _uiState.asStateFlow()
 
@@ -77,22 +87,43 @@ class GardenDetailViewModel
                     }
                 }
 
+            val areaInputsFlow =
+                combine(
+                    observeAreasInGarden(gardenId, includeArchived = true),
+                    observeGrowingSpacesInGarden(gardenId),
+                    observeSpatialObjectsInGarden(gardenId),
+                    showArchivedAreas,
+                ) { allAreas, spaces, spatialObjects, showArchived ->
+                    AreaSummaryInputs(allAreas, spaces, spatialObjects, showArchived)
+                }
+
             viewModelScope.launch {
                 combine(
                     observeGarden(gardenId),
                     observeActiveGarden(),
-                    observeAreasInGarden(gardenId),
-                ) { garden, activeGarden, areas ->
-                    Triple(garden, activeGarden?.id == gardenId, areas)
+                    areaInputsFlow,
+                ) { garden, activeGarden, areaInputs ->
+                    Triple(garden, activeGarden?.id == gardenId, areaInputs)
                 }.catch { e ->
                     Log.w(TAG, "Failed to observe garden $gardenId", e)
                     _uiState.update { it.copy(isLoading = false, loadError = true) }
-                }.collect { (garden, isActive, areas) ->
+                }.collect { (garden, isActive, areaInputs) ->
                     val countries = countriesDeferred.await()
+                    val visibleAreas =
+                        if (areaInputs.showArchived) {
+                            areaInputs.areas
+                        } else {
+                            areaInputs.areas.filter { it.status != RecordStatus.ARCHIVED }
+                        }
+                    val hasArchived = areaInputs.areas.any { it.status == RecordStatus.ARCHIVED }
+                    val childCounts = computeChildCounts(areaInputs.areas, areaInputs.spaces, areaInputs.spatialObjects)
                     _uiState.update {
                         it.copy(
                             garden = garden,
-                            areas = areas,
+                            areas = visibleAreas,
+                            hasArchivedAreas = hasArchived,
+                            showArchivedAreas = areaInputs.showArchived,
+                            areaChildCounts = childCounts,
                             isActiveGarden = isActive,
                             countries = countries,
                             isLoading = false,
@@ -100,6 +131,22 @@ class GardenDetailViewModel
                         )
                     }
                 }
+            }
+        }
+
+        private fun computeChildCounts(
+            areas: List<Area>,
+            spaces: List<GrowingSpace>,
+            spatialObjects: List<SpatialObject>,
+        ): Map<String, AreaChildCounts> {
+            val spaceCounts = spaces.mapNotNull { it.areaId }.groupingBy { it }.eachCount()
+            val objectCounts = spatialObjects.mapNotNull { it.areaId }.groupingBy { it }.eachCount()
+            return areas.associate { area ->
+                area.id to
+                    AreaChildCounts(
+                        spaceCount = spaceCounts[area.id] ?: 0,
+                        spatialObjectCount = objectCounts[area.id] ?: 0,
+                    )
             }
         }
 
@@ -230,6 +277,48 @@ class GardenDetailViewModel
             }
         }
 
+        fun toggleShowArchivedAreas() {
+            showArchivedAreas.value = !showArchivedAreas.value
+        }
+
+        fun openEditAreaDialog(area: Area) {
+            _uiState.update { it.copy(editingArea = area, editAreaError = null) }
+        }
+
+        fun closeEditAreaDialog() {
+            _uiState.update { it.copy(editingArea = null, editAreaError = null) }
+        }
+
+        fun saveEditedArea(
+            areaId: String,
+            name: String,
+            areaType: AreaType,
+            description: String?,
+        ) {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) {
+                _uiState.update { it.copy(editAreaError = "Area name cannot be empty") }
+                return
+            }
+            viewModelScope.launch {
+                try {
+                    updateAreaUseCase.updateFields(
+                        areaId = areaId,
+                        name = trimmed,
+                        areaType = areaType,
+                        description = description,
+                    )
+                    _uiState.update { it.copy(editingArea = null, editAreaError = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to update area $areaId", e)
+                    _uiState.update { it.copy(editAreaError = e.message ?: "Unable to update area") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to update area $areaId", e)
+                    _uiState.update { it.copy(editAreaError = e.message ?: "Unable to update area") }
+                }
+            }
+        }
+
         fun saveLocation(newLocation: NewGardenLocation) {
             if (_uiState.value.isEditSaving) return
             val prior = priorLocation ?: return
@@ -324,6 +413,13 @@ class GardenDetailViewModel
                 timezone = timezone,
                 hemisphere = hemisphere,
             )
+
+        private data class AreaSummaryInputs(
+            val areas: List<Area>,
+            val spaces: List<GrowingSpace>,
+            val spatialObjects: List<SpatialObject>,
+            val showArchived: Boolean,
+        )
 
         private companion object {
             const val TAG = "GardenDetailViewModel"

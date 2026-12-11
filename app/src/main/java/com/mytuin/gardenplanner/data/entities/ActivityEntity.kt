@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
@@ -28,9 +29,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
  *
  * occurred_at is required (S3). No updated_at (S7).
  *
- * Subtype columns (S4 (a)): five nullable enum columns, of which at
+ * Subtype columns (S4 (a)): six nullable enum columns, of which at
  * most one may be set, and only the one matching activity_type.
- * `intervention_type` is deliberately absent.
  */
 @Entity(
     tableName = "activity",
@@ -107,6 +107,7 @@ data class ActivityEntity(
     val feeding_method: FeedingMethod? = null,
     val pruning_method: PruningMethod? = null,
     val soil_work_method: SoilWorkMethod? = null,
+    val intervention_type: InterventionType? = null,
     val data_origin: DataOrigin? = null,
     val status: RecordStatus? = null,
     val notes: String? = null,

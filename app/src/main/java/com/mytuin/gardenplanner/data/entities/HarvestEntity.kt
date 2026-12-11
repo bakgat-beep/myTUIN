@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 
 /**
@@ -75,6 +76,7 @@ data class HarvestEntity(
     val created_at: Long,
     val date_time_of_day_millis: Int? = null,
     val size_category: HarvestSizeCategory? = null,
+    val preservation_method: PreservationMethod? = null,
     val plant_instance_id: String? = null,
     val growing_space_id: String? = null,
     val notes: String? = null,

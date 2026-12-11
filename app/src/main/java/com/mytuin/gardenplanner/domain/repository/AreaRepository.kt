@@ -1,14 +1,12 @@
 package com.mytuin.gardenplanner.domain.repository
 
 import com.mytuin.gardenplanner.domain.model.garden.Area
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import kotlinx.coroutines.flow.Flow
 
 /**
  * Repository interface for Area.
- *
- * Mirrors GrowingSpaceRepository. No updateGeometry yet: no
- * requirement, and adding it would imply a history-table decision
- * that DEC-041 does not currently make for Area (A4).
  */
 interface AreaRepository {
     fun observeAreasInGarden(
@@ -21,6 +19,20 @@ interface AreaRepository {
     suspend fun getArea(id: String): Area?
 
     suspend fun insert(area: Area)
+
+    suspend fun updateFields(
+        id: String,
+        name: String,
+        areaType: AreaType,
+        description: String?,
+        updatedAt: Long,
+    )
+
+    suspend fun updateGeometry(
+        id: String,
+        geometry: Geometry?,
+        updatedAt: Long,
+    )
 
     suspend fun archive(
         id: String,

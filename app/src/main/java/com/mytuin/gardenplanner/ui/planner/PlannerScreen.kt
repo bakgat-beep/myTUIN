@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -21,9 +22,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditCalendar
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Yard
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,9 +55,15 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
+import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.recommendations.PLANT_KNOWLEDGE_VERSION
+import com.mytuin.gardenplanner.domain.recommendations.PersonalFindingSubjectType
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
 import com.mytuin.gardenplanner.domain.recommendations.PreferenceEffectType
 import com.mytuin.gardenplanner.domain.recommendations.RECOMMENDATION_RULE_VERSION
@@ -73,12 +80,15 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedResult
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarHost
+import com.mytuin.gardenplanner.ui.components.CapacityProgressBar
 import com.mytuin.gardenplanner.ui.components.EmptyState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planRecurrenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.planningStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.seasonLabelRes
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private val FAB_BOTTOM_CLEARANCE = 88.dp
@@ -108,6 +118,8 @@ fun PlannerScreen(
     onOpenSoilDialog: (spaceId: String) -> Unit = {},
     onPlanClick: (planId: String) -> Unit = {},
     onSelectedSpaceChanged: (String?) -> Unit = {},
+    onOpenDecisionHistory: () -> Unit = {},
+    onSourceClick: (String) -> Unit = {},
     viewModel: PlannerViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -137,6 +149,9 @@ fun PlannerScreen(
         viewModel = viewModel,
         onPlantNow = onPlantNow,
         onOpenSoilDialog = onOpenSoilDialog,
+        onPlanClick = onPlanClick,
+        onOpenDecisionHistory = onOpenDecisionHistory,
+        onSourceClick = onSourceClick,
     )
     PlannerContent(
         uiState = uiState,
@@ -146,6 +161,7 @@ fun PlannerScreen(
         planCallbacks = callbacks,
         onCreateGarden = onCreateGarden,
         onCreateGrowingSpace = onCreateGrowingSpace,
+        onOpenDecisionHistory = onOpenDecisionHistory,
         modifier = modifier,
     )
 }
@@ -203,8 +219,46 @@ private fun PlannerModals(
     viewModel: PlannerViewModel,
     onPlantNow: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit,
     onOpenSoilDialog: (spaceId: String) -> Unit,
+    onPlanClick: (String) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+    onSourceClick: (String) -> Unit,
+) {
+    PlannerRecommendationModals(
+        uiState = uiState,
+        viewModel = viewModel,
+        onPlantNow = onPlantNow,
+        onOpenSoilDialog = onOpenSoilDialog,
+        onPlanClick = onPlanClick,
+        onOpenDecisionHistory = onOpenDecisionHistory,
+        onSourceClick = onSourceClick,
+    )
+    PlannerPlanActionModals(
+        uiState = uiState,
+        activeQuickLogPlan = activeQuickLogPlan,
+        onDismissQuickLog = onDismissQuickLog,
+        onQuickLogSaved = onQuickLogSaved,
+        viewModel = viewModel,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlannerRecommendationModals(
+    uiState: PlannerUiState,
+    viewModel: PlannerViewModel,
+    onPlantNow: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit,
+    onOpenSoilDialog: (spaceId: String) -> Unit,
+    onPlanClick: (String) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+    onSourceClick: (String) -> Unit,
 ) {
     uiState.selectedEvaluation?.let { evaluation ->
+        val matchingFindings =
+            uiState.gardenFindings.filter { f ->
+                (f.subjectType == PersonalFindingSubjectType.PLANT && f.subjectId == evaluation.plant.id) ||
+                    (f.subjectType == PersonalFindingSubjectType.GROWING_SPACE && f.subjectId == uiState.selectedSpaceId)
+            }
+        val matchingDecisions = uiState.pastDecisions.filter { it.plantId == evaluation.plant.id }
         RecommendationDetailSheet(
             evaluation = evaluation,
             onDismiss = viewModel::dismissDetailSheet,
@@ -224,9 +278,41 @@ private fun PlannerModals(
             onSelectCultivar = { cultivar -> viewModel.selectCultivarForEvaluation(evaluation.plant.id, cultivar.id) },
             ruleVersion = uiState.evaluationReport?.ruleVersion ?: RECOMMENDATION_RULE_VERSION,
             knowledgeVersion = uiState.evaluationReport?.knowledgeVersion ?: PLANT_KNOWLEDGE_VERSION,
+            personalFindings = matchingFindings,
+            pastDecisions = matchingDecisions,
+            onInspectDecisionSnapshot = viewModel::inspectRecommendationSnapshot,
+            onOpenDecisionHistory = {
+                viewModel.dismissDetailSheet()
+                onOpenDecisionHistory()
+            },
         )
     }
 
+    uiState.inspectedSnapshot?.let { snapshot ->
+        RecommendationSnapshotDialog(
+            snapshot = snapshot,
+            zoneId = uiState.garden?.resolvedZoneId() ?: java.time.ZoneOffset.UTC,
+            onDismiss = viewModel::dismissInspectedSnapshot,
+            onOpenPlan = { planId ->
+                viewModel.dismissInspectedSnapshot()
+                onPlanClick(planId)
+            },
+            onOpenSource = { sourceId ->
+                viewModel.dismissInspectedSnapshot()
+                onSourceClick(sourceId)
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlannerPlanActionModals(
+    uiState: PlannerUiState,
+    activeQuickLogPlan: PlanItemUi?,
+    onDismissQuickLog: () -> Unit,
+    onQuickLogSaved: (PlanItemUi, QuickLogSavedResult, () -> Unit) -> Unit,
+    viewModel: PlannerViewModel,
+) {
     PlannerCompareModal(
         showCompareSheet = uiState.showCompareSheet,
         compareCandidateIds = uiState.compareCandidateIds,
@@ -253,6 +339,8 @@ private fun PlannerModals(
             initialSpaceId = uiState.selectedSpaceId,
             onDismiss = { viewModel.setCreatePlanDialogOpen(false) },
             onConfirm = viewModel::createCustomPlan,
+            defaultDate =
+                uiState.gardenToday.takeIf { it != java.time.LocalDate.EPOCH } ?: java.time.LocalDate.now(java.time.ZoneOffset.UTC),
         )
     }
 
@@ -331,6 +419,7 @@ internal fun PlannerContent(
     planCallbacks: PlanCardCallbacks,
     onCreateGarden: () -> Unit,
     onCreateGrowingSpace: () -> Unit,
+    onOpenDecisionHistory: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize().testTag("planner_screen")) {
@@ -347,7 +436,12 @@ internal fun PlannerContent(
                 )
             else ->
                 Column(modifier = Modifier.fillMaxSize()) {
-                    PlannerSectionHeader(uiState.activeSection, uiState.plans.size, viewModel::selectSection)
+                    PlannerSectionHeader(
+                        activeSection = uiState.activeSection,
+                        plansCount = uiState.plans.size,
+                        onSelectSection = viewModel::selectSection,
+                        onOpenDecisionHistory = onOpenDecisionHistory,
+                    )
                     PlannerActiveSectionBody(
                         uiState = uiState,
                         viewModel = viewModel,
@@ -411,12 +505,29 @@ private fun PlannerSectionHeader(
     activeSection: PlannerSection,
     plansCount: Int,
     onSelectSection: (PlannerSection) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        Text(text = stringResource(R.string.nav_planner), style = MaterialTheme.typography.headlineSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = stringResource(R.string.nav_planner), style = MaterialTheme.typography.headlineSmall)
+            TextButton(
+                onClick = onOpenDecisionHistory,
+                modifier = Modifier.testTag("planner_decision_history_button"),
+            ) {
+                Icon(Icons.Filled.Insights, contentDescription = null)
+                Text(
+                    text = stringResource(R.string.planner_history_action),
+                    modifier = Modifier.padding(start = Spacing.xs),
+                )
+            }
+        }
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = activeSection == PlannerSection.GROW_HERE,
@@ -531,52 +642,108 @@ private fun GrowHereRecommendationsList(
         contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = FAB_BOTTOM_CLEARANCE),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        item { SpaceSelectorRow(uiState.growingSpaces, uiState.selectedSpaceId, onSelectSpace) }
-        item { TargetMonthSelectorRow(uiState.currentMonth, uiState.selectedTargetMonth, onSelectTargetMonth) }
-        item { FilterChipsRow(uiState.suitabilityFilter, onSelectFilter) }
-        if (uiState.compareCandidateIds.isNotEmpty()) {
+        growHereHeaderItems(
+            uiState = uiState,
+            onSelectSpace = onSelectSpace,
+            onSelectTargetMonth = onSelectTargetMonth,
+            onSelectFilter = onSelectFilter,
+            onRestAmendBed = onRestAmendBed,
+            onOpenSoilDialog = onOpenSoilDialog,
+            onOpenCompare = onOpenCompare,
+            onClearCompare = onClearCompare,
+        )
+        growHereResultsItems(
+            uiState = uiState,
+            filtered = filtered,
+            excludedByPref = excludedByPref,
+            showExcluded = showExcluded,
+            onToggleExcluded = onToggleExcluded,
+            onOpenEvaluation = onOpenEvaluation,
+            onPlanCrop = onPlanCrop,
+            onRequestOverride = onRequestOverride,
+            onToggleCompare = onToggleCompare,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.growHereHeaderItems(
+    uiState: PlannerUiState,
+    onSelectSpace: (String) -> Unit,
+    onSelectTargetMonth: (Int?) -> Unit,
+    onSelectFilter: (SuitabilityFilter) -> Unit,
+    onRestAmendBed: (SpaceEvaluationReport) -> Unit,
+    onOpenSoilDialog: (String) -> Unit,
+    onOpenCompare: () -> Unit,
+    onClearCompare: () -> Unit,
+) {
+    item { SpaceSelectorRow(uiState.growingSpaces, uiState.selectedSpaceId, onSelectSpace) }
+    item { TargetMonthSelectorRow(uiState.currentMonth, uiState.selectedTargetMonth, onSelectTargetMonth) }
+    item { FilterChipsRow(uiState.suitabilityFilter, onSelectFilter) }
+    if (uiState.compareCandidateIds.isNotEmpty()) {
+        item {
+            CompareBannerCard(
+                selectedCount = uiState.compareCandidateIds.size,
+                onOpenCompare = onOpenCompare,
+                onClearCompare = onClearCompare,
+            )
+        }
+    }
+    uiState.evaluationReport?.let { report ->
+        item { SiteConditionStrip(report = report, unitSystem = uiState.unitSystem) }
+        if (report.nothingSuitableRightNow && uiState.suitabilityFilter == SuitabilityFilter.READY_NOW) {
             item {
-                CompareBannerCard(
-                    selectedCount = uiState.compareCandidateIds.size,
-                    onOpenCompare = onOpenCompare,
-                    onClearCompare = onClearCompare,
+                NothingSuitableCard(
+                    report = report,
+                    onShowAll = { onSelectFilter(SuitabilityFilter.SHOW_ALL) },
+                    onRestAmendBed = { onRestAmendBed(report) },
+                    onRecordSoil = { onOpenSoilDialog(report.space.id) },
                 )
             }
         }
-        uiState.evaluationReport?.let { report ->
-            item { SiteConditionStrip(report = report) }
-            if (report.nothingSuitableRightNow && uiState.suitabilityFilter == SuitabilityFilter.READY_NOW) {
-                item {
-                    NothingSuitableCard(
-                        report = report,
-                        onShowAll = { onSelectFilter(SuitabilityFilter.SHOW_ALL) },
-                        onRestAmendBed = { onRestAmendBed(report) },
-                        onRecordSoil = { onOpenSoilDialog(report.space.id) },
-                    )
-                }
-            }
-        }
-        if (uiState.isEvaluating) {
-            item { Box(Modifier.fillMaxWidth().padding(Spacing.l), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-        } else {
-            items(filtered, key = { it.plant.id }) { eval ->
-                val isCompared = eval.plant.id in uiState.compareCandidateIds
-                val canAddCompare = uiState.compareCandidateIds.size < MAX_COMPARE_CANDIDATES
-                RecommendationCard(
-                    evaluation = eval,
-                    onClick = { onOpenEvaluation(eval) },
-                    onPlanCrop = { onPlanCrop(eval) },
-                    onRequestOverride = { onRequestOverride(eval) },
-                    isCompared = isCompared,
-                    canAddCompare = canAddCompare,
-                    onToggleCompare = { onToggleCompare(eval.plant.id) },
-                )
-            }
-            if (excludedByPref.isNotEmpty()) {
-                item {
-                    ExcludedByPreferenceSection(excludedByPref, showExcluded, onToggleExcluded, onOpenEvaluation, onRequestOverride)
-                }
-            }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.growHereResultsItems(
+    uiState: PlannerUiState,
+    filtered: List<PlantRecommendationEvaluation>,
+    excludedByPref: List<PlantRecommendationEvaluation>,
+    showExcluded: Boolean,
+    onToggleExcluded: () -> Unit,
+    onOpenEvaluation: (PlantRecommendationEvaluation) -> Unit,
+    onPlanCrop: (PlantRecommendationEvaluation) -> Unit,
+    onRequestOverride: (PlantRecommendationEvaluation) -> Unit,
+    onToggleCompare: (String) -> Unit,
+) {
+    if (uiState.isEvaluating) {
+        item { Box(Modifier.fillMaxWidth().padding(Spacing.l), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+        return
+    }
+    items(filtered, key = { it.plant.id }) { eval ->
+        val isCompared = eval.plant.id in uiState.compareCandidateIds
+        val canAddCompare = uiState.compareCandidateIds.size < MAX_COMPARE_CANDIDATES
+        RecommendationCard(
+            evaluation = eval,
+            unitSystem = uiState.unitSystem,
+            onClick = { onOpenEvaluation(eval) },
+            onPlanCrop = { onPlanCrop(eval) },
+            onRequestOverride = { onRequestOverride(eval) },
+            isCompared = isCompared,
+            canAddCompare = canAddCompare,
+            onToggleCompare = { onToggleCompare(eval.plant.id) },
+        )
+    }
+    if (excludedByPref.isNotEmpty()) {
+        item {
+            ExcludedByPreferenceSection(
+                excluded = excludedByPref,
+                unitSystem = uiState.unitSystem,
+                expanded = showExcluded,
+                onToggle = onToggleExcluded,
+                onOpenEvaluation = onOpenEvaluation,
+                onRequestOverride = onRequestOverride,
+            )
         }
     }
 }
@@ -664,7 +831,10 @@ private fun FilterChipsRow(
 }
 
 @Composable
-private fun SiteConditionStrip(report: SpaceEvaluationReport) {
+private fun SiteConditionStrip(
+    report: SpaceEvaluationReport,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
+) {
     val cond = report.spaceCondition
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -690,6 +860,33 @@ private fun SiteConditionStrip(report: SpaceEvaluationReport) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            report.bedCapacitySummary?.let { cap ->
+                if (cap.dimensions.areaSquareMetres != null && cap.dimensions.areaSquareMetres > 0.0) {
+                    val pctInt = kotlin.math.round(cap.utilizationPercent ?: 0.0).toInt()
+                    val freeLabel =
+                        if (cap.status == OccupancyStatus.OVERCROWDED) {
+                            stringResource(R.string.bed_capacity_over_format, UnitConverter.formatArea(cap.overageSqM, unitSystem))
+                        } else {
+                            stringResource(R.string.bed_capacity_free_format, UnitConverter.formatArea(cap.remainingSqM ?: 0.0, unitSystem))
+                        }
+                    CapacityProgressBar(
+                        activeFraction = ((cap.activeUtilizationPercent ?: 0.0) / 100.0).toFloat(),
+                        plannedFraction = ((cap.plannedUtilizationPercent ?: 0.0) / 100.0).toFloat(),
+                        isOvercrowded = cap.status == OccupancyStatus.OVERCROWDED,
+                        modifier = Modifier.testTag("planner_site_capacity_bar"),
+                    )
+                    Text(
+                        text = stringResource(R.string.planner_bed_capacity_strip_format, pctInt, freeLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color =
+                            if (cap.status == OccupancyStatus.OVERCROWDED) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                }
+            }
         }
     }
 }
@@ -736,6 +933,7 @@ private fun NothingSuitableCard(
 @Composable
 private fun ExcludedByPreferenceSection(
     excluded: List<PlantRecommendationEvaluation>,
+    unitSystem: UnitSystem,
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenEvaluation: (PlantRecommendationEvaluation) -> Unit,
@@ -757,6 +955,7 @@ private fun ExcludedByPreferenceSection(
             excluded.forEach { eval ->
                 RecommendationCard(
                     evaluation = eval,
+                    unitSystem = unitSystem,
                     onClick = { onOpenEvaluation(eval) },
                     onPlanCrop = { onRequestOverride(eval) },
                     onRequestOverride = { onRequestOverride(eval) },
@@ -770,6 +969,7 @@ private fun ExcludedByPreferenceSection(
 @Composable
 private fun RecommendationCard(
     evaluation: PlantRecommendationEvaluation,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
     onClick: () -> Unit,
     onPlanCrop: () -> Unit,
     onRequestOverride: () -> Unit,
@@ -787,10 +987,16 @@ private fun RecommendationCard(
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .testTag("planner_eval_card_${evaluation.plant.id}"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             RecommendationCardHeader(evaluation = evaluation)
             RecommendationCardStatusRow(evaluation = evaluation)
+            evaluation.cropFitEstimate?.let { fit ->
+                RecommendationCropFitText(fit = fit, unitSystem = unitSystem)
+            }
             Text(evaluation.summaryLine, style = MaterialTheme.typography.bodyMedium)
             RecommendationActionsRow(
                 plantId = evaluation.plant.id,
@@ -804,6 +1010,42 @@ private fun RecommendationCard(
             )
         }
     }
+}
+
+@Composable
+private fun RecommendationCropFitText(
+    fit: CropFitEstimate,
+    unitSystem: UnitSystem,
+) {
+    val spacingStr = UnitConverter.formatSpacingCm(fit.spec.spacingCm, unitSystem)
+    val fitDetail =
+        when {
+            fit.maxInEmptyBed == null ->
+                stringResource(R.string.planner_spacing_only_format, spacingStr)
+            fit.additionalFitRemaining != null && fit.additionalFitRemaining != fit.maxInEmptyBed ->
+                stringResource(
+                    R.string.planner_spacing_and_remaining_fit_format,
+                    spacingStr,
+                    fit.additionalFitRemaining,
+                    fit.maxInEmptyBed,
+                )
+            else ->
+                stringResource(
+                    R.string.planner_spacing_and_max_fit_format,
+                    spacingStr,
+                    fit.maxInEmptyBed,
+                )
+        }
+    Text(
+        text = fitDetail,
+        style = MaterialTheme.typography.labelMedium,
+        color =
+            if (fit.additionalFitRemaining == 0) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+    )
 }
 
 @Composable
@@ -929,7 +1171,12 @@ private fun PlansTab(
         }
         if (plans.isEmpty()) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = PaperCardDefaults.sheetColors(),
+                    border = PaperCardDefaults.hairlineBorder(),
+                    elevation = PaperCardDefaults.cardElevation(),
+                ) {
                     Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         Text(stringResource(R.string.empty_planner_title), style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -965,6 +1212,9 @@ private fun PlanCard(
     }
     Card(
         modifier = Modifier.fillMaxWidth().clickable { callbacks.onPlanClick(plan.id) }.testTag("plan_card_${plan.id}"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             PlanCardHeader(plan.planType, plan.status, item.isOverdue, plan.recurrence)
@@ -999,6 +1249,7 @@ private fun PlanCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanCardHeader(
     planType: ActivityType,
@@ -1016,26 +1267,29 @@ private fun PlanCardHeader(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
             if (isOverdue) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text(stringResource(R.string.planner_overdue_badge), color = MaterialTheme.colorScheme.error) },
+                StatusPill(
+                    text = stringResource(R.string.planner_overdue_badge),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
                     modifier = Modifier.testTag("plan_overdue_badge"),
                 )
             }
             recurrence?.let { cadence ->
-                AssistChip(
-                    onClick = {},
-                    label = { Text(stringResource(planRecurrenceLabelRes(cadence))) },
+                StatusPill(
+                    text = stringResource(planRecurrenceLabelRes(cadence)),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.testTag("plan_recurrence_badge"),
                 )
             }
-            AssistChip(
-                onClick = {},
-                label = {
-                    Text(stringResource(planningStatusLabelRes(status)))
-                },
+            StatusPill(
+                text = stringResource(planningStatusLabelRes(status)),
             )
         }
     }

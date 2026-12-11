@@ -175,7 +175,16 @@ internal fun ShapeLabelContent(
                 onClick = clickHandler,
                 modifier = modifier,
             )
-        MapShapeKind.Area -> Unit
+        is MapShapeKind.Area ->
+            if (kind.name.isNotBlank()) {
+                AreaLabelPill(
+                    title = kind.name,
+                    spaceCount = kind.spaceCount,
+                    isSelected = isSelected,
+                    onClick = clickHandler,
+                    modifier = modifier,
+                )
+            }
     }
 }
 
@@ -362,5 +371,54 @@ private fun PlantLabelPill(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun AreaLabelPill(
+    title: String,
+    spaceCount: Int,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier.let { base ->
+                if (onClick != null) base.clickable(onClick = onClick) else base
+            },
+        shape = MaterialTheme.shapes.small,
+        color =
+            if (isSelected) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = ALPHA_CONTAINER_SELECTED)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = ALPHA_SURFACE_VARIANT)
+            },
+        border =
+            BorderStroke(
+                width = if (isSelected) BORDER_SELECTED_WIDTH else 1.dp,
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+            ),
+    ) {
+        val label = if (spaceCount > 0) "$title · $spaceCount" else title
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = PILL_PADDING_H, vertical = 2.dp),
+        )
     }
 }

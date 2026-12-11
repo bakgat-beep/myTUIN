@@ -3,18 +3,23 @@ package com.mytuin.gardenplanner.ui.components.labels
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
+import com.mytuin.gardenplanner.domain.recommendations.PersonalFindingCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
+import com.mytuin.gardenplanner.domain.vocabulary.FeedingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
@@ -26,22 +31,35 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.PruningMethod
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
+import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
+import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -102,6 +120,69 @@ class VocabularyLabelsTest {
         assertAllResolvable(ProblemCategory.entries, ::problemCategoryLabelRes, ProblemCategory.UNKNOWN)
         assertAllResolvable(ProblemSeverity.entries, ::problemSeverityLabelRes, ProblemSeverity.UNKNOWN)
         assertAllResolvable(ProblemStatus.entries, ::problemStatusLabelRes, ProblemStatus.UNKNOWN)
+    }
+
+    @Test
+    fun `activity methods intervention preservation and propagation vocabularies resolve to non-blank strings`() {
+        assertAllResolvable(PlantingMethod.entries, ::plantingMethodLabelRes, PlantingMethod.UNKNOWN)
+        assertAllResolvable(WateringMethod.entries, ::wateringMethodLabelRes, WateringMethod.UNKNOWN)
+        assertAllResolvable(FeedingMethod.entries, ::feedingMethodLabelRes, FeedingMethod.UNKNOWN)
+        assertAllResolvable(PruningMethod.entries, ::pruningMethodLabelRes, PruningMethod.UNKNOWN)
+        assertAllResolvable(SoilWorkMethod.entries, ::soilWorkMethodLabelRes, SoilWorkMethod.UNKNOWN)
+        assertAllResolvable(InterventionType.entries, ::interventionTypeLabelRes, InterventionType.UNKNOWN)
+        assertAllResolvable(HarvestSizeCategory.entries, ::harvestSizeCategoryLabelRes)
+        assertAllResolvable(PreservationMethod.entries, ::preservationMethodLabelRes, PreservationMethod.UNKNOWN)
+        assertAllResolvable(PropagationMethod.entries, ::propagationMethodLabelRes, PropagationMethod.UNKNOWN)
+    }
+
+    @Test
+    fun `decision recommendation and personal finding vocabularies resolve to non-blank strings`() {
+        assertAllResolvable(UserDecisionType.entries, ::userDecisionTypeLabelRes)
+        assertAllResolvable(RecommendationStatus.entries, ::recommendationStatusLabelRes)
+        assertAllResolvable(RecommendationSubjectType.entries, ::recommendationSubjectTypeLabelRes)
+        assertAllResolvable(
+            RecommendationFactorResult.entries,
+            ::recommendationFactorResultLabelRes,
+            RecommendationFactorResult.UNKNOWN,
+        )
+        assertAllResolvable(
+            RecommendationEvidenceRole.entries,
+            ::recommendationEvidenceRoleLabelRes,
+            RecommendationEvidenceRole.UNKNOWN,
+        )
+        assertAllResolvable(RecommendationReasonType.entries, ::recommendationReasonTypeLabelRes)
+        assertAllResolvable(PersonalFindingCategory.entries, ::personalFindingCategoryLabelRes)
+    }
+
+    @Test
+    fun `activityDetailMethodLabelRes resolves method variants and returns null when absent`() {
+        assertEquals(
+            R.string.planting_method_direct_sow,
+            activityDetailMethodLabelRes(ActivityDetail.Planting(PlantingMethod.DIRECT_SOW)),
+        )
+        assertEquals(
+            R.string.watering_method_drip,
+            activityDetailMethodLabelRes(ActivityDetail.Watering(WateringMethod.DRIP)),
+        )
+        assertEquals(
+            R.string.feeding_method_foliar_feed,
+            activityDetailMethodLabelRes(ActivityDetail.Feeding(FeedingMethod.FOLIAR_FEED)),
+        )
+        assertEquals(
+            R.string.pruning_method_deadheading,
+            activityDetailMethodLabelRes(ActivityDetail.Pruning(PruningMethod.DEADHEADING)),
+        )
+        assertEquals(
+            R.string.soil_work_method_mulching,
+            activityDetailMethodLabelRes(ActivityDetail.SoilWork(SoilWorkMethod.MULCHING)),
+        )
+        assertEquals(
+            R.string.intervention_type_pest_control,
+            activityDetailMethodLabelRes(ActivityDetail.Intervention(InterventionType.PEST_CONTROL)),
+        )
+        assertNull(activityDetailMethodLabelRes(ActivityDetail.Planting(null)))
+        assertNull(activityDetailMethodLabelRes(ActivityDetail.Intervention(null)))
+        assertNull(activityDetailMethodLabelRes(ActivityDetail.Plain))
     }
 
     @Test

@@ -71,7 +71,7 @@ fun CreateGrowingSpaceScreen(
         },
     ) { innerPadding ->
         CreateGrowingSpaceContent(
-            seed = GrowingSpaceFormSeed(),
+            seed = GrowingSpaceFormSeed(areaId = uiState.initialAreaId),
             mode = GrowingSpaceFormMode.CREATE,
             existingGeometryType = null,
             isSaving = uiState.isSaving,
@@ -79,6 +79,7 @@ fun CreateGrowingSpaceScreen(
             onSave = { data -> viewModel.save(data, autoPlaceOnMap = autoPlaceOnMap) },
             onCancel = onNavigateBack,
             unitSystem = uiState.unitSystem,
+            areas = uiState.areas,
             autoPlaceOnMap = autoPlaceOnMap,
             onAutoPlaceOnMapChange = { autoPlaceOnMap = it },
             modifier = Modifier.padding(innerPadding),
@@ -98,6 +99,7 @@ fun CreateGrowingSpaceContent(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    areas: List<com.mytuin.gardenplanner.domain.model.garden.Area> = emptyList(),
     autoPlaceOnMap: Boolean? = null,
     onAutoPlaceOnMapChange: ((Boolean) -> Unit)? = null,
 ) {
@@ -108,6 +110,7 @@ fun CreateGrowingSpaceContent(
         mode = mode,
         existingGeometryType = existingGeometryType,
         unitSystem = unitSystem,
+        areas = areas,
         isSaving = isSaving,
         saveError = saveError,
         autoPlaceOnMap = autoPlaceOnMap,
@@ -125,6 +128,7 @@ private fun CreateGrowingSpaceLayout(
     mode: GrowingSpaceFormMode,
     existingGeometryType: com.mytuin.gardenplanner.domain.vocabulary.GeometryType?,
     unitSystem: UnitSystem,
+    areas: List<com.mytuin.gardenplanner.domain.model.garden.Area>,
     isSaving: Boolean,
     saveError: Boolean,
     autoPlaceOnMap: Boolean?,
@@ -153,6 +157,7 @@ private fun CreateGrowingSpaceLayout(
             mode = mode,
             existingGeometryType = existingGeometryType,
             unitSystem = unitSystem,
+            areas = areas,
         )
         if (autoPlaceOnMap != null && onAutoPlaceOnMapChange != null) {
             AutoPlaceOnMapCard(

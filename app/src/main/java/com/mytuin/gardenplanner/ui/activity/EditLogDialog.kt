@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -43,7 +45,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
-import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
@@ -53,6 +54,7 @@ import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossSeverityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
+import com.mytuin.gardenplanner.ui.sources.SourceCitationPickerRow
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.LocalDate
@@ -73,6 +75,8 @@ fun EditLogDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.padding(horizontal = Spacing.screenMargin),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         title = {
             Text(
                 text = editLogTitle(record),
@@ -306,10 +310,27 @@ private fun EditActivitySection(
                     selected = uiState.activityType == type,
                     onClick = { viewModel.setActivityType(type) },
                     label = { Text(stringResource(activityTypeLabelRes(type))) },
+                    modifier = Modifier.testTag("edit_log_activity_type_${type.id}"),
                 )
             }
         }
     }
+    ActivityMethodSelectorSection(
+        activityType = uiState.activityType,
+        plantingMethod = uiState.plantingMethod,
+        wateringMethod = uiState.wateringMethod,
+        feedingMethod = uiState.feedingMethod,
+        pruningMethod = uiState.pruningMethod,
+        soilWorkMethod = uiState.soilWorkMethod,
+        interventionType = uiState.interventionType,
+        onSelectPlantingMethod = viewModel::setPlantingMethod,
+        onSelectWateringMethod = viewModel::setWateringMethod,
+        onSelectFeedingMethod = viewModel::setFeedingMethod,
+        onSelectPruningMethod = viewModel::setPruningMethod,
+        onSelectSoilWorkMethod = viewModel::setSoilWorkMethod,
+        onSelectInterventionType = viewModel::setInterventionType,
+        testTagPrefix = "edit_log_method",
+    )
     EditQuantityAndUnit(uiState = uiState, viewModel = viewModel)
 }
 
@@ -381,37 +402,35 @@ private fun EditMeasurementSection(
         modifier = Modifier.fillMaxWidth().testTag("edit_log_value_input"),
     )
     ConfidenceChips(selected = uiState.confidence, onSelect = viewModel::setConfidence)
+    SourceCitationPickerRow(
+        labelRes = R.string.measurement_source_optional_label,
+        pickActionRes = R.string.measurement_source_pick_action,
+        clearContentDescRes = R.string.measurement_source_clear_cd,
+        availableSources = uiState.availableSources,
+        selectedSourceId = uiState.selectedSourceId,
+        onSelectSource = { source -> viewModel.selectMeasurementSource(source.id) },
+        onClearSelection = { viewModel.selectMeasurementSource(null) },
+        onCreateNewSource = viewModel::createAndSelectMeasurementSource,
+        testTagPrefix = "edit_log_measurement_source",
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditHarvestSection(
     uiState: EditLogUiState,
     viewModel: EditLogViewModel,
 ) {
     EditQuantityAndUnit(uiState = uiState, viewModel = viewModel)
-    val sizes =
-        listOf(
-            HarvestSizeCategory.VERY_SMALL to R.string.harvest_size_very_small,
-            HarvestSizeCategory.SMALL to R.string.harvest_size_small,
-            HarvestSizeCategory.REGULAR to R.string.harvest_size_regular,
-            HarvestSizeCategory.LARGE to R.string.harvest_size_large,
-            HarvestSizeCategory.VERY_LARGE to R.string.harvest_size_very_large,
-        )
-    Text(text = stringResource(R.string.quick_log_harvest_size_label), style = MaterialTheme.typography.labelMedium)
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-    ) {
-        sizes.forEach { (cat, labelRes) ->
-            FilterChip(
-                selected = uiState.harvestSizeCategory == cat,
-                onClick = { viewModel.setHarvestSize(if (uiState.harvestSizeCategory == cat) null else cat) },
-                label = { Text(stringResource(labelRes)) },
-            )
-        }
-    }
+    HarvestSizeSelectorSection(
+        selectedSize = uiState.harvestSizeCategory,
+        onSelectSize = viewModel::setHarvestSize,
+        testTagPrefix = "edit_log_harvest_size",
+    )
+    HarvestPreservationSelectorSection(
+        selectedMethod = uiState.preservationMethod,
+        onSelectMethod = viewModel::setPreservationMethod,
+        testTagPrefix = "edit_log_harvest_preservation",
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

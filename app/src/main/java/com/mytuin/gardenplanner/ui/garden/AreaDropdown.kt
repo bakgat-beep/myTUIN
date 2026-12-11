@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Area
@@ -36,6 +37,7 @@ fun AreaDropdown(
     onSelect: (String?) -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    buttonTestTag: String = "area_dropdown_button",
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier) {
@@ -48,6 +50,7 @@ fun AreaDropdown(
             Button(
                 onClick = { expanded = true },
                 enabled = enabled,
+                modifier = Modifier.testTag(buttonTestTag),
             ) {
                 Text(selectedAreaLabel(areas, selectedAreaId))
             }

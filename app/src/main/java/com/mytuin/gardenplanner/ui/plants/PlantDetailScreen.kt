@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,6 +70,7 @@ import com.mytuin.gardenplanner.ui.components.labels.dataOriginLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.droughtToleranceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.fertilityRequirementLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.frostSensitivityLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.geographicScopeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growingSpaceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthHabitLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthRateLabelRes
@@ -81,8 +84,10 @@ import com.mytuin.gardenplanner.ui.components.labels.plantLifecycleLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantNoteKindLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantRelationshipTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.pollinationRequirementLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.propagationMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.salinityToleranceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.seasonLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.shadeToleranceLabelRes
@@ -99,6 +104,7 @@ import com.mytuin.gardenplanner.ui.components.labels.waterRequirementLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.waterloggingToleranceLabelRes
 import com.mytuin.gardenplanner.ui.planner.RecommendationDetailSheet
 import com.mytuin.gardenplanner.ui.planner.SuitabilityStatusBadge
+import com.mytuin.gardenplanner.ui.sources.SourceStatusPill
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private const val HERO_SUBTITLE_ALPHA = 0.8f
@@ -118,6 +124,8 @@ fun PlantDetailScreen(
     onOpenSoilDialog: (spaceId: String) -> Unit = {},
     onEditPlantClick: (plantId: String) -> Unit = {},
     onRelatedPlantClick: (plantId: String) -> Unit = {},
+    onSourceClick: (sourceId: String) -> Unit = {},
+    onOpenSourcesLibrary: () -> Unit = {},
     viewModel: PlantDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -152,6 +160,8 @@ fun PlantDetailScreen(
             onPlantInSpace = onPlantInSpace,
             onInspectSpace = { spaceId -> inspectedSpaceId = spaceId },
             onRelatedPlantClick = onRelatedPlantClick,
+            onSourceClick = onSourceClick,
+            onOpenSourcesLibrary = onOpenSourcesLibrary,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -232,6 +242,8 @@ private fun PlantDetailScaffoldBody(
     onPlantInSpace: (plantId: String, spaceId: String) -> Unit,
     onInspectSpace: (spaceId: String) -> Unit,
     onRelatedPlantClick: (plantId: String) -> Unit,
+    onSourceClick: (sourceId: String) -> Unit,
+    onOpenSourcesLibrary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val loadedPlant = uiState.plant
@@ -252,6 +264,8 @@ private fun PlantDetailScaffoldBody(
                 onPlantInSpace = { spaceId -> onPlantInSpace(loadedPlant.id, spaceId) },
                 onInspectSpace = onInspectSpace,
                 onRelatedPlantClick = onRelatedPlantClick,
+                onSourceClick = onSourceClick,
+                onOpenSourcesLibrary = onOpenSourcesLibrary,
                 modifier = modifier,
             )
     }
@@ -352,6 +366,8 @@ internal fun PlantDetailContent(
     onPlantInSpace: (spaceId: String) -> Unit,
     onInspectSpace: (spaceId: String) -> Unit,
     onRelatedPlantClick: (plantId: String) -> Unit,
+    onSourceClick: (sourceId: String) -> Unit = {},
+    onOpenSourcesLibrary: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -399,7 +415,11 @@ internal fun PlantDetailContent(
         )
         UserPlantInstancesCard(plantName = plant.canonicalName, userInstances = uiState.userInstances, onInstanceClick = onInstanceClick)
         if (uiState.sources.isNotEmpty()) {
-            SourcesCard(sources = uiState.sources)
+            SourcesCard(
+                sources = uiState.sources,
+                onSourceClick = onSourceClick,
+                onOpenSourcesLibrary = onOpenSourcesLibrary,
+            )
         }
     }
 }
@@ -783,6 +803,18 @@ private fun MultiValueTraitRows(
             .map { stringResource(soilDrainageLabelRes(it.drainage)) }
             .joinToString()
     if (drainage.isNotEmpty()) FactRow(stringResource(R.string.plant_detail_drainage_label), drainage)
+    val propagation =
+        multiValues
+            .filterIsInstance<PlantMultiValue.Propagation>()
+            .map { stringResource(propagationMethodLabelRes(it.method)) }
+            .joinToString()
+    if (propagation.isNotEmpty()) FactRow(stringResource(R.string.plant_detail_propagation_label), propagation)
+    val preservation =
+        multiValues
+            .filterIsInstance<PlantMultiValue.Preservation>()
+            .map { stringResource(preservationMethodLabelRes(it.method)) }
+            .joinToString()
+    if (preservation.isNotEmpty()) FactRow(stringResource(R.string.plant_detail_preservation_label), preservation)
     if (rotationNames.isNotEmpty()) FactRow(stringResource(R.string.plant_detail_rotation_label), rotationNames.joinToString())
 }
 
@@ -1010,7 +1042,11 @@ private fun UserPlantInstancesCard(
 }
 
 @Composable
-private fun SourcesCard(sources: List<PlantSourceUi>) {
+private fun SourcesCard(
+    sources: List<PlantSourceUi>,
+    onSourceClick: (String) -> Unit,
+    onOpenSourcesLibrary: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth().testTag("plant_detail_sources_card")) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1020,38 +1056,94 @@ private fun SourcesCard(sources: List<PlantSourceUi>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(text = stringResource(R.string.plant_detail_sources_title, sources.size), style = MaterialTheme.typography.titleMedium)
-                TextButton(
-                    onClick = { expanded = !expanded },
-                    modifier = Modifier.testTag("plant_detail_sources_toggle"),
-                ) {
-                    Text(
-                        stringResource(
-                            if (expanded) R.string.plant_detail_sources_hide else R.string.plant_detail_sources_show,
-                        ),
-                    )
-                }
-            }
-            if (expanded) {
-                sources.forEach { src ->
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        Text(text = src.title, style = MaterialTheme.typography.bodyMedium)
-                        val typeLabel = src.typeEnum?.let { stringResource(sourceTypeLabelRes(it)) } ?: src.sourceType
-                        val relLabel = src.relationshipEnum?.let { stringResource(sourceRelationshipLabelRes(it)) } ?: src.relationship
-                        val meta = listOfNotNull(src.authorOrOrg, typeLabel, relLabel).filter { it.isNotBlank() }.joinToString(" · ")
-                        if (meta.isNotEmpty()) {
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        src.url?.takeIf { it.isNotBlank() }?.let { url ->
-                            Text(text = url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onOpenSourcesLibrary,
+                        modifier = Modifier.testTag("plant_detail_open_sources_library"),
+                    ) {
+                        Text(stringResource(R.string.plant_detail_open_sources_library))
+                    }
+                    TextButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.testTag("plant_detail_sources_toggle"),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (expanded) R.string.plant_detail_sources_hide else R.string.plant_detail_sources_show,
+                            ),
+                        )
                     }
                 }
             }
+            if (expanded) {
+                sources.forEachIndexed { index, src ->
+                    if (index > 0) HorizontalDivider()
+                    PlantDetailSourceRow(src = src, onSourceClick = onSourceClick)
+                }
+            }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlantDetailSourceRow(
+    src: PlantSourceUi,
+    onSourceClick: (String) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable { onSourceClick(src.id) }
+                .padding(vertical = Spacing.xs)
+                .testTag("plant_detail_source_${src.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).padding(end = Spacing.s),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(text = src.title, style = MaterialTheme.typography.bodyMedium)
+                SourceStatusPill(status = src.status)
+            }
+            val typeLabel = src.typeEnum?.let { stringResource(sourceTypeLabelRes(it)) } ?: src.sourceType
+            val relLabel = src.relationshipEnum?.let { stringResource(sourceRelationshipLabelRes(it)) } ?: src.relationship
+            val scopeLabel = src.geographicScope?.let { stringResource(geographicScopeLabelRes(it)) }
+            val dateLabel = src.publicationDate?.date?.toString()
+            val meta =
+                listOfNotNull(src.authorOrOrg, typeLabel, relLabel, scopeLabel, dateLabel)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            src.url?.takeIf { it.isNotBlank() }?.let { url ->
+                Text(text = url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            src.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                Text(
+                    text = notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = src.title,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

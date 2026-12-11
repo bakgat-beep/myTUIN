@@ -449,7 +449,7 @@ object PlantCsvCodec {
         val raw = row[column]?.trim().orEmpty()
         if (raw.isEmpty()) return null
         val parsed = raw.toDoubleOrNull()
-        if (parsed == null || parsed < 0.0 || parsed.isNaN()) {
+        if (parsed == null || !parsed.isFinite() || parsed < 0.0) {
             issues += ValidationIssue(IssueSeverity.ERROR, "row $rowNum.$column", "Invalid non-negative number '$raw'.")
             return null
         }

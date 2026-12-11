@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.ui.components.EmptyState
@@ -131,12 +134,18 @@ private fun ForwardForecastContent(
                 }
             uiState.forwardPlanGroupBy == ForwardPlanGroupBy.BY_SPACE ->
                 items(visibleForecasts, key = { it.space.id }) { forecast ->
-                    ForwardSpaceCard(forecast, onExploreSpaceMonth, onPlanCropInSpaceMonth, onInspectEvaluation)
+                    ForwardSpaceCard(forecast, uiState.unitSystem, onExploreSpaceMonth, onPlanCropInSpaceMonth, onInspectEvaluation)
                 }
             else -> {
                 val months = ForwardPlanSupport.upcomingMonths(uiState.currentMonth, uiState.forwardPlanHorizonMonths)
                 items(months, key = { it }) { month ->
-                    ForwardMonthCard(month, visibleForecasts, onExploreSpaceMonth, onPlanCropInSpaceMonth, onInspectEvaluation)
+                    ForwardMonthCard(
+                        month,
+                        visibleForecasts,
+                        onExploreSpaceMonth,
+                        onPlanCropInSpaceMonth,
+                        onInspectEvaluation,
+                    )
                 }
             }
         }
@@ -192,6 +201,7 @@ private fun ForwardControlsRow(
 @Composable
 private fun ForwardSpaceCard(
     forecast: ForwardSpaceForecast,
+    unitSystem: UnitSystem,
     onExploreSpaceMonth: (spaceId: String, month: Int?) -> Unit,
     onPlanCropInSpaceMonth: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
     onInspectEvaluation: (PlantRecommendationEvaluation) -> Unit,
@@ -211,6 +221,7 @@ private fun ForwardSpaceCard(
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ForwardSpaceHeader(
                 forecast = forecast,
+                unitSystem = unitSystem,
                 onExplore = { onExploreSpaceMonth(forecast.space.id, null) },
             )
             forecast.monthSlices.forEach { slice ->
@@ -229,6 +240,7 @@ private fun ForwardSpaceCard(
 @Composable
 private fun ForwardSpaceHeader(
     forecast: ForwardSpaceForecast,
+    unitSystem: UnitSystem,
     onExplore: () -> Unit,
 ) {
     Row(
@@ -256,6 +268,27 @@ private fun ForwardSpaceHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            forecast.bedCapacity?.let { cap ->
+                if (cap.dimensions.areaSquareMetres != null && cap.dimensions.areaSquareMetres > 0.0) {
+                    val pctInt = kotlin.math.round(cap.utilizationPercent ?: 0.0).toInt()
+                    val freeLabel =
+                        if (cap.status == OccupancyStatus.OVERCROWDED) {
+                            stringResource(R.string.bed_capacity_over_format, UnitConverter.formatArea(cap.overageSqM, unitSystem))
+                        } else {
+                            stringResource(R.string.bed_capacity_free_format, UnitConverter.formatArea(cap.remainingSqM ?: 0.0, unitSystem))
+                        }
+                    Text(
+                        text = stringResource(R.string.planner_bed_capacity_strip_format, pctInt, freeLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color =
+                            if (cap.status == OccupancyStatus.OVERCROWDED) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                }
+            }
         }
         TextButton(onClick = onExplore) {
             Text(stringResource(R.string.planner_forward_explore_action))
@@ -280,11 +313,17 @@ private fun ForwardMonthCard(
             )
             forecasts.forEach { forecast ->
                 val slice = forecast.monthSlices.firstOrNull { it.month == month }
+                val capSuffix =
+                    forecast.bedCapacity
+                        ?.utilizationPercent
+                        ?.let {
+                            " · ${kotlin.math.round(it).toInt()}%"
+                        }.orEmpty()
                 val spaceLabel =
                     if (forecast.isUnplanned) {
-                        "${forecast.space.name} (${stringResource(R.string.planner_forward_unplanned_badge)})"
+                        "${forecast.space.name} (${stringResource(R.string.planner_forward_unplanned_badge)}$capSuffix)"
                     } else {
-                        forecast.space.name
+                        "${forecast.space.name}$capSuffix"
                     }
                 ForwardSliceRow(
                     title = spaceLabel,
@@ -340,6 +379,13 @@ private fun ForwardEvaluationRow(
     onPlan: () -> Unit,
     onInspect: () -> Unit,
 ) {
+    val fitCount = evaluation.cropFitEstimate?.let { it.additionalFitRemaining ?: it.maxInEmptyBed }
+    val chipLabel =
+        if (fitCount != null) {
+            "${evaluation.plant.canonicalName} · ${stringResource(R.string.planner_forward_fit_short_format, fitCount)}"
+        } else {
+            evaluation.plant.canonicalName
+        }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -347,7 +393,7 @@ private fun ForwardEvaluationRow(
     ) {
         AssistChip(
             onClick = onInspect,
-            label = { Text(evaluation.plant.canonicalName) },
+            label = { Text(chipLabel) },
             modifier = Modifier.weight(1f, fill = false),
         )
         OutlinedButton(onClick = onPlan) {

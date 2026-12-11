@@ -411,6 +411,7 @@
     <string name="create_plant_spot_header">Plek binne %1$s</string>
     <string name="create_plant_spot_tap_hint">Tik binne die beddingvoorskou om \'n spesifieke plek te kies (opsioneel)</string>
     <string name="create_plant_spot_selected_format">Vasgestel by (%1$.2f m, %2$.2f m)</string>
+    <string name="create_plant_spot_selected_feet_format">Vasgestel by (%1$.2f vt, %2$.2f vt)</string>
     <string name="create_plant_spot_clear">Maak plek skoon</string>
     <string name="plant_instance_coordinates_format">Plek: (%1$.2f m, %2$.2f m)</string>
 
@@ -1704,4 +1705,413 @@
     <string name="backup_section_preferences">Tuin- &amp; plantvoorkeure</string>
     <string name="backup_missing_plant_count_format">%1$s · %2$d rekord(s)</string>
     <string name="backup_import_skipped_format">- %1$s oorgeslaan: %2$d</string>
+
+    <!-- Validation & Bounds Errors -->
+    <string name="measurement_error_invalid_percent">Waarde moet tussen 0 en 100%% wees.</string>
+    <string name="measurement_error_invalid_sunlight">Sonligure moet tussen 0 en 24 wees.</string>
+    <string name="measurement_error_invalid_temp_c">Temperatuur moet tussen -60°C en 80°C wees.</string>
+    <string name="measurement_error_invalid_temp_f">Temperatuur moet tussen -76°F en 176°F wees.</string>
+    <string name="measurement_error_must_be_positive">Waarde moet groter as nul wees.</string>
+    <string name="measurement_error_non_negative">Waarde kan nie negatief wees nie.</string>
+    <string name="cultivar_error_dtm_min_positive">Min dae tot volwassenheid moet \'n positiewe heelgetal wees.</string>
+    <string name="cultivar_error_dtm_max_positive">Maks dae tot volwassenheid moet \'n positiewe heelgetal wees.</string>
+    <string name="cultivar_error_dtm_order">Min dae tot volwassenheid mag nie maks dae oorskry nie.</string>
+    <string name="cultivar_error_spacing_positive">Spasiëring moet \'n positiewe getal wees.</string>
+    <string name="cultivar_error_height_positive">Volwasse hoogte moet \'n positiewe getal wees.</string>
+
+    <!-- Searchable Plant Pickers -->
+    <string name="plant_picker_search_hint">Soek plante…</string>
+    <string name="plant_picker_empty_results">Geen passende plante gevind nie.</string>
+    <string name="plant_picker_dialog_title">Kies Katalogusplant</string>
+
+    <!-- Priority 1: Garden Areas -->
+    <string name="growing_spaces_list_filter_empty">Nog geen areas in hierdie sone nie.</string>
+    <string name="growing_spaces_area_filter_all">Alle sones</string>
+    <string name="growing_spaces_area_filter_unassigned">Nie toegewys nie</string>
+    <string name="growing_space_area_badge_format">Sone: %1$s</string>
+    <string name="growing_spaces_add_action">Voeg groeiarea by</string>
+    <string name="soil_target_area_optional">Teikensone (opsioneel)</string>
+    <string name="areas_show_archived_chip">Wys geargiveerde</string>
+    <string name="area_on_map_badge">Op kaart</string>
+    <string name="area_not_on_map_badge">Nie op kaart nie</string>
+    <string name="area_child_counts_format">%1$d groeiareas · %2$d strukture</string>
+    <string name="area_edit_action">Wysig</string>
+    <string name="area_restore_action">Herstel</string>
+    <string name="area_edit_title">Wysig sone</string>
+    <string name="area_detail_title">Tuinsone</string>
+    <string name="area_detail_load_error">Ons kon nie hierdie tuinsone laai nie.</string>
+    <string name="area_view_on_map_action">Bekyk op kaart</string>
+    <string name="area_detail_spaces_empty">Nog geen groeiareas aan hierdie sone toegewys nie.</string>
+    <string name="area_detail_objects_empty">Nog geen tuinstrukture aan hierdie sone toegewys nie.</string>
+    <string name="area_detail_history_section">Sonegeskiedenis</string>
+    <string name="area_detail_history_empty">Nog geen sonevlak-aktiwiteite, waarnemings of grondrekords nie.</string>
+    <string name="problems_empty_area">Geen oop kwessies aangeteken vir hierdie sone nie.</string>
+    <string name="area_archive_confirm_title">Argiveer hierdie sone?</string>
+    <string name="area_archive_confirm_message">Argivering versteek %1$s terwyl sy geskiedenis en gekoppelde rekords behoue bly.</string>
+    <string name="area_archive_confirm_action">Argiveer</string>
+    <string name="map_tool_new_area">Nuwe sone</string>
+    <string name="map_mode_place_existing_area">Tik op die kaart om %1$s te plaas</string>
+    <string name="map_mode_place_new_area">Tik op die kaart waar jy die nuwe sone wil hê</string>
+    <string name="map_unplaced_areas_header">Ongeplaaste sones</string>
+    <string name="map_layers_area_filter_header">Filter volgens sone</string>
+    <string name="map_layers_area_filter_all">Alle sones</string>
+    <string name="map_filter_area_chip_format">Sone: %1$s</string>
+    <string name="map_area_card_spaces_format">%1$d groeiareas</string>
+    <string name="map_area_filter_action">Fokus op sone</string>
+    <string name="map_area_clear_filter_action">Wys alles</string>
+    <string name="map_quick_create_area_title">Nuwe sone by tikpunt</string>
+    <string name="map_quick_create_area_name_hint">bv. Noord-binnehof</string>
+
+    <!-- Priority 2: Bed Capacity & Plant Spacing Math -->
+    <string name="bed_capacity_card_title">Beddingkapasiteit</string>
+    <string name="bed_capacity_no_dimensions_hint">Voeg breedte en lengte, deursnee of oppervlakte-afmetings by om kapasiteit en planttellings te bereken.</string>
+    <string name="bed_capacity_set_dimensions_action">Stel afmetings</string>
+    <string name="bed_capacity_over_format">Oor met %1$s</string>
+    <string name="bed_capacity_free_format">%1$s beskikbaar</string>
+    <string name="bed_capacity_usage_format">%1$d%% gebruik · %2$s / %3$s</string>
+    <string name="bed_capacity_active_planned_breakdown_format">Aktief: %1$s · Beplan: %2$s</string>
+    <string name="bed_capacity_crop_breakdown_title">Spasie-uiteensetting per gewas</string>
+    <string name="bed_capacity_fit_estimator_title">Hoeveel pas in</string>
+    <string name="bed_capacity_overcrowded_warning">Toegewyde aanplantings oorskry die beddingoppervlakte. Oorweeg om uit te dun of oortollige plante te skuif.</string>
+    <string name="bed_capacity_estimated_spacing_short">ber.</string>
+    <string name="bed_capacity_crop_spacing_line_format">Spasiëring %1$s%2$s</string>
+    <string name="bed_capacity_fit_none">Bedding vol</string>
+    <string name="bed_capacity_fit_grid_format">Pas %1$d (%2$d × %3$d)</string>
+    <string name="bed_capacity_fit_remaining_format">Pas nog %1$d</string>
+    <string name="bed_capacity_status_empty">Leeg</string>
+    <string name="bed_capacity_status_room">Plek beskikbaar</string>
+    <string name="bed_capacity_status_near_full">Amper vol</string>
+    <string name="bed_capacity_status_full">Vol</string>
+    <string name="bed_capacity_status_overcrowded">Oorvol</string>
+    <string name="bed_capacity_status_unknown">Geen afmetings</string>
+    <string name="form_growing_space_calculated_area_volume_format">Berekende oppervlakte: %1$s · Volume: %2$s</string>
+    <string name="form_growing_space_calculated_area_format">Berekende oppervlakte: %1$s</string>
+    <string name="growing_space_dimension_computed_tag">bereken</string>
+    <string name="planner_bed_capacity_strip_format">Beddingkapasiteit: %1$d%% beset · %2$s</string>
+    <string name="planner_spacing_only_format">Spasiëring: %1$s</string>
+    <string name="planner_spacing_and_remaining_fit_format">Spasiëring: %1$s · Nog %2$d pas (maks %3$d)</string>
+    <string name="planner_spacing_and_max_fit_format">Spasiëring: %1$s · Pas tot %2$d</string>
+    <string name="planner_forward_fit_short_format">Pas %1$d</string>
+    <string name="create_plant_spacing_guide_title">Spasiëring &amp; Beddingpas</string>
+    <string name="create_plant_row_spacing_format">Rye %1$s</string>
+    <string name="create_plant_spacing_value_format">Aanbevole spasiëring: %1$s</string>
+    <string name="create_plant_space_no_dimensions_hint">Voeg afmetings by %1$s om beddingpas en kapasiteitsberamings te sien.</string>
+    <string name="create_plant_max_fit_format">Tot %1$d plante</string>
+    <string name="create_plant_bed_capacity_line_format">%1$s kapasiteit: %2$s</string>
+    <string name="create_plant_staggered_fit_hint_format">Verspringende rye kan tot %1$d pas</string>
+    <string name="create_plant_remaining_fit_format">Plek vir nog %1$d · Beraamde besetting %2$d%%</string>
+    <string name="create_plant_bed_full_format">Bedding is vol · Beraamde besetting %1$d%%</string>
+    <string name="create_plant_exceeds_capacity_warning">%1$d plante oorskry die oorblywende %2$d wat vir hierdie bedding aanbeveel word.</string>
+    <string name="create_plant_fill_remaining_action">Vul oorblywende (%1$d)</string>
+
+    <!-- Priority 3: Detailed Activity Methods, Propagation & Harvest Preservation -->
+    <string name="quick_log_method_label">Metode (opsioneel)</string>
+    <string name="quick_log_harvest_preservation_label">Bewaringsplan (opsioneel)</string>
+
+    <string name="planting_method_direct_sow">Direkte saai</string>
+    <string name="planting_method_transplant">Oorplanting</string>
+    <string name="planting_method_bare_root">Kaalwortel</string>
+    <string name="planting_method_container">Houerplanting</string>
+    <string name="planting_method_division">Verdeling</string>
+    <string name="planting_method_propagation">Voortplanting</string>
+
+    <string name="watering_method_hand_watered">Met die hand natgemaak</string>
+    <string name="watering_method_hose">Tuinslang</string>
+    <string name="watering_method_watering_can">Gieter</string>
+    <string name="watering_method_drip">Drupbesproeiing</string>
+    <string name="watering_method_sprinkler">Sprinkelbesproeiing</string>
+    <string name="watering_method_irrigation_system">Besproeiingstelsel</string>
+    <string name="watering_method_rain">Reën</string>
+
+    <string name="feeding_method_surface_application">Oppervlaktoediening</string>
+    <string name="feeding_method_incorporated">Ingewerk</string>
+    <string name="feeding_method_liquid_feed">Vloeibare voeding</string>
+    <string name="feeding_method_foliar_feed">Blaarvoeding</string>
+    <string name="feeding_method_compost_application">Kompostoediening</string>
+
+    <string name="pruning_method_deadheading">Verwydering van dooie blomme</string>
+    <string name="pruning_method_thinning">Uitdunning</string>
+    <string name="pruning_method_heading_back">Terugsnoei</string>
+    <string name="pruning_method_shaping">Vormsnoei</string>
+    <string name="pruning_method_damaged_growth">Verwyder beskadigde groei</string>
+    <string name="pruning_method_rejuvenation">Verjongingsnoei</string>
+
+    <string name="soil_work_method_digging">Omspit</string>
+    <string name="soil_work_method_loosening">Losmaak</string>
+    <string name="soil_work_method_cultivation">Bewerking</string>
+    <string name="soil_work_method_bed_preparation">Beddingvoorbereiding</string>
+    <string name="soil_work_method_amendment">Grondverbeteraar inwerk</string>
+    <string name="soil_work_method_mulching">Deklaag</string>
+    <string name="soil_work_method_drainage_work">Dreineringswerk</string>
+
+    <string name="intervention_type_pest_control">Plaagbeheer</string>
+    <string name="intervention_type_disease_management">Siektebestuur</string>
+    <string name="intervention_type_weed_control">Onkruidbeheer</string>
+    <string name="intervention_type_physical_protection">Fisiese beskerming</string>
+    <string name="intervention_type_shade_or_frost_cover">Skadu- of rypbedekking</string>
+    <string name="intervention_type_support_or_staking">Stut of paalwerk</string>
+    <string name="intervention_type_soil_amendment">Grondverbetering</string>
+    <string name="intervention_type_corrective_treatment">Regstellende behandeling</string>
+
+    <string name="preservation_method_canning">Inmaak</string>
+    <string name="preservation_method_freezing">Bevriesing</string>
+    <string name="preservation_method_drying">Droging</string>
+    <string name="preservation_method_fermenting">Fermentasie</string>
+    <string name="preservation_method_pickling">Inlê</string>
+    <string name="preservation_method_storing">Vars berging</string>
+
+    <string name="propagation_method_seed">Saad</string>
+    <string name="propagation_method_division">Verdeling</string>
+    <string name="propagation_method_cutting">Steggie</string>
+    <string name="propagation_method_layering">Aflê</string>
+    <string name="propagation_method_grafting">Enting</string>
+    <string name="propagation_method_budding">Oogenting</string>
+    <string name="propagation_method_offset">Syspruit / huisie</string>
+    <string name="propagation_method_runner">Uitloper</string>
+    <string name="propagation_method_tissue_culture">Weefselkultuur</string>
+
+    <string name="plant_detail_propagation_label">Voortplanting</string>
+    <string name="plant_detail_preservation_label">Bewaring</string>
+    <string name="plant_editor_propagation_label">Voortplantingsmetodes</string>
+    <string name="plant_editor_preservation_label">Bewaringsmetodes</string>
+    <string name="timeline_activity_with_method_format">%1$s (%2$s)</string>
+
+    <!-- Priority 4: Besluitgeskiedenis, Aanbevelings-momentopnames & Persoonlike Bevindinge -->
+    <string name="decision_type_accepted">Aanvaar</string>
+    <string name="decision_type_rejected">Van die hand gewys</string>
+    <string name="decision_type_modified">Aangepas</string>
+    <string name="decision_type_overridden">Oorskryf</string>
+    <string name="decision_type_deferred">Uitgestel</string>
+    <string name="decision_type_cancelled">Gekanselleer</string>
+
+    <string name="rec_subject_plant">Plant</string>
+    <string name="rec_subject_cultivar">Kultivar</string>
+    <string name="rec_subject_plant_instance">Aanplanting</string>
+    <string name="rec_subject_growing_space">Kweekspasie</string>
+    <string name="rec_subject_area">Area</string>
+    <string name="rec_subject_spatial_object">Tuinkenmerk</string>
+
+    <string name="rec_factor_result_excellent">Uitstekend</string>
+    <string name="rec_factor_result_good">Goed</string>
+    <string name="rec_factor_result_marginal">Marginaal</string>
+    <string name="rec_factor_result_poor">Swak</string>
+
+    <string name="rec_evidence_role_supports">Ondersteun</string>
+    <string name="rec_evidence_role_weakly_supports">Ondersteun swak</string>
+    <string name="rec_evidence_role_neutral">Neutraal</string>
+    <string name="rec_evidence_role_weakly_contradicts">Weerspreek swak</string>
+    <string name="rec_evidence_role_contradicts">Weerspreek</string>
+
+    <string name="rec_reason_light_match">Ligstemming pas</string>
+    <string name="rec_reason_water_match">Vog pas</string>
+    <string name="rec_reason_soil_match">Grondtekstuur pas</string>
+    <string name="rec_reason_ph_match">Grond-pH pas</string>
+    <string name="rec_reason_fertility_match">Grondvrugbaarheid pas</string>
+    <string name="rec_reason_temperature_match">Temperatuur pas</string>
+    <string name="rec_reason_timing_match">In seisoensvenster</string>
+    <string name="rec_reason_space_available">Spasie beskikbaar</string>
+    <string name="rec_reason_rotation_compatible">Wisselbou versoenbaar</string>
+    <string name="rec_reason_infrastructure_available">Stutstruktuur gereed</string>
+    <string name="rec_reason_positive_history">Positiewe tuingeskiedenis</string>
+    <string name="rec_reason_relationship_support">Metgeselplant-ondersteuning</string>
+    <string name="rec_reason_user_preference">Pas by voorkeur</string>
+    <string name="rec_reason_rotation_risk">Wisselbou-risiko</string>
+    <string name="rec_reason_space_constraint">Spasiebeperking</string>
+    <string name="rec_reason_soil_constraint">Grondbeperking</string>
+    <string name="rec_reason_timing_constraint">Buite plantvenster</string>
+    <string name="rec_reason_temperature_constraint">Temperatuurrisiko</string>
+    <string name="rec_reason_water_constraint">Vogbeperking</string>
+    <string name="rec_reason_perennial_maturity_constraint">Langtermyn-volwassenheidsvenster</string>
+    <string name="rec_reason_environmental_constraint">Omgewingsbeperking</string>
+    <string name="rec_reason_negative_history">Negatiewe tuingeskiedenis</string>
+    <string name="rec_reason_missing_information">Ontbrekende inligting</string>
+
+    <string name="finding_cat_yield_success">Oes-sukses</string>
+    <string name="finding_cat_crop_struggle">Gewas-uitdaging</string>
+    <string name="finding_cat_space_pattern">Spasiepatroon</string>
+    <string name="finding_cat_soil_trend">Grondtendens</string>
+    <string name="finding_cat_experiment_conclusion">Eksperiment-insig</string>
+    <string name="finding_cat_decision_pattern">Besluitpatroon</string>
+
+    <string name="unified_history_cat_decisions">Besluite</string>
+    <string name="unified_history_cat_experiments">Eksperimente</string>
+    <string name="unified_history_decision_format">%1$s besluit</string>
+    <string name="unified_history_rec_format">Evaluering: %1$s</string>
+    <string name="unified_history_decisions_link">Bevindinge</string>
+    <string name="unified_history_findings_banner_format">%1$d persoonlike tuinbevinding(e) afgelei uit jou rekords</string>
+    <string name="unified_history_open_findings_action">Hersien</string>
+
+    <string name="decision_history_title">Besluite &amp; Bevindinge</string>
+    <string name="decision_history_tab_findings">Bevindinge</string>
+    <string name="decision_history_tab_decisions">Besluite</string>
+    <string name="decision_history_tab_assessments">Evaluerings</string>
+    <string name="decision_history_filter_all">Alles</string>
+    <string name="decision_history_filter_overridden">Oorskryf</string>
+    <string name="decision_history_filter_accepted">Aanvaar</string>
+    <string name="decision_history_filter_declined_deferred">Uitgestel &amp; Van hand gewys</string>
+    <string name="decision_history_findings_provenance_badge">Gebaseer op jou tuingeskiedenis</string>
+    <string name="decision_history_supporting_records_label">Ondersteunende rekords</string>
+    <string name="decision_history_no_findings_title">Nog geen persoonlike bevindinge nie</string>
+    <string name="decision_history_no_findings_desc">Oeste, verliese, grondlesings, probleme, eksperimente en beplanningskeuses sal hier as persoonlike patrone verskyn.</string>
+    <string name="decision_history_no_decisions_title">Nog geen beplanningsbesluite nie</string>
+    <string name="decision_history_no_decisions_desc">Aanvaar, stel uit, wys van die hand of oorskryf gewasaanbevelings in die Beplanner om rekord van jou keuses te hou.</string>
+    <string name="decision_history_no_assessments_title">Nog geen gestoorde evaluerings nie</string>
+    <string name="decision_history_no_assessments_desc">Wanneer jy op \'n Beplanner-aanbeveling reageer, word die geskiktheidsoorsig en faktore hier bewaar.</string>
+    <string name="decision_history_no_garden_title">Geen tuin gekies nie</string>
+    <string name="decision_history_no_garden_desc">Skep of kies \'n tuin om besluitgeskiedenis en persoonlike bevindinge te besigtig.</string>
+    <string name="decision_history_error">Kon nie besluitgeskiedenis laai nie</string>
+    <string name="decision_history_override_reason_format">Jou rede: %1$s</string>
+    <string name="decision_history_open_snapshot_action">Besigtig momentopname</string>
+    <string name="decision_history_open_plan_action">Maak plan oop</string>
+    <string name="decision_history_expired_badge">Verval</string>
+
+    <string name="rec_snapshot_title">Aanbevelings-momentopname</string>
+    <string name="rec_snapshot_created_format">Geëvalueer %1$s</string>
+    <string name="rec_snapshot_expires_format">Geldig tot %1$s</string>
+    <string name="rec_snapshot_summary_label">Opsomming</string>
+    <string name="rec_snapshot_factors_title">Bewaarde geskiktheidsfaktore</string>
+    <string name="rec_snapshot_factors_empty">Geen faktore vir hierdie momentopname gestoor nie.</string>
+    <string name="rec_snapshot_evidence_title">Ondersteunende bewysoorsig</string>
+    <string name="rec_snapshot_decisions_title">Jou besluite</string>
+    <string name="rec_snapshot_open_space_action">Maak spasie oop</string>
+    <string name="rec_snapshot_close_action">Maak toe</string>
+
+    <string name="plan_detail_provenance_title">Beplanningsbesluit &amp; Aanbeveling</string>
+    <string name="plan_detail_override_note_format">Oorskrywingsrede: %1$s</string>
+    <string name="plan_detail_recommendation_status_format">Oorspronklike evaluering: %1$s · %2$s vertroue</string>
+    <string name="plan_detail_inspect_rec_action">Sien evalueringsfaktore</string>
+    <string name="planner_history_action">Besluite &amp; Bevindinge</string>
+    <string name="rec_sheet_personal_findings_title">Bevindinge uit jou tuingeskiedenis</string>
+    <string name="rec_sheet_past_decisions_title">Vorige besluite vir hierdie gewas</string>
+
+    <!-- Priority 5: Bronne & Verwysings -->
+    <string name="source_status_unverified">Onbevestig</string>
+    <string name="source_status_verified">Bevestig</string>
+    <string name="source_status_partially_verified">Gedeeltelik bevestig</string>
+    <string name="source_status_outdated">Verouderd</string>
+    <string name="source_status_superseded">Vervang</string>
+    <string name="source_status_disputed">Betwis</string>
+    <string name="source_status_unavailable">Onbeskikbaar</string>
+
+    <string name="geo_scope_global">Globaal</string>
+    <string name="geo_scope_hemisphere">Halfrond</string>
+    <string name="geo_scope_country">Land</string>
+    <string name="geo_scope_region">Streek</string>
+    <string name="geo_scope_climate_zone">Klimaatsone</string>
+    <string name="geo_scope_locality">Lokaliteit</string>
+    <string name="geo_scope_garden">Hierdie tuin</string>
+
+    <string name="sources_screen_title">Bronne &amp; Verwysings</string>
+    <string name="sources_nav_cd_back">Terug</string>
+    <string name="sources_add_action">Voeg bron by</string>
+    <string name="sources_search_hint">Soek titels, outeurs, notas…</string>
+    <string name="sources_filter_all_types">Alle tipes</string>
+    <string name="sources_filter_all_status">Alle statusse</string>
+    <string name="sources_empty_title">Nog geen verwysingsbronne nie</string>
+    <string name="sources_empty_desc">Voeg boeke, voorligtingsgidse, plaaslike proewe of veldnotas by sodat plantfeite, grondtoetse en besluite naspeurbaar bly.</string>
+    <string name="sources_filtered_empty_title">Geen passende bronne nie</string>
+    <string name="sources_filtered_empty_desc">Probeer om die soeknavraag of tipe-/statusfilters skoon te maak.</string>
+    <string name="sources_clear_filters_action">Maak filters skoon</string>
+    <string name="sources_error_load">Kon nie bronnebiblioteek laai nie</string>
+    <string name="sources_retry_action">Probeer weer</string>
+    <string name="sources_untitled">Naamlose bron</string>
+    <string name="sources_citation_count_format">%1$d verwysing(s)</string>
+
+    <string name="source_detail_title">Bronbesonderhede</string>
+    <string name="source_detail_status_section">Verifikasiestatus</string>
+    <string name="source_detail_metadata_section">Verwysingsmetadata</string>
+    <string name="source_detail_author_label">Outeur / Organisasie</string>
+    <string name="source_detail_type_label">Brontipe</string>
+    <string name="source_detail_scope_label">Geografiese bestek</string>
+    <string name="source_detail_hemisphere_label">Halfrond</string>
+    <string name="source_detail_pub_date_label">Gepubliseer</string>
+    <string name="source_detail_access_date_label">Geraadpleeg</string>
+    <string name="source_detail_url_label">Verwysing / URL</string>
+    <string name="source_detail_context_label">Konteks</string>
+    <string name="source_detail_notes_label">Notas</string>
+    <string name="source_detail_usages_section">Aangehaal in (%1$d)</string>
+    <string name="source_detail_usages_empty">Nog nie in enige plant, grondtoets of aanbeveling aangehaal nie.</string>
+    <string name="source_detail_usage_plant_format">Plantprofiel · %1$s</string>
+    <string name="source_detail_usage_rel_format">Verhouding · %1$s ↔ %2$s (%3$s)</string>
+    <string name="source_detail_usage_problem_format">Probleemkoppeling · %1$s — %2$s</string>
+    <string name="source_detail_usage_meas_format">Grond / meting · %1$s (%2$s)</string>
+    <string name="source_detail_usage_rec_format">Evaluering · %1$s</string>
+    <string name="source_detail_usage_exp_format">Gekoppelde eksperiment · %1$s</string>
+    <string name="source_detail_edit_action">Wysig</string>
+    <string name="source_detail_close_action">Maak toe</string>
+
+    <string name="source_editor_create_title">Voeg bron by</string>
+    <string name="source_editor_edit_title">Wysig bron</string>
+    <string name="source_editor_title_label">Titel</string>
+    <string name="source_editor_author_label">Outeur of organisasie</string>
+    <string name="source_editor_type_label">Brontipe</string>
+    <string name="source_editor_status_label">Verifikasiestatus</string>
+    <string name="source_editor_pub_date_label">Publikasiedatum</string>
+    <string name="source_editor_access_date_label">Toegangsdatum</string>
+    <string name="source_editor_pick_date_action">Stel datum</string>
+    <string name="source_editor_clear_date_action">Maak datum skoon</string>
+    <string name="source_editor_scope_label">Geografiese bestek (opsioneel)</string>
+    <string name="source_editor_hemisphere_label">Halfrond (opsioneel)</string>
+    <string name="source_editor_none_selected">Ongespesifiseer</string>
+    <string name="source_editor_url_label">Verwysings-URL, ISBN of bladsyverwysing (opsioneel)</string>
+    <string name="source_editor_context_label">Toepaslikheidskonteks (opsioneel)</string>
+    <string name="source_editor_notes_label">Verwysingsnotas (opsioneel)</string>
+    <string name="source_editor_save_action">Stoor bron</string>
+    <string name="source_editor_cancel_action">Kanselleer</string>
+    <string name="source_editor_error_title_or_author">Voer \'n brontitel of outeur/organisasie in.</string>
+
+    <string name="source_picker_title">Kies bron</string>
+    <string name="source_picker_search_hint">Filter biblioteekbronne…</string>
+    <string name="source_picker_empty">Nog geen passende bronne in jou biblioteek nie.</string>
+    <string name="source_picker_new_action">Skep nuwe bron</string>
+    <string name="source_picker_clear_action">Maak keuse skoon</string>
+
+    <string name="plant_detail_open_sources_library">Bestuur biblioteek</string>
+    <string name="plant_editor_pick_existing_source">Koppel uit biblioteek</string>
+    <string name="plant_editor_citation_optional_label">Ondersteunende bron (opsioneel)</string>
+    <string name="plant_editor_citation_clear_cd">Verwyder gekoppelde bron</string>
+    <string name="plant_editor_selected_source_format">Bron: %1$s</string>
+    <string name="measurement_source_optional_label">Metingsbron / toetsstel (opsioneel)</string>
+    <string name="measurement_source_pick_action">Koppel bron</string>
+    <string name="measurement_source_clear_cd">Verwyder metingsbron</string>
+    <string name="measurement_source_badge_format">Bron: %1$s</string>
+    <string name="rec_evidence_open_source_hint">Tik om bron te besigtig</string>
+
+    <string name="home_tool_sources">Bronne</string>
+    <string name="add_sheet_sources_title">Bronne &amp; Verwysings</string>
+    <string name="add_sheet_sources_desc">Bestuur verwysings, status &amp; terugskakels</string>
+
+    <!-- Priority 6: Agtergrondherinnerings & Kennisgewings -->
+    <string name="notification_channel_name">Tuinherinnerings</string>
+    <string name="notification_channel_description">Aflyn-herinnerings vir agterstallige planne, saaivensters en tuinkwessies</string>
+    <string name="notification_summary_title">myTUIN Tuinopdaterings</string>
+    <string name="notification_summary_text">%1$d herinnering(s) vir %2$s</string>
+    <string name="notification_summary_overflow_text">%1$d kennisgewing(s) vir %2$s (+%3$d meer in Inkassie)</string>
+
+    <string name="inbox_reminder_settings_cd">Herinnering-instellings</string>
+
+    <string name="preferences_reminders_header">Kennisgewings &amp; Herinnerings</string>
+    <string name="preferences_reminders_title">Agtergrondherinnerings</string>
+    <string name="preferences_reminders_subtitle">Kontroleer jou tuin aflyn en stuur nuttige plaaslike kennisgewings wanneer take of vensters aandag nodig het.</string>
+    <string name="preferences_reminders_frequency_label">Herinnering-frekwensie</string>
+    <string name="preferences_reminders_freq_daily">Daagliks</string>
+    <string name="preferences_reminders_freq_every_three_days">Elke 3 dae</string>
+    <string name="preferences_reminders_freq_weekly">Weekliks</string>
+    <string name="preferences_reminders_quiet_hours_title">Stil ure</string>
+    <string name="preferences_reminders_quiet_hours_off">Geen stil ure — kennisgewings kan enige tyd aankom</string>
+    <string name="preferences_reminders_quiet_hours_format">Onderbreek tussen %1$s en %2$s</string>
+    <string name="preferences_reminders_quiet_hours_edit">Wysig</string>
+    <string name="preferences_reminders_quiet_dialog_title">Stil-ure venster</string>
+    <string name="preferences_reminders_quiet_start_label">Begintyd</string>
+    <string name="preferences_reminders_quiet_end_label">Eindtyd</string>
+    <string name="preferences_reminders_categories_label">Herinnering-kategorieë</string>
+    <string name="preferences_reminders_permission_blocked">Kennisgewings word tans in Android-instellings geblokkeer.</string>
+    <string name="preferences_reminders_open_settings">Maak Instellings oop</string>
+    <string name="preferences_reminders_check_now">Kontroleer herinnerings nou</string>
+    <string name="preferences_reminders_status_sent">%1$d herinnering(s) na kennisgewings gestuur.</string>
+    <string name="preferences_reminders_status_quiet">Stil ure is aktief — geen kennisgewings gestuur nie.</string>
+    <string name="preferences_reminders_status_no_candidates">Geen nuwe ongeleesde tuinopdaterings om nou oor te kennisgewings te stuur nie.</string>
+    <string name="preferences_reminders_status_no_garden">Skep of kies \'n tuin voordat herinnerings gekontroleer word.</string>
+    <string name="preferences_reminders_status_no_permission">Laat kennisgewingtoestemming toe om herinnerings te ontvang.</string>
+    <string name="preferences_reminders_status_cooldown">Herinnering-afkoelperiode is aktief — kyk in die Inkassie vir huidige items.</string>
 </resources>

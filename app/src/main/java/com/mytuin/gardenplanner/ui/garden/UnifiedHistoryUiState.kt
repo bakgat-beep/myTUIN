@@ -1,9 +1,13 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.recommendations.PersonalFinding
+import com.mytuin.gardenplanner.domain.usecases.recommendation.RecommendationSnapshot
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
+import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
@@ -12,7 +16,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
+import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 enum class UnifiedHistoryCategory {
     ALL,
@@ -22,6 +32,8 @@ enum class UnifiedHistoryCategory {
     HARVESTS_AND_LOSSES,
     SOIL,
     PLANS,
+    DECISIONS,
+    EXPERIMENTS,
 }
 
 data class UnifiedHistoryPlantFilterOption(
@@ -39,6 +51,7 @@ sealed interface UnifiedHistoryKind {
     data class ActivityEntry(
         val activityType: ActivityType,
         val quantityText: String?,
+        val detail: ActivityDetail = ActivityDetail.Plain,
     ) : UnifiedHistoryKind
 
     data class ObservationEntry(
@@ -49,6 +62,7 @@ sealed interface UnifiedHistoryKind {
     data class HarvestEntry(
         val quantityText: String,
         val sizeCategory: HarvestSizeCategory?,
+        val preservationMethod: PreservationMethod? = null,
     ) : UnifiedHistoryKind
 
     data class HarvestLossEntry(
@@ -61,12 +75,37 @@ sealed interface UnifiedHistoryKind {
         val property: MeasurementProperty,
         val valueText: String,
         val confidence: Confidence,
+        val sourceId: String? = null,
+        val sourceTitle: String? = null,
+        val sourceStatus: SourceStatus? = null,
     ) : UnifiedHistoryKind
 
     data class PlanEntry(
         val planType: ActivityType,
         val status: PlanningStatus,
         val recurrence: PlanRecurrence?,
+    ) : UnifiedHistoryKind
+
+    data class DecisionEntry(
+        val decisionType: UserDecisionType,
+        val subjectLabel: String?,
+        val recommendationStatus: RecommendationStatus?,
+        val confidence: Confidence?,
+        val reason: String?,
+    ) : UnifiedHistoryKind
+
+    data class RecommendationEntry(
+        val status: RecommendationStatus,
+        val confidence: Confidence,
+        val subjectLabel: String?,
+        val summary: String?,
+        val isExpired: Boolean,
+    ) : UnifiedHistoryKind
+
+    data class ExperimentEntry(
+        val name: String,
+        val question: String,
+        val status: ExperimentStatus,
     ) : UnifiedHistoryKind
 }
 
@@ -86,6 +125,7 @@ data class UnifiedHistoryItem(
     val notes: String?,
     val isArchived: Boolean,
     val editableRecord: EditableLogRecord?,
+    val recommendationId: String? = null,
 )
 
 data class UnifiedHistoryYearGroup(
@@ -111,6 +151,9 @@ sealed interface UnifiedHistoryUiState {
         val includeArchived: Boolean,
         val totalCount: Int,
         val yearGroups: List<UnifiedHistoryYearGroup>,
+        val zoneId: ZoneId = ZoneOffset.UTC,
+        val findings: List<PersonalFinding> = emptyList(),
+        val inspectedSnapshot: RecommendationSnapshot? = null,
     ) : UnifiedHistoryUiState
 
     data object Error : UnifiedHistoryUiState

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 
@@ -33,6 +34,8 @@ sealed interface GardenMapUiState {
         val gardenId: String? = null,
         val growingSpaces: List<GrowingSpace> = emptyList(),
         val unplacedSpaces: List<GrowingSpace> = emptyList(),
+        val areas: List<Area> = emptyList(),
+        val unplacedAreas: List<Area> = emptyList(),
         val overlayLegend: List<MapOverlayLegendItem> = emptyList(),
         val gardens: List<Garden> = emptyList(),
     ) : GardenMapUiState

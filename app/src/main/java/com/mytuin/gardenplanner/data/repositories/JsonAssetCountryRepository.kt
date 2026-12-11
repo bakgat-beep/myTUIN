@@ -6,6 +6,8 @@ import com.mytuin.gardenplanner.domain.repository.CountryRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
@@ -26,19 +28,27 @@ class JsonAssetCountryRepository
     constructor(
         @ApplicationContext private val context: Context,
     ) : CountryRepository {
+        private val cacheMutex = Mutex()
+
+        @Volatile
         private var cache: List<Country>? = null
 
-        override suspend fun getCountries(): List<Country> =
-            cache ?: withContext(Dispatchers.IO) {
-                val json =
-                    context.assets
-                        .open(ASSET_NAME)
-                        .bufferedReader()
-                        .use { it.readText() }
-                val parsed = parse(json)
-                cache = parsed
-                parsed
+        override suspend fun getCountries(): List<Country> {
+            cache?.let { return it }
+            return cacheMutex.withLock {
+                cache?.let { return@withLock it }
+                withContext(Dispatchers.IO) {
+                    val json =
+                        context.assets
+                            .open(ASSET_NAME)
+                            .bufferedReader()
+                            .use { it.readText() }
+                    val parsed = parse(json)
+                    cache = parsed
+                    parsed
+                }
             }
+        }
 
         private fun parse(json: String): List<Country> {
             val array = JSONArray(json)

@@ -37,11 +37,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.GeometryType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.ui.components.DimensionPreviewBanner
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.util.Locale
 
+@Suppress("LongParameterList")
 @Composable
 fun GrowingSpaceFormFields(
     formState: GrowingSpaceFormState,
@@ -49,6 +52,7 @@ fun GrowingSpaceFormFields(
     mode: GrowingSpaceFormMode,
     existingGeometryType: GeometryType?,
     unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    areas: List<com.mytuin.gardenplanner.domain.model.garden.Area> = emptyList(),
 ) {
     val errors = formState.errors
     NameField(
@@ -62,6 +66,15 @@ fun GrowingSpaceFormFields(
         enabled = enabled,
         onSelect = { formState.spaceType = it },
     )
+    if (areas.isNotEmpty() || formState.areaId != null) {
+        AreaDropdown(
+            areas = areas,
+            selectedAreaId = formState.areaId,
+            onSelect = { formState.areaId = it },
+            enabled = enabled,
+            buttonTestTag = "growing_space_area_dropdown",
+        )
+    }
     PrimaryDimensionsSection(
         formState = formState,
         errors = errors,
@@ -203,6 +216,28 @@ private fun PrimaryDimensionsSection(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+    DimensionBannerPreview(formState = formState, unitSystem = unitSystem)
+}
+
+@Composable
+private fun DimensionBannerPreview(
+    formState: GrowingSpaceFormState,
+    unitSystem: UnitSystem,
+) {
+    fun parseLengthMetres(raw: String): Double? =
+        NumberInputParser.parseFiniteDouble(raw)?.takeIf { it > 0.0 }?.let { UnitConverter.lengthToMetres(it, unitSystem) }
+    DimensionPreviewBanner(
+        lengthMetres = parseLengthMetres(formState.lengthText),
+        widthMetres = parseLengthMetres(formState.widthText),
+        heightMetres = parseLengthMetres(formState.heightText),
+        diameterMetres = parseLengthMetres(formState.diameterText),
+        explicitAreaSqM =
+            NumberInputParser
+                .parseFiniteDouble(formState.areaText)
+                ?.takeIf { it > 0.0 }
+                ?.let { UnitConverter.areaToSqMetres(it, unitSystem) },
+        unitSystem = unitSystem,
+    )
 }
 
 @Composable
@@ -458,19 +493,13 @@ private fun GeometrySection(
     OutlinedButton(
         onClick = {
             val wMetres =
-                formState.widthText
-                    .trim()
-                    .replace(',', '.')
-                    .toDoubleOrNull()
-                    ?.takeIf { it > 0.0 }
+                NumberInputParser
+                    .parsePositiveDouble(formState.widthText)
                     ?.let { UnitConverter.lengthToMetres(it, unitSystem) }
                     ?: 1.0
             val lMetres =
-                formState.lengthText
-                    .trim()
-                    .replace(',', '.')
-                    .toDoubleOrNull()
-                    ?.takeIf { it > 0.0 }
+                NumberInputParser
+                    .parsePositiveDouble(formState.lengthText)
                     ?.let { UnitConverter.lengthToMetres(it, unitSystem) }
                     ?: 2.0
             formState.rectX1 = "0"

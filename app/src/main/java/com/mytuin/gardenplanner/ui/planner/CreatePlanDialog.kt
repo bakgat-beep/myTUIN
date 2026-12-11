@@ -56,13 +56,21 @@ fun CreatePlanDialog(
         plannedStart: KnownDate?,
         recurrence: PlanRecurrence?,
     ) -> Unit,
+    defaultDate: LocalDate = LocalDate.now(ZoneOffset.UTC),
 ) {
     val formState = remember(initialSpaceId) { CreatePlanFormState(initialSpaceId) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.planner_new_plan_title)) },
-        text = { CreatePlanFormContent(spaces = spaces, plants = plants, formState = formState) },
+        text = {
+            CreatePlanFormContent(
+                spaces = spaces,
+                plants = plants,
+                formState = formState,
+                defaultDate = defaultDate,
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = {
@@ -114,6 +122,7 @@ private fun CreatePlanFormContent(
     spaces: List<GrowingSpace>,
     plants: List<Plant>,
     formState: CreatePlanFormState,
+    defaultDate: LocalDate,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -139,7 +148,11 @@ private fun CreatePlanFormContent(
                 onClear = { formState.selectedPlantIds = emptySet() },
             )
         }
-        PlannedDateSelectorRow(plannedDate = formState.plannedDate, onSelectDate = { formState.plannedDate = it })
+        PlannedDateSelectorRow(
+            plannedDate = formState.plannedDate,
+            defaultDate = defaultDate,
+            onSelectDate = { formState.plannedDate = it },
+        )
         Text(stringResource(R.string.planner_priority_label), style = MaterialTheme.typography.labelMedium)
         PriorityChipRow(selectedPriority = formState.selectedPriority, onSelect = { formState.selectedPriority = it })
         Text(stringResource(R.string.planner_recurrence_label), style = MaterialTheme.typography.labelMedium)
@@ -160,6 +173,7 @@ private fun CreatePlanFormContent(
 @Composable
 private fun PlannedDateSelectorRow(
     plannedDate: LocalDate?,
+    defaultDate: LocalDate,
     onSelectDate: (LocalDate?) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -190,7 +204,7 @@ private fun PlannedDateSelectorRow(
         }
     }
     if (showPicker) {
-        val initialMillis = (plannedDate ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val initialMillis = (plannedDate ?: defaultDate).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(
             onDismissRequest = { showPicker = false },

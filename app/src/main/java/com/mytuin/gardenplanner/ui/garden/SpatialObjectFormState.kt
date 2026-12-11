@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectFields
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 
 private const val RECT_FIELD_COUNT = 4
@@ -100,7 +101,7 @@ class SpatialObjectFormState(
     private fun rectValues(): RectValues? {
         val values =
             listOf(rectX1, rectY1, rectX2, rectY2)
-                .map { it.trim().toDoubleOrNull() }
+                .map { NumberInputParser.parseFiniteDouble(it) }
         if (values.any { it == null }) return null
         val iterator = values.filterNotNull().iterator()
         return RectValues(iterator.next(), iterator.next(), iterator.next(), iterator.next())

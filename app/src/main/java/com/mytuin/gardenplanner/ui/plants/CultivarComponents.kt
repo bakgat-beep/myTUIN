@@ -51,6 +51,7 @@ import com.mytuin.gardenplanner.domain.plant.DaysToMaturityRange
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.plant.ResolvedTrait
 import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
@@ -378,6 +379,8 @@ fun CultivarEditorDialog(
     var form by remember(existing?.id) {
         mutableStateOf(CultivarEditorFormState.from(existing, initialOverride))
     }
+    var validationErrorRes by remember(existing?.id) { mutableStateOf<Int?>(null) }
+    val resolvedError = validationErrorRes?.let { stringResource(it) } ?: errorMessage
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -392,8 +395,11 @@ fun CultivarEditorDialog(
             CultivarEditorDialogBody(
                 isBuiltInCopy = existing?.dataOrigin == DataOrigin.BUILT_IN,
                 form = form,
-                errorMessage = errorMessage,
-                onFormChange = { form = it },
+                errorMessage = resolvedError,
+                onFormChange = {
+                    validationErrorRes = null
+                    form = it
+                },
             )
         },
         confirmButton = {
@@ -401,9 +407,14 @@ fun CultivarEditorDialog(
                 enabled = !isSaving,
                 modifier = Modifier.testTag("cultivar_editor_save_button"),
                 onClick = {
-                    onSave(
-                        form.toDraft(plantId = plantId, existingId = existing?.id),
-                    )
+                    val errorRes = form.validateErrorRes()
+                    if (errorRes != null) {
+                        validationErrorRes = errorRes
+                    } else {
+                        onSave(
+                            form.toDraft(plantId = plantId, existingId = existing?.id),
+                        )
+                    }
                 },
             ) {
                 Text(stringResource(R.string.form_action_save))
@@ -431,6 +442,19 @@ private data class CultivarEditorFormState(
     val growthHabit: GrowthHabit?,
     val containerSuitable: Boolean?,
 ) {
+    fun validateErrorRes(): Int? {
+        val minDtm = dtmMin.takeIf { it.isNotBlank() }?.let(NumberInputParser::parsePositiveInt)
+        val maxDtm = dtmMax.takeIf { it.isNotBlank() }?.let(NumberInputParser::parsePositiveInt)
+        return when {
+            dtmMin.isNotBlank() && minDtm == null -> R.string.cultivar_error_dtm_min_positive
+            dtmMax.isNotBlank() && maxDtm == null -> R.string.cultivar_error_dtm_max_positive
+            minDtm != null && maxDtm != null && minDtm > maxDtm -> R.string.cultivar_error_dtm_order
+            spacing.isNotBlank() && NumberInputParser.parsePositiveDouble(spacing) == null -> R.string.cultivar_error_spacing_positive
+            height.isNotBlank() && NumberInputParser.parsePositiveDouble(height) == null -> R.string.cultivar_error_height_positive
+            else -> null
+        }
+    }
+
     fun toDraft(
         plantId: String,
         existingId: String?,
@@ -441,10 +465,10 @@ private data class CultivarEditorFormState(
             name = name,
             description = description,
             notes = notes,
-            daysToMaturityMin = dtmMin.trim().toIntOrNull(),
-            daysToMaturityMax = dtmMax.trim().toIntOrNull(),
-            spacingCm = spacing.trim().toDoubleOrNull(),
-            matureHeightCm = height.trim().toDoubleOrNull(),
+            daysToMaturityMin = NumberInputParser.parsePositiveInt(dtmMin),
+            daysToMaturityMax = NumberInputParser.parsePositiveInt(dtmMax),
+            spacingCm = NumberInputParser.parsePositiveDouble(spacing),
+            matureHeightCm = NumberInputParser.parsePositiveDouble(height),
             frostSensitivity = frost,
             lightRequirement = light,
             growthHabit = growthHabit,

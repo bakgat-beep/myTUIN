@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.model.garden
 
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestSizeCategory
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 
 /**
@@ -35,4 +36,5 @@ data class Harvest(
     val plantInstanceId: String?,
     val growingSpaceId: String?,
     val notes: String?,
+    val preservationMethod: PreservationMethod? = null,
 )

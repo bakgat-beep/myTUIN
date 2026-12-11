@@ -3,22 +3,29 @@ package com.mytuin.gardenplanner.ui.plants
 import androidx.lifecycle.SavedStateHandle
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.NewSource
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
+import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
+import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
+import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
@@ -112,6 +119,7 @@ class PlantEditorViewModelTest {
                     sourceRepository = sourceRepo,
                     observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
                     saveCustomPlant = saveCustomPlant,
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -146,6 +154,10 @@ class PlantEditorViewModelTest {
                 sourceRelationship = SourceRelationship.DIRECT,
                 url = "https://example.org/borage",
             )
+            vm.togglePropagationMethod(PropagationMethod.SEED)
+            vm.togglePropagationMethod(PropagationMethod.RUNNER)
+            vm.togglePreservationMethod(PreservationMethod.STORING)
+            vm.togglePreservationMethod(PreservationMethod.DRYING)
 
             var savedPlant: Plant? = null
             vm.save { savedPlant = it }
@@ -158,6 +170,15 @@ class PlantEditorViewModelTest {
             assertEquals(1, plantRepo.observeRelationshipsForPlant(savedId).first().size)
             assertEquals(1, plantRepo.observeProblemRelationshipsForPlant(savedId).first().size)
             assertEquals(1, plantRepo.observeSourcesForPlant(savedId).first().size)
+            val multiValues = plantRepo.observeAllMultiValuesForPlant(savedId).first()
+            assertEquals(
+                setOf(PropagationMethod.SEED, PropagationMethod.RUNNER),
+                multiValues.filterIsInstance<PlantMultiValue.Propagation>().map { it.method }.toSet(),
+            )
+            assertEquals(
+                setOf(PreservationMethod.STORING, PreservationMethod.DRYING),
+                multiValues.filterIsInstance<PlantMultiValue.Preservation>().map { it.method }.toSet(),
+            )
             val facts = plantRepo.observeNumericFactsForPlant(savedId).first()
             assertEquals(6.0, facts.single { it.factKind == PlantNumericFactKind.PREFERRED_PH }.minValue)
             assertEquals(-2.0, facts.single { it.factKind == PlantNumericFactKind.MINIMUM_TEMPERATURE }.minValue)
@@ -207,6 +228,7 @@ class PlantEditorViewModelTest {
                     sourceRepository = sourceRepo,
                     observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
                     saveCustomPlant = saveCustomPlant,
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -237,6 +259,123 @@ class PlantEditorViewModelTest {
             assertNotNull(cloneSavedId)
             assertTrue(cloneSavedId != "plant_tomato")
             assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
+        }
+
+    @Test
+    fun `links existing library sources updates relationship and persists sourceId on companion and problem links`() =
+        runTest(dispatcher) {
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(
+                        Garden(
+                            id = "g1",
+                            name = "Kitchen Garden",
+                            description = null,
+                            countryCode = "NL",
+                            region = null,
+                            locality = null,
+                            latitude = null,
+                            longitude = null,
+                            timezone = null,
+                            hemisphere = Hemisphere.NORTHERN,
+                            status = RecordStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val companion = samplePlant("plant_marigold", "Marigold", DataOrigin.BUILT_IN)
+            val plantRepo = FakePlantRepository(initialPlants = listOf(companion))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val existingSource =
+                Source(
+                    id = "src_lib_1",
+                    sourceType = SourceType.EXTENSION_SERVICE,
+                    status = SourceStatus.VERIFIED,
+                    createdAt = 1_000L,
+                    title = "Extension Companion Matrix",
+                    authorOrOrganisation = "Agri Extension",
+                    publicationDate = null,
+                    accessDate = null,
+                    url = null,
+                    geographicScope = null,
+                    hemisphere = null,
+                    context = null,
+                    notes = null,
+                )
+            val sourceRepo = FakeSourceRepository().apply { insert(existingSource) }
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.updateTextFields { it.copy(canonicalName = "Kale") }
+            vm.addExistingSourceAttribution(existingSource, SourceRelationship.DIRECT)
+            vm.updateSourceAttributionRelationship(0, SourceRelationship.ADAPTED)
+            assertEquals(
+                SourceRelationship.ADAPTED,
+                vm.uiState.value.sourceAttributions
+                    .single()
+                    .sourceRelationship,
+            )
+
+            var createdLibSource: Source? = null
+            vm.createLibrarySource(
+                NewSource(sourceType = SourceType.EXPERT, title = "Brassica Handbook"),
+            ) { createdLibSource = it }
+            testScheduler.advanceUntilIdle()
+            assertNotNull(createdLibSource)
+
+            vm.addRelationship(
+                target = companion,
+                type = PlantRelationshipType.COMPANION,
+                reason = "Deters aphids",
+                sourceId = createdLibSource!!.id,
+            )
+            vm.addProblemLink(
+                title = "Cabbage White",
+                category = ProblemCategory.PEST,
+                relationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                severity = ProblemSeverity.MODERATE,
+                preventionNotes = "Fine mesh net",
+                sourceId = "src_lib_1",
+            )
+
+            var savedPlant: Plant? = null
+            vm.save { savedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            val savedId = savedPlant!!.id
+            val plantSources = plantRepo.observeSourcesForPlant(savedId).first()
+            assertEquals(1, plantSources.size)
+            assertEquals("src_lib_1", plantSources.single().sourceId)
+            assertEquals(SourceRelationship.ADAPTED, plantSources.single().sourceRelationship)
+
+            val rels = plantRepo.observeRelationshipsForPlant(savedId).first()
+            assertEquals(createdLibSource!!.id, rels.single().sourceId)
+
+            val probRels = plantRepo.observeProblemRelationshipsForPlant(savedId).first()
+            assertEquals("src_lib_1", probRels.single().sourceId)
         }
 
     private fun samplePlant(

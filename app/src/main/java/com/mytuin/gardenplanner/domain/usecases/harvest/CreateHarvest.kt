@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.harvest
 
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Harvest
 import com.mytuin.gardenplanner.domain.model.garden.NewHarvest
@@ -32,6 +33,12 @@ class CreateHarvest
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: NewHarvest): String {
+            if (!input.quantity.isFinite() || input.quantity <= 0.0) {
+                throw ValidationError(
+                    field = "quantity",
+                    reason = "Harvest quantity must be greater than zero",
+                )
+            }
             val harvest =
                 Harvest(
                     id = idGenerator.newHarvestId(),
@@ -45,6 +52,7 @@ class CreateHarvest
                     plantInstanceId = input.plantInstanceId,
                     growingSpaceId = input.growingSpaceId,
                     notes = input.notes,
+                    preservationMethod = input.preservationMethod,
                 )
             repository.insert(harvest)
             return harvest.id

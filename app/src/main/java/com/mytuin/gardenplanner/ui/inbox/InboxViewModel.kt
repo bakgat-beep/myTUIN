@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Suppress("LongParameterList", "TooManyFunctions")
@@ -55,10 +57,18 @@ class InboxViewModel
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(InboxUiState())
         val uiState: StateFlow<InboxUiState> = _uiState.asStateFlow()
+        private val mutePreferencesMutex = Mutex()
 
         init {
             observeInbox()
         }
+
+        private data class GardenInboxStreams(
+            val garden: Garden?,
+            val items: List<InboxItem>,
+            val spaces: List<GrowingSpace>,
+            val problems: List<Problem>,
+        )
 
         private data class GardenInboxBundle(
             val garden: Garden?,
@@ -73,31 +83,29 @@ class InboxViewModel
                 combine(
                     observeActiveGarden().flatMapLatest { garden ->
                         if (garden == null) {
-                            flowOf(Triple<Garden?, List<InboxItem>, List<GrowingSpace>>(null, emptyList(), emptyList()))
+                            flowOf(GardenInboxStreams(null, emptyList(), emptyList(), emptyList()))
                         } else {
                             combine(
                                 inboxItemRepository.observeInboxItemsInGarden(garden.id, includeClosed = true),
                                 growingSpaceRepository.observeGrowingSpacesInGarden(garden.id),
-                            ) { items, spaces ->
-                                Triple<Garden?, List<InboxItem>, List<GrowingSpace>>(garden, items, spaces)
+                                problemRepository.observeProblemsInGarden(garden.id, includeArchived = false),
+                            ) { items, spaces, problems ->
+                                GardenInboxStreams(garden, items, spaces, problems)
                             }.onStart { triggerSafeRefresh(garden.id) }
                         }
                     },
-                    observeActiveGarden().flatMapLatest { garden ->
-                        if (garden ==
-                            null
-                        ) {
-                            flowOf(emptyList())
-                        } else {
-                            problemRepository.observeProblemsInGarden(garden.id, includeArchived = false)
-                        }
-                    },
                     displayPreferencesRepository.preferences,
-                ) { (garden, items, spaces), problems, prefs ->
-                    GardenInboxBundle(garden, items, spaces, problems, prefs)
+                ) { streams, prefs ->
+                    GardenInboxBundle(
+                        garden = streams.garden,
+                        items = streams.items,
+                        spaces = streams.spaces,
+                        problems = streams.problems,
+                        prefs = prefs,
+                    )
                 }.catch { e ->
                     Log.w(TAG, "Failed to observe inbox", e)
-                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Unable to load inbox") }
+                    _uiState.update { it.copy(isLoading = false, errorMessage = "Unable to load inbox") }
                 }.collect { bundle ->
                     applyBundle(bundle)
                 }
@@ -199,7 +207,7 @@ class InboxViewModel
                     _uiState.update { it.copy(errorMessage = e.message ?: "Failed to refresh inbox") }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to refresh inbox", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to refresh inbox") }
+                    _uiState.update { it.copy(errorMessage = "Failed to refresh inbox") }
                 } finally {
                     _uiState.update { it.copy(isRefreshing = false) }
                 }
@@ -257,29 +265,37 @@ class InboxViewModel
 
         fun muteCategory(type: InboxItemType) {
             launchMutation("mute category") {
-                val current = displayPreferencesRepository.preferences.first().mutedInboxCategories
-                displayPreferencesRepository.setMutedInboxCategories(current + type.id)
+                mutePreferencesMutex.withLock {
+                    val current = displayPreferencesRepository.preferences.first().mutedInboxCategories
+                    displayPreferencesRepository.setMutedInboxCategories(current + type.id)
+                }
             }
         }
 
         fun unmuteCategory(categoryId: String) {
             launchMutation("unmute category") {
-                val current = displayPreferencesRepository.preferences.first().mutedInboxCategories
-                displayPreferencesRepository.setMutedInboxCategories(current - categoryId)
+                mutePreferencesMutex.withLock {
+                    val current = displayPreferencesRepository.preferences.first().mutedInboxCategories
+                    displayPreferencesRepository.setMutedInboxCategories(current - categoryId)
+                }
             }
         }
 
         fun muteSpace(spaceId: String) {
             launchMutation("mute space") {
-                val current = displayPreferencesRepository.preferences.first().mutedInboxSpaceIds
-                displayPreferencesRepository.setMutedInboxSpaceIds(current + spaceId)
+                mutePreferencesMutex.withLock {
+                    val current = displayPreferencesRepository.preferences.first().mutedInboxSpaceIds
+                    displayPreferencesRepository.setMutedInboxSpaceIds(current + spaceId)
+                }
             }
         }
 
         fun unmuteSpace(spaceId: String) {
             launchMutation("unmute space") {
-                val current = displayPreferencesRepository.preferences.first().mutedInboxSpaceIds
-                displayPreferencesRepository.setMutedInboxSpaceIds(current - spaceId)
+                mutePreferencesMutex.withLock {
+                    val current = displayPreferencesRepository.preferences.first().mutedInboxSpaceIds
+                    displayPreferencesRepository.setMutedInboxSpaceIds(current - spaceId)
+                }
             }
         }
 
@@ -302,7 +318,7 @@ class InboxViewModel
                     _uiState.update { it.copy(errorMessage = e.message ?: "Failed to $action") }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to $action", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to $action") }
+                    _uiState.update { it.copy(errorMessage = "Failed to $action") }
                 }
             }
         }

@@ -6,26 +6,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpace
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceFields
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class EditGrowingSpaceViewModel
     @Inject
     constructor(
         savedStateHandle: SavedStateHandle,
         observeGrowingSpace: ObserveGrowingSpace,
+        observeAreasInGarden: ObserveAreasInGarden,
         private val updateGrowingSpaceFields: UpdateGrowingSpaceFields,
         private val updateGrowingSpaceGeometry: UpdateGrowingSpaceGeometry,
         displayPreferencesRepository: DisplayPreferencesRepository,
@@ -40,17 +46,24 @@ class EditGrowingSpaceViewModel
 
         init {
             viewModelScope.launch {
+                val spaceFlow = observeGrowingSpace(growingSpaceId)
+                val areasFlow =
+                    spaceFlow.flatMapLatest { space ->
+                        if (space == null) flowOf(emptyList()) else observeAreasInGarden(space.gardenId)
+                    }
                 combine(
-                    observeGrowingSpace(growingSpaceId),
+                    spaceFlow,
+                    areasFlow,
                     displayPreferencesRepository.preferences,
-                ) { space, prefs -> space to prefs.unitSystem }
+                ) { space, areas, prefs -> Triple(space, areas, prefs.unitSystem) }
                     .catch { e ->
                         Log.w(TAG, "Failed to observe growing space $growingSpaceId", e)
                         _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { (space, unitSystem) ->
+                    }.collect { (space, areas, unitSystem) ->
                         _uiState.update {
                             it.copy(
                                 space = space,
+                                areas = areas,
                                 unitSystem = unitSystem,
                                 isLoading = false,
                                 loadError = space == null,

@@ -45,6 +45,9 @@ fun GardenMapCanvas(
     onViewGrowingSpaceDetail: (spaceId: String) -> Unit = {},
     onViewPlantInstanceDetail: (plantInstanceId: String) -> Unit = {},
     onViewSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
+    onViewAreaDetail: (areaId: String) -> Unit = {},
+    activeAreaFilterId: String? = null,
+    onToggleAreaFilter: (areaId: String) -> Unit = {},
 ) {
     val shapesHandle = rememberShapesCanvasHandle()
     val editorSession = rememberEditorSession(editState, uiState.shapes, uiState.origin, onCustomMapTap)
@@ -75,6 +78,9 @@ fun GardenMapCanvas(
         onViewGrowingSpaceDetail = onViewGrowingSpaceDetail,
         onViewPlantInstanceDetail = onViewPlantInstanceDetail,
         onViewSpatialObjectDetail = onViewSpatialObjectDetail,
+        onViewAreaDetail = onViewAreaDetail,
+        activeAreaFilterId = activeAreaFilterId,
+        onToggleAreaFilter = onToggleAreaFilter,
         modifier = modifier,
     )
 
@@ -111,6 +117,9 @@ private fun GardenMapCanvasHost(
     onViewGrowingSpaceDetail: (spaceId: String) -> Unit,
     onViewPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onViewSpatialObjectDetail: (spatialObjectId: String) -> Unit,
+    onViewAreaDetail: (areaId: String) -> Unit,
+    activeAreaFilterId: String?,
+    onToggleAreaFilter: (areaId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val actions = MapEditorActions(onSelectShape, onClearSelection, onSaveGeometry, onMultiShapeHit)
@@ -123,6 +132,9 @@ private fun GardenMapCanvasHost(
             onViewGrowingSpaceDetail = onViewGrowingSpaceDetail,
             onViewPlantInstanceDetail = onViewPlantInstanceDetail,
             onViewSpatialObjectDetail = onViewSpatialObjectDetail,
+            onViewAreaDetail = onViewAreaDetail,
+            activeAreaFilterId = activeAreaFilterId,
+            onToggleAreaFilter = onToggleAreaFilter,
         )
 
     GardenShapesCanvas(
@@ -225,6 +237,9 @@ private data class EditorControlActions(
     val onViewGrowingSpaceDetail: (spaceId: String) -> Unit,
     val onViewPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     val onViewSpatialObjectDetail: (spatialObjectId: String) -> Unit,
+    val onViewAreaDetail: (areaId: String) -> Unit,
+    val activeAreaFilterId: String?,
+    val onToggleAreaFilter: (areaId: String) -> Unit,
 )
 
 private data class MapEditorActions(
@@ -397,6 +412,7 @@ private fun BoxScope.EditorControls(
                 mode = drawState.mode,
                 isSaving = isSaving,
                 canCloseRing = drawState.vertices.size >= MIN_POLYGON_VERTEX_COUNT,
+                showUndo = selectedShape.kind !is MapShapeKind.Area,
                 callbacks =
                     MapEditorCallbacks(
                         onModeChange = { mode ->
@@ -427,6 +443,9 @@ private fun BoxScope.EditorControls(
                 onViewPlantInstanceDetail = actions.onViewPlantInstanceDetail,
                 onDeletePlant = actions.onArchiveSelected,
                 onViewSpatialObjectDetail = actions.onViewSpatialObjectDetail,
+                onViewAreaDetail = actions.onViewAreaDetail,
+                isAreaFiltered = selectedShape.kind is MapShapeKind.Area && actions.activeAreaFilterId == selectedShape.id,
+                onToggleAreaFilter = actions.onToggleAreaFilter,
                 modifier = Modifier.padding(top = Spacing.xs),
             )
         }

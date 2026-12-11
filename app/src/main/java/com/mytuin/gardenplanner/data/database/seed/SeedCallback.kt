@@ -15,7 +15,16 @@ object SeedCallback : RoomDatabase.Callback() {
 
     override fun onOpen(db: SupportSQLiteDatabase) {
         super.onOpen(db)
-        execInTransaction(db, SeedData.ensureStandardPlantsStatements)
+        if (needsSeedMaintenance(db)) {
+            execInTransaction(db, SeedData.ensureStandardPlantsStatements)
+        }
+    }
+
+    private fun needsSeedMaintenance(db: SupportSQLiteDatabase): Boolean {
+        db.query(SeedData.needsSeedMaintenanceQuery).use { cursor ->
+            if (!cursor.moveToFirst()) return true
+            return cursor.getInt(0) != 0
+        }
     }
 
     private fun execInTransaction(

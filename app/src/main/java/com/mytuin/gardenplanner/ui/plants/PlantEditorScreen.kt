@@ -242,18 +242,23 @@ private fun PlantEditorKnowledgeSectionsBlock(
         uiState = uiState,
         onAddRelationship = viewModel::addRelationship,
         onRemoveRelationship = viewModel::removeRelationship,
+        onCreateSource = viewModel::createLibrarySource,
     )
     HorizontalDivider()
     ProblemsAuthoringSection(
         uiState = uiState,
         onAddProblem = viewModel::addProblemLink,
         onRemoveProblem = viewModel::removeProblemLink,
+        onCreateSource = viewModel::createLibrarySource,
     )
     HorizontalDivider()
     SourcesAuthoringSection(
         uiState = uiState,
         onAddSource = viewModel::addSourceAttribution,
         onRemoveSource = viewModel::removeSourceAttribution,
+        onAddExistingSource = viewModel::addExistingSourceAttribution,
+        onUpdateSourceRelationship = viewModel::updateSourceAttributionRelationship,
+        onCreateLibrarySource = viewModel::createLibrarySource,
     )
     HorizontalDivider()
     SafetyAndNotesSection(uiState = uiState, viewModel = viewModel, isOverlayMode = isOverlayMode)
@@ -398,6 +403,12 @@ private fun TraitsAndCalendarSection(
     viewModel: PlantEditorViewModel,
 ) {
     GrowthTraitChips(uiState = uiState, viewModel = viewModel)
+    PropagationAndPreservationSections(
+        selectedPropagationMethods = uiState.selectedPropagationMethods,
+        selectedPreservationMethods = uiState.selectedPreservationMethods,
+        onTogglePropagation = viewModel::togglePropagationMethod,
+        onTogglePreservation = viewModel::togglePreservationMethod,
+    )
     PlantMetricsFields(uiState = uiState, viewModel = viewModel)
     PlantCalendarFields(uiState = uiState, viewModel = viewModel)
 }

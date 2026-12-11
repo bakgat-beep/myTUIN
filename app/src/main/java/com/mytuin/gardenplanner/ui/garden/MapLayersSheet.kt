@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -40,6 +41,7 @@ fun MapLayersSheet(
     onNavigateToHistory: () -> Unit,
     callbacks: MapLayersCallbacks,
     modifier: Modifier = Modifier,
+    areas: List<Area> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
@@ -61,6 +63,13 @@ fun MapLayersSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
             ThematicOverlaySection(filterState = filterState, callbacks = callbacks)
+            if (areas.isNotEmpty()) {
+                AreasFilterSection(
+                    areas = areas,
+                    selectedAreaId = filterState.selectedAreaId,
+                    onSelectArea = callbacks.onSelectAreaFilter,
+                )
+            }
             LayersSection(filterState = filterState, callbacks = callbacks)
             if (filterState.showPlants) {
                 PlantLifecycleSection(filterState = filterState, callbacks = callbacks)
@@ -85,7 +94,41 @@ data class MapLayersCallbacks(
     val onShowActivePlantsChange: (Boolean) -> Unit = {},
     val onShowHistoricalPlantsChange: (Boolean) -> Unit = {},
     val onSelectOverlay: (MapThematicOverlay) -> Unit = {},
+    val onSelectAreaFilter: (String?) -> Unit = {},
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AreasFilterSection(
+    areas: List<Area>,
+    selectedAreaId: String?,
+    onSelectArea: (String?) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.map_layers_area_filter_header),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        FilterChip(
+            selected = selectedAreaId == null,
+            onClick = { onSelectArea(null) },
+            label = { Text(stringResource(R.string.map_layers_area_filter_all)) },
+            modifier = Modifier.testTag("map_area_filter_all"),
+        )
+        areas.forEach { area ->
+            val selected = selectedAreaId == area.id
+            FilterChip(
+                selected = selected,
+                onClick = { onSelectArea(if (selected) null else area.id) },
+                label = { Text(area.name) },
+                modifier = Modifier.testTag("map_area_filter_${area.id}"),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

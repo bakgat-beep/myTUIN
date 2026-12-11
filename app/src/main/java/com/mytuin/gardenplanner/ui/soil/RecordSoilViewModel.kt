@@ -1,26 +1,35 @@
 package com.mytuin.gardenplanner.ui.soil
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.NewMeasurement
 import com.mytuin.gardenplanner.domain.model.garden.NewObservation
 import com.mytuin.gardenplanner.domain.model.garden.NewSoilRecord
+import com.mytuin.gardenplanner.domain.model.garden.NewSource
 import com.mytuin.gardenplanner.domain.model.garden.ObservationStructuredValues
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
+import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
+import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
 import com.mytuin.gardenplanner.domain.usecases.measurement.CreateMeasurement
 import com.mytuin.gardenplanner.domain.usecases.observation.CreateObservation
 import com.mytuin.gardenplanner.domain.usecases.soil.CreateSoilRecord
+import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
+import com.mytuin.gardenplanner.domain.validation.MeasurementValidator
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -46,13 +55,18 @@ class RecordSoilViewModel
         private val createSoilRecord: CreateSoilRecord,
         private val displayPreferencesRepository: DisplayPreferencesRepository,
         private val clock: Clock,
+        private val transactionRunner: TransactionRunner,
+        private val observeAreasInGarden: ObserveAreasInGarden,
+        private val sourceRepository: SourceRepository,
+        private val createSource: CreateSource,
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(RecordSoilUiState())
         val uiState: StateFlow<RecordSoilUiState> = _uiState.asStateFlow()
 
         init {
             observeUnitPreferences()
-            loadContext(initialSpaceId = null)
+            observeSources()
+            loadContext(initialSpaceId = null, initialAreaId = null)
         }
 
         private fun observeUnitPreferences() {
@@ -63,29 +77,51 @@ class RecordSoilViewModel
             }
         }
 
+        private fun observeSources() {
+            viewModelScope.launch {
+                sourceRepository.observeAllSources().collect { sources ->
+                    _uiState.update { it.copy(availableSources = sources) }
+                }
+            }
+        }
+
         fun initialize(
             initialSpaceId: String?,
             initialTab: SoilEntryTab? = null,
+            initialAreaId: String? = null,
         ) {
             if (initialTab != null) {
                 _uiState.update { it.copy(activeTab = initialTab) }
             }
-            loadContext(initialSpaceId)
+            loadContext(initialSpaceId, initialAreaId)
         }
 
-        private fun loadContext(initialSpaceId: String?) {
+        private fun loadContext(
+            initialSpaceId: String?,
+            initialAreaId: String?,
+        ) {
             viewModelScope.launch {
                 val garden = observeActiveGarden().firstOrNull() ?: return@launch
                 val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(garden.id).firstOrNull().orEmpty()
+                val areas = observeAreasInGarden(garden.id).firstOrNull().orEmpty()
+                val chosenArea =
+                    when {
+                        initialAreaId != null && (areas.isEmpty() || areas.any { it.id == initialAreaId }) -> initialAreaId
+                        initialSpaceId != null -> spaces.firstOrNull { it.id == initialSpaceId }?.areaId
+                        else -> _uiState.value.selectedAreaId
+                    }
                 val chosenSpace =
                     when {
                         initialSpaceId != null && spaces.any { it.id == initialSpaceId } -> initialSpaceId
+                        initialAreaId != null -> null
                         else -> _uiState.value.selectedSpaceId ?: spaces.firstOrNull()?.id
                     }
                 _uiState.update {
                     it.copy(
                         garden = garden,
                         growingSpaces = spaces,
+                        areas = areas,
+                        selectedAreaId = chosenArea,
                         selectedSpaceId = chosenSpace,
                         errorMessage = null,
                         errorMessageRes = null,
@@ -95,7 +131,21 @@ class RecordSoilViewModel
         }
 
         fun selectSpace(spaceId: String?) {
-            _uiState.update { it.copy(selectedSpaceId = spaceId) }
+            _uiState.update { state ->
+                val spaceAreaId =
+                    if (spaceId !=
+                        null
+                    ) {
+                        state.growingSpaces.firstOrNull { it.id == spaceId }?.areaId
+                    } else {
+                        state.selectedAreaId
+                    }
+                state.copy(selectedSpaceId = spaceId, selectedAreaId = spaceAreaId)
+            }
+        }
+
+        fun selectArea(areaId: String?) {
+            _uiState.update { it.copy(selectedAreaId = areaId, selectedSpaceId = null) }
         }
 
         fun selectTab(tab: SoilEntryTab) {
@@ -130,8 +180,20 @@ class RecordSoilViewModel
             _uiState.update { it.copy(notes = notes, errorMessage = null, errorMessageRes = null) }
         }
 
+        fun selectSource(sourceId: String?) {
+            _uiState.update { it.copy(selectedSourceId = sourceId, errorMessage = null, errorMessageRes = null) }
+        }
+
+        fun createAndSelectSource(input: NewSource) {
+            viewModelScope.launch {
+                val createdId = createSource(input)
+                _uiState.update { it.copy(selectedSourceId = createdId, errorMessage = null, errorMessageRes = null) }
+            }
+        }
+
         fun save(onSuccess: () -> Unit) {
             val state = _uiState.value
+            if (state.isSaving) return
             val garden =
                 state.garden ?: run {
                     _uiState.update { it.copy(errorMessageRes = R.string.soil_error_no_garden, errorMessage = null) }
@@ -149,59 +211,71 @@ class RecordSoilViewModel
             state: RecordSoilUiState,
             onSuccess: () -> Unit,
         ) {
-            val parsed = state.measurementValue.trim().toDoubleOrNull()
+            val parsed = NumberInputParser.parseFiniteDouble(state.measurementValue)
             if (parsed == null) {
                 _uiState.update { it.copy(errorMessageRes = R.string.soil_error_invalid_number, errorMessage = null) }
                 return
             }
-            if (state.selectedMeasurement == SoilMeasurementOption.PH && (parsed < MIN_PH || parsed > MAX_PH)) {
-                _uiState.update { it.copy(errorMessageRes = R.string.soil_error_invalid_ph, errorMessage = null) }
+            val boundsErrorRes = MeasurementValidator.validateValue(state.selectedMeasurement.property, parsed, state.unitSystem)
+            if (boundsErrorRes != null) {
+                _uiState.update { it.copy(errorMessageRes = boundsErrorRes, errorMessage = null) }
                 return
             }
             viewModelScope.launch {
                 _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
-                    ensureSoilRecordExists(gardenId, state.selectedSpaceId, state.growingSpaces)
-                    val nowMillis = clock.nowMillis()
-                    val zoned = Instant.ofEpochMilli(nowMillis).atZone(state.garden.resolvedZoneId())
-                    val canonicalValue =
-                        if (state.selectedMeasurement == SoilMeasurementOption.TEMPERATURE &&
-                            state.unitSystem == UnitSystem.IMPERIAL
-                        ) {
-                            UnitConverter.fahrenheitToCelsius(parsed)
-                        } else {
-                            parsed
-                        }
-                    createMeasurement(
-                        NewMeasurement(
-                            gardenId = gardenId,
-                            property = state.selectedMeasurement.property,
-                            value = canonicalValue,
-                            unit = state.selectedMeasurement.unit,
-                            measuredAt = KnownDate(date = zoned.toLocalDate(), time = zoned.toLocalTime()),
-                            confidence = Confidence.HIGH,
-                            growingSpaceId = state.selectedSpaceId,
-                            notes = state.notes.ifBlank { null },
-                        ),
-                    )
+                    val measurement = buildNewMeasurement(gardenId, state, parsed)
+                    transactionRunner.runInTransaction {
+                        ensureSoilRecordExists(gardenId, state.selectedSpaceId, state.selectedAreaId, state.growingSpaces, state.areas)
+                        createMeasurement(measurement)
+                    }
                     resetAfterSave(onSuccess)
                 } catch (e: DomainError) {
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            errorMessage = e.message,
-                            errorMessageRes = R.string.quick_log_error_save_failed,
-                        )
-                    }
+                    applySaveError(e.message)
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            errorMessage = e.message,
-                            errorMessageRes = R.string.quick_log_error_save_failed,
-                        )
-                    }
+                    applySaveError(e.message)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to save soil measurement", e)
+                    applySaveError(null)
                 }
+            }
+        }
+
+        private fun buildNewMeasurement(
+            gardenId: String,
+            state: RecordSoilUiState,
+            parsedValue: Double,
+        ): NewMeasurement {
+            val zoned = Instant.ofEpochMilli(clock.nowMillis()).atZone(state.garden.resolvedZoneId())
+            val canonicalValue =
+                if (state.selectedMeasurement == SoilMeasurementOption.TEMPERATURE &&
+                    state.unitSystem == UnitSystem.IMPERIAL
+                ) {
+                    UnitConverter.fahrenheitToCelsius(parsedValue)
+                } else {
+                    parsedValue
+                }
+            return NewMeasurement(
+                gardenId = gardenId,
+                property = state.selectedMeasurement.property,
+                value = canonicalValue,
+                unit = state.selectedMeasurement.unit,
+                measuredAt = KnownDate(date = zoned.toLocalDate(), time = zoned.toLocalTime()),
+                confidence = Confidence.HIGH,
+                areaId = state.selectedAreaId,
+                growingSpaceId = state.selectedSpaceId,
+                sourceId = state.selectedSourceId,
+                notes = state.notes.ifBlank { null },
+            )
+        }
+
+        private fun applySaveError(message: String?) {
+            _uiState.update {
+                it.copy(
+                    isSaving = false,
+                    errorMessage = message,
+                    errorMessageRes = R.string.quick_log_error_save_failed,
+                )
             }
         }
 
@@ -221,19 +295,22 @@ class RecordSoilViewModel
             viewModelScope.launch {
                 _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
-                    ensureSoilRecordExists(gardenId, state.selectedSpaceId, state.growingSpaces)
                     val derivedType = deriveObservationType(state.selectedPresets, state.observationType)
-                    createObservation(
-                        NewObservation(
-                            gardenId = gardenId,
-                            observedAt = clock.nowMillis(),
-                            observationType = derivedType,
-                            confidence = Confidence.MODERATE,
-                            growingSpaceId = state.selectedSpaceId,
-                            structuredValues = structured.toJsonString(),
-                            notes = combinedNotes,
-                        ),
-                    )
+                    transactionRunner.runInTransaction {
+                        ensureSoilRecordExists(gardenId, state.selectedSpaceId, state.selectedAreaId, state.growingSpaces, state.areas)
+                        createObservation(
+                            NewObservation(
+                                gardenId = gardenId,
+                                observedAt = clock.nowMillis(),
+                                observationType = derivedType,
+                                confidence = Confidence.MODERATE,
+                                areaId = state.selectedAreaId,
+                                growingSpaceId = state.selectedSpaceId,
+                                structuredValues = structured.toJsonString(),
+                                notes = combinedNotes,
+                            ),
+                        )
+                    }
                     resetAfterSave(onSuccess)
                 } catch (e: DomainError) {
                     _uiState.update {
@@ -248,6 +325,15 @@ class RecordSoilViewModel
                         it.copy(
                             isSaving = false,
                             errorMessage = e.message,
+                            errorMessageRes = R.string.quick_log_error_save_failed,
+                        )
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to save soil observation", e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = null,
                             errorMessageRes = R.string.quick_log_error_save_failed,
                         )
                     }
@@ -267,14 +353,30 @@ class RecordSoilViewModel
         private suspend fun ensureSoilRecordExists(
             gardenId: String,
             spaceId: String?,
+            areaId: String?,
             spaces: List<GrowingSpace>,
+            areas: List<Area>,
         ) {
+            val effectiveAreaId = if (spaceId == null) areaId else null
             val existing = soilRecordRepository.observeSoilRecordsInGarden(gardenId).firstOrNull().orEmpty()
-            val alreadyPresent = existing.any { it.growingSpaceId == spaceId && it.areaId == null }
+            val alreadyPresent = existing.any { it.growingSpaceId == spaceId && it.areaId == effectiveAreaId }
             if (!alreadyPresent) {
                 val spaceName = spaces.firstOrNull { it.id == spaceId }?.name
-                val name = if (spaceName != null) "$spaceName soil" else "Garden soil"
-                createSoilRecord(NewSoilRecord(gardenId = gardenId, growingSpaceId = spaceId, name = name))
+                val areaName = areas.firstOrNull { it.id == effectiveAreaId }?.name
+                val name =
+                    when {
+                        spaceName != null -> "$spaceName soil"
+                        areaName != null -> "$areaName soil"
+                        else -> "Garden soil"
+                    }
+                createSoilRecord(
+                    NewSoilRecord(
+                        gardenId = gardenId,
+                        areaId = effectiveAreaId,
+                        growingSpaceId = spaceId,
+                        name = name,
+                    ),
+                )
             }
         }
 
@@ -294,6 +396,7 @@ class RecordSoilViewModel
                     measurementValue = "",
                     selectedPresets = emptySet(),
                     notes = "",
+                    selectedSourceId = null,
                     errorMessage = null,
                     errorMessageRes = null,
                 )
@@ -302,7 +405,6 @@ class RecordSoilViewModel
         }
 
         private companion object {
-            const val MIN_PH = 0.0
-            const val MAX_PH = 14.0
+            const val TAG = "RecordSoilVM"
         }
     }

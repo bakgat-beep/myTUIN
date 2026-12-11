@@ -2,6 +2,8 @@ package com.mytuin.gardenplanner.domain.transfer
 
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
+import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
@@ -37,11 +39,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
+import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
+import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemEvidenceDirection
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
@@ -124,7 +128,22 @@ class GardenBackupTransferTest {
                     .sourceId,
             )
             assertEquals(1, target.observationRepo.snapshot().size)
+            assertEquals(1, target.activityRepo.snapshot().size)
+            assertEquals(
+                ActivityDetail.Intervention(InterventionType.PEST_CONTROL),
+                target.activityRepo
+                    .snapshot()
+                    .single()
+                    .detail,
+            )
             assertEquals(1, target.harvestRepo.snapshot().size)
+            assertEquals(
+                PreservationMethod.CANNING,
+                target.harvestRepo
+                    .snapshot()
+                    .single()
+                    .preservationMethod,
+            )
             assertEquals(1, target.planRepo.snapshot().size)
             assertEquals(1, target.problemRepo.linksSnapshot().size)
             assertEquals(1, target.experimentRepo.linksSnapshot().size)
@@ -639,6 +658,26 @@ class GardenBackupTransferTest {
                 notes = "Test row",
             ),
         )
+        env.activityRepo.insert(
+            Activity(
+                id = "act-1",
+                gardenId = "garden-1",
+                activityType = ActivityType.INTERVENTION,
+                occurredAt = 2500L,
+                createdAt = 2500L,
+                areaId = null,
+                growingSpaceId = "space-1",
+                spatialObjectId = null,
+                plantInstanceId = "inst-1",
+                planId = null,
+                quantity = null,
+                unit = null,
+                detail = ActivityDetail.Intervention(InterventionType.PEST_CONTROL),
+                dataOrigin = DataOrigin.USER_OBSERVED,
+                status = RecordStatus.ACTIVE,
+                notes = "Hand-picked caterpillars",
+            ),
+        )
         env.harvestRepo.insert(
             Harvest(
                 id = "har-1",
@@ -649,6 +688,7 @@ class GardenBackupTransferTest {
                 unit = QuantityUnit.KILOGRAM,
                 createdAt = 3000L,
                 sizeCategory = null,
+                preservationMethod = PreservationMethod.CANNING,
                 plantInstanceId = "inst-1",
                 growingSpaceId = "space-1",
                 notes = null,

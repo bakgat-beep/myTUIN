@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,22 +46,30 @@ import androidx.compose.ui.res.stringResource
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.recommendations.PLANT_KNOWLEDGE_VERSION
+import com.mytuin.gardenplanner.domain.recommendations.PersonalFinding
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
 import com.mytuin.gardenplanner.domain.recommendations.PreferenceEffectType
 import com.mytuin.gardenplanner.domain.recommendations.RECOMMENDATION_RULE_VERSION
 import com.mytuin.gardenplanner.domain.recommendations.RuleStatus
+import com.mytuin.gardenplanner.domain.usecases.recommendation.DecisionHistoryEntry
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthStage
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthStageLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.personalFindingCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.suitabilityDimensionLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Clay
 import com.mytuin.gardenplanner.ui.theme.Moss
 import com.mytuin.gardenplanner.ui.theme.Ochre
 import com.mytuin.gardenplanner.ui.theme.Sage
 import com.mytuin.gardenplanner.ui.theme.SlateBlue
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -77,13 +86,18 @@ fun RecommendationDetailSheet(
     onSelectCultivar: (Cultivar) -> Unit = {},
     ruleVersion: String = RECOMMENDATION_RULE_VERSION,
     knowledgeVersion: String = PLANT_KNOWLEDGE_VERSION,
+    personalFindings: List<PersonalFinding> = emptyList(),
+    pastDecisions: List<DecisionHistoryEntry> = emptyList(),
+    onInspectDecisionSnapshot: (String) -> Unit = {},
+    onOpenDecisionHistory: () -> Unit = {},
 ) {
     var showLevel3Evidence by remember { mutableStateOf(false) }
     var selectedCultivar by remember(evaluation.plant.id, evaluation.matchedCultivar?.id) {
         mutableStateOf(evaluation.matchedCultivar)
     }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier =
                 Modifier
@@ -108,6 +122,12 @@ fun RecommendationDetailSheet(
             }
             FactorsBreakdownSection(evaluation)
             ConflictsSection(evaluation.conflictNotes)
+            PersonalFindingsAndPastDecisionsSection(
+                findings = personalFindings,
+                pastDecisions = pastDecisions,
+                onInspectDecisionSnapshot = onInspectDecisionSnapshot,
+                onOpenDecisionHistory = onOpenDecisionHistory,
+            )
             ConditionsAndMissingSection(evaluation, onRecordSoilConditions)
             Level3EvidenceToggle(
                 evaluation = evaluation,
@@ -209,6 +229,119 @@ private fun PreferenceAndHistoryBanners(evaluation: PlantRecommendationEvaluatio
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(Spacing.m),
             )
+        }
+    }
+}
+
+private const val MAX_RECENT_DISPLAY_ITEMS = 3
+
+@Composable
+private fun PersonalFindingsAndPastDecisionsSection(
+    findings: List<PersonalFinding>,
+    pastDecisions: List<DecisionHistoryEntry>,
+    onInspectDecisionSnapshot: (String) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+) {
+    if (findings.isEmpty() && pastDecisions.isEmpty()) return
+    HorizontalDivider()
+    if (findings.isNotEmpty()) {
+        PersonalFindingsBlock(findings = findings)
+    }
+    if (pastDecisions.isNotEmpty()) {
+        PastDecisionsBlock(
+            pastDecisions = pastDecisions,
+            onInspectDecisionSnapshot = onInspectDecisionSnapshot,
+            onOpenDecisionHistory = onOpenDecisionHistory,
+        )
+    }
+}
+
+@Composable
+private fun PersonalFindingsBlock(findings: List<PersonalFinding>) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        modifier = Modifier.testTag("rec_sheet_findings_section"),
+    ) {
+        Text(
+            text = stringResource(R.string.rec_sheet_personal_findings_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        findings.take(MAX_RECENT_DISPLAY_ITEMS).forEach { finding ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    Text(
+                        text = "${stringResource(
+                            personalFindingCategoryLabelRes(finding.category),
+                        )} · ${stringResource(confidenceLabelRes(finding.confidence))}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(text = finding.statement, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PastDecisionsBlock(
+    pastDecisions: List<DecisionHistoryEntry>,
+    onInspectDecisionSnapshot: (String) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+) {
+    val formatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        modifier = Modifier.testTag("rec_sheet_past_decisions_section"),
+    ) {
+        Text(
+            text = stringResource(R.string.rec_sheet_past_decisions_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        pastDecisions.take(MAX_RECENT_DISPLAY_ITEMS).forEach { entry ->
+            val dateText =
+                remember(entry.decision.decidedAt) {
+                    Instant
+                        .ofEpochMilli(entry.decision.decidedAt)
+                        .atZone(ZoneOffset.UTC)
+                        .toLocalDate()
+                        .format(formatter)
+                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text =
+                            listOfNotNull(
+                                stringResource(userDecisionTypeLabelRes(entry.decision.decisionType)),
+                                entry.spaceName,
+                                dateText,
+                            ).joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    entry.decision.reason?.takeIf { it.isNotBlank() }?.let { reason ->
+                        Text(
+                            text = stringResource(R.string.decision_history_override_reason_format, reason),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                entry.decision.recommendationId?.let { recId ->
+                    TextButton(onClick = { onInspectDecisionSnapshot(recId) }) {
+                        Text(stringResource(R.string.decision_history_open_snapshot_action))
+                    }
+                }
+            }
+        }
+        TextButton(onClick = onOpenDecisionHistory) {
+            Text(stringResource(R.string.planner_history_action))
         }
     }
 }

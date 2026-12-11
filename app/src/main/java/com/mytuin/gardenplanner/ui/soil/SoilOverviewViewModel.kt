@@ -10,6 +10,7 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.recommendations.ValueProvenance
@@ -19,6 +20,7 @@ import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
 import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
+import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
@@ -54,6 +56,7 @@ class SoilOverviewViewModel
         private val displayPreferencesRepository: DisplayPreferencesRepository,
         private val soilProfileEstimator: SoilProfileEstimator,
         private val clock: Clock,
+        private val sourceRepository: SourceRepository,
     ) : ViewModel() {
         private val selectedSpaceId = MutableStateFlow<String?>(null)
         private val entryFilter = MutableStateFlow(SoilOverviewEntryFilter.ALL)
@@ -102,15 +105,25 @@ class SoilOverviewViewModel
                     activityRepository.observeActivitiesInGarden(garden.id),
                     soilRecordRepository.observeSoilRecordsInGarden(garden.id),
                 ) { spaces, measurements, observations, activities, soilRecords ->
-                    SoilSignals(spaces, measurements, observations, activities, soilRecords)
+                    GardenSoilSignals(spaces, measurements, observations, activities, soilRecords)
                 }
 
             return combine(
                 gardenSignals,
+                sourceRepository.observeAllSources(),
                 displayPreferencesRepository.preferences,
                 selectedSpaceId,
                 entryFilter,
-            ) { signals, prefs, spaceFilter, currentFilter ->
+            ) { gardenData, sources, prefs, spaceFilter, currentFilter ->
+                val signals =
+                    SoilSignals(
+                        spaces = gardenData.spaces,
+                        measurements = gardenData.measurements,
+                        observations = gardenData.observations,
+                        activities = gardenData.activities,
+                        soilRecords = gardenData.soilRecords,
+                        sourcesById = sources.associateBy { it.id },
+                    )
                 buildReadyState(
                     garden = garden,
                     signals = signals,
@@ -154,6 +167,7 @@ class SoilOverviewViewModel
                     observations = siteObservations,
                     soilRecords = activeSoilRecords,
                     spaceNames = activeSpaceNames,
+                    sourcesById = signals.sourcesById,
                     unitSystem = unitSystem,
                     zoneId = garden.resolvedZoneId(),
                     spaceFilter = validSpaceFilter,
@@ -221,11 +235,13 @@ class SoilOverviewViewModel
                         profile.summary.drainage.provenance != ValueProvenance.MEASURED
                 }
 
+        @Suppress("LongParameterList")
         private fun buildLogEntries(
             measurements: List<Measurement>,
             observations: List<Observation>,
             soilRecords: List<SoilRecord>,
             spaceNames: Map<String, String>,
+            sourcesById: Map<String, Source>,
             unitSystem: UnitSystem,
             zoneId: ZoneId,
             spaceFilter: String?,
@@ -243,11 +259,14 @@ class SoilOverviewViewModel
                                     .atStartOfDay(zoneId)
                                     .toInstant()
                                     .toEpochMilli()
+                            val linkedSource = meas.sourceId?.let { sourcesById[it] }
                             SoilOverviewLogEntry.MeasurementItem(
                                 measurement = meas,
                                 formattedValue = UnitConverter.formatMeasurement(meas.value, meas.unit, unitSystem),
                                 spaceName = meas.growingSpaceId?.let { spaceNames[it] },
                                 timestampMillis = millis,
+                                sourceTitle = linkedSource?.let { it.title ?: it.authorOrOrganisation ?: it.id },
+                                sourceStatus = linkedSource?.status,
                             )
                         }
                 }
@@ -284,12 +303,21 @@ class SoilOverviewViewModel
                 .sortedByDescending { it.timestampMillis }
         }
 
+        private data class GardenSoilSignals(
+            val spaces: List<GrowingSpace>,
+            val measurements: List<Measurement>,
+            val observations: List<Observation>,
+            val activities: List<Activity>,
+            val soilRecords: List<SoilRecord>,
+        )
+
         private data class SoilSignals(
             val spaces: List<GrowingSpace>,
             val measurements: List<Measurement>,
             val observations: List<Observation>,
             val activities: List<Activity>,
             val soilRecords: List<SoilRecord>,
+            val sourcesById: Map<String, Source>,
         )
 
         private companion object {

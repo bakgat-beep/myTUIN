@@ -12,6 +12,7 @@ import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
+import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 
 private const val RECT_FIELD_COUNT = 4
@@ -35,6 +36,7 @@ class GrowingSpaceFormState(
     var rectY1 by mutableStateOf(seed.rectY1)
     var rectX2 by mutableStateOf(seed.rectX2)
     var rectY2 by mutableStateOf(seed.rectY2)
+    var areaId by mutableStateOf(seed.areaId)
     var attempted by mutableStateOf(initialAttempted)
 
     val errors: GrowingSpaceFormErrors
@@ -55,12 +57,13 @@ class GrowingSpaceFormState(
                     areaSquareMetres = parseNumber(areaText)?.let { UnitConverter.areaToSqMetres(it, unitSystem) },
                     volumeCubicMetres = parseNumber(volumeText)?.let { UnitConverter.volumeToCuMetres(it, unitSystem) },
                     notes = notes.trim().ifBlank { null },
+                    areaId = areaId,
                 ),
             geometryEdit = computeGeometryEdit(),
         )
     }
 
-    private fun parseNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+    private fun parseNumber(text: String): Double? = NumberInputParser.parseFiniteDouble(text)
 
     private fun validate(): GrowingSpaceFormErrors =
         GrowingSpaceFormErrors(
@@ -140,6 +143,7 @@ private val GrowingSpaceFormStateSaver =
                 state.rectX2,
                 state.rectY2,
                 state.attempted.toString(),
+                state.areaId.orEmpty(),
             )
         },
         restore = { saved ->
@@ -160,6 +164,7 @@ private val GrowingSpaceFormStateSaver =
                         rectY1 = saved[11],
                         rectX2 = saved[12],
                         rectY2 = saved[13],
+                        areaId = saved.getOrNull(15)?.ifBlank { null },
                     ),
                 initialAttempted = saved[14].toBooleanStrictOrNull() ?: false,
             )

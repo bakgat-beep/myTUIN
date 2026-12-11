@@ -25,6 +25,8 @@ import com.mytuin.gardenplanner.domain.usecases.plan.UncompletePlanTarget
 import com.mytuin.gardenplanner.domain.usecases.plan.UpdatePlanStatus
 import com.mytuin.gardenplanner.domain.usecases.recommendation.CreateUserDecision
 import com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations
+import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveGardenFindings
+import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveRecommendationHistory
 import com.mytuin.gardenplanner.domain.usecases.recommendation.PersistRecommendationAssessment
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
@@ -60,6 +62,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
@@ -241,6 +244,40 @@ class PlannerViewModelTest {
                 clock = clock,
             )
         val plantInstanceRepo = FakePlantInstanceRepository()
+        val harvestRepo = FakeHarvestRepository()
+        val harvestLossRepo = FakeHarvestLossRepository()
+        val problemRepo = FakeProblemRepository()
+        val experimentRepo = FakeExperimentRepository()
+        val displayPrefsRepo = FakeDisplayPreferencesRepository()
+        val observeGardenFindings =
+            ObserveGardenFindings(
+                gardenRepository = gardenRepo,
+                growingSpaceRepository = spaceRepo,
+                plantRepository = plantRepo,
+                plantInstanceRepository = plantInstanceRepo,
+                harvestRepository = harvestRepo,
+                harvestLossRepository = harvestLossRepo,
+                measurementRepository = measurementRepo,
+                problemRepository = problemRepo,
+                experimentRepository = experimentRepo,
+                recommendationRepository = recRepo,
+                userDecisionRepository = decisionRepo,
+                planRepository = planRepo,
+                displayPreferencesRepository = displayPrefsRepo,
+                clock = clock,
+            )
+        val observeRecommendationHistory =
+            ObserveRecommendationHistory(
+                recommendationRepository = recRepo,
+                userDecisionRepository = decisionRepo,
+                planRepository = planRepo,
+                growingSpaceRepository = spaceRepo,
+                plantRepository = plantRepo,
+                sourceRepository = FakeSourceRepository(),
+                problemRepository = problemRepo,
+                experimentRepository = experimentRepo,
+                clock = clock,
+            )
         return PlannerViewModel(
             savedStateHandle = SavedStateHandle(mapOf(Routes.PLANNER_ARG_SPACE_ID to "space-1")),
             observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
@@ -251,6 +288,8 @@ class PlannerViewModelTest {
             evaluateSpaceRecommendations = evaluator,
             persistRecommendationAssessment = PersistRecommendationAssessment(recRepo, idGen, clock),
             createUserDecision = CreateUserDecision(decisionRepo, idGen, clock),
+            observeGardenFindings = observeGardenFindings,
+            observeRecommendationHistory = observeRecommendationHistory,
             createPlan = CreatePlan(planRepo, idGen, clock),
             addPlanTarget = AddPlanTarget(planRepo),
             completePlanTarget = CompletePlanTarget(planRepo, clock),
@@ -259,7 +298,9 @@ class PlannerViewModelTest {
             removePlanTarget = RemovePlanTarget(planRepo),
             updatePlanStatus = UpdatePlanStatus(planRepo, clock),
             archivePlan = ArchivePlan(planRepo, clock),
+            displayPreferencesRepository = displayPrefsRepo,
             clock = clock,
+            transactionRunner = FakeTransactionRunner(),
         )
     }
 
@@ -905,6 +946,56 @@ class PlannerViewModelTest {
             assertEquals(PlannerSection.GROW_HERE, vm.uiState.value.activeSection)
             assertEquals("space-2", vm.uiState.value.selectedSpaceId)
             assertEquals(firstSlice.month, vm.uiState.value.selectedTargetMonth)
+        }
+
+    @Test
+    fun override_populates_gardenFindings_pastDecisions_and_inspectRecommendationSnapshot() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            val eval =
+                vm.uiState.value.evaluationReport
+                    ?.evaluations
+                    ?.single()!!
+
+            vm.confirmOverrideAndCreatePlan(eval, "Sheltered cloche added")
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.pastDecisions.size)
+            assertEquals(
+                UserDecisionType.OVERRIDDEN,
+                vm.uiState.value.pastDecisions
+                    .single()
+                    .decision.decisionType,
+            )
+            assertEquals(
+                "Sheltered cloche added",
+                vm.uiState.value.pastDecisions
+                    .single()
+                    .decision.reason,
+            )
+            assertTrue(
+                vm.uiState.value.gardenFindings
+                    .any { it.subjectId == "plant_carrot" },
+            )
+
+            val recId =
+                vm.uiState.value.pastDecisions
+                    .single()
+                    .decision.recommendationId!!
+            vm.inspectRecommendationSnapshot(recId)
+            advanceUntilIdle()
+            assertEquals(
+                recId,
+                vm.uiState.value.inspectedSnapshot
+                    ?.recommendation
+                    ?.id,
+            )
+
+            vm.dismissInspectedSnapshot()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.inspectedSnapshot)
         }
 
     private fun samplePlant(

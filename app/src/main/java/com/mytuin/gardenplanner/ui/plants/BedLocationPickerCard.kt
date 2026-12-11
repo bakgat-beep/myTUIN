@@ -32,7 +32,6 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.ui.garden.MapEditorGeometryOps
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.util.Locale
 import kotlin.math.min
 
 private const val MIN_WORLD_SPAN = 0.5
@@ -129,9 +128,11 @@ fun BedLocationPickerCard(
                     if (unitSystem == UnitSystem.METRIC) {
                         stringResource(R.string.create_plant_spot_selected_format, coordX, coordY)
                     } else {
-                        val dx = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(coordX, unitSystem))
-                        val dy = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(coordY, unitSystem))
-                        "Pinned at ($dx ft, $dy ft)"
+                        stringResource(
+                            R.string.create_plant_spot_selected_feet_format,
+                            UnitConverter.lengthToDisplay(coordX, unitSystem),
+                            UnitConverter.lengthToDisplay(coordY, unitSystem),
+                        )
                     }
                 } else {
                     stringResource(R.string.create_plant_spot_tap_hint)
@@ -176,6 +177,7 @@ private fun BedLocationCanvas(
     onCoordinateSelected: (Double, Double) -> Unit,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val pinRingColor = MaterialTheme.colorScheme.onPrimary
     val bedFillColor = MaterialTheme.colorScheme.secondaryContainer
     val existingDotColor = MaterialTheme.colorScheme.tertiary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
@@ -203,7 +205,7 @@ private fun BedLocationCanvas(
         drawPickerSpaceGeometry(geometry, toScreen, primaryColor, bedFillColor)
         drawExistingPlants(existingPlantsInSpace, toScreen, existingDotColor)
         if (coordX != null && coordY != null) {
-            drawSelectedPin(toScreen(Coordinate(coordX, coordY)), primaryColor)
+            drawSelectedPin(toScreen(Coordinate(coordX, coordY)), primaryColor, pinRingColor)
         }
     }
 }
@@ -272,6 +274,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawExistingPlants(
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSelectedPin(
     pin: Offset,
     primaryColor: androidx.compose.ui.graphics.Color,
+    pinRingColor: androidx.compose.ui.graphics.Color,
 ) {
     val half = CROSSHAIR_HALF_DP.dp.toPx()
     val crosshairColor = primaryColor.copy(alpha = CROSSHAIR_ALPHA)
@@ -280,7 +283,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSelectedPin(
     drawLine(color = crosshairColor, start = Offset(pin.x, pin.y - half), end = Offset(pin.x, pin.y + half), strokeWidth = crosshairStroke)
     drawCircle(color = primaryColor, radius = PIN_RADIUS_DP.dp.toPx(), center = pin)
     drawCircle(
-        color = androidx.compose.ui.graphics.Color.White,
+        color = pinRingColor,
         radius = PIN_RADIUS_DP.dp.toPx(),
         center = pin,
         style = Stroke(width = PIN_STROKE_DP.dp.toPx()),

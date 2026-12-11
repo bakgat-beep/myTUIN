@@ -9,6 +9,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.cos
 import kotlin.math.sin
@@ -28,8 +29,9 @@ class GardenHistoryTimeline private constructor(
     private val spaceSnapshots: List<GrowingSpaceHistorySnapshot>,
     private val objectSnapshots: List<SpatialObjectHistorySnapshot>,
     private val plantingSnapshots: List<PlantingHistorySnapshot>,
+    zoneId: ZoneId = ZoneOffset.UTC,
 ) {
-    val yearMilestones: List<Pair<Int, Long>> = buildYearMilestones(minTime, maxTime)
+    val yearMilestones: List<Pair<Int, Long>> = buildYearMilestones(minTime, maxTime, zoneId)
 
     private val spaceNamesById: Map<String, String> =
         spaceSnapshots.associate { it.id to it.name }.filterValues { it.isNotBlank() }
@@ -170,6 +172,7 @@ class GardenHistoryTimeline private constructor(
             spaces: List<GrowingSpaceHistorySnapshot>,
             objects: List<SpatialObjectHistorySnapshot>,
             plantings: List<PlantingHistorySnapshot> = emptyList(),
+            zoneId: ZoneId = ZoneOffset.UTC,
         ): GardenHistoryTimeline? {
             val allShapesAcrossTime = buildAllShapesAcrossTime(spaces, objects, plantings)
             if (allShapesAcrossTime.isEmpty()) return null
@@ -190,15 +193,17 @@ class GardenHistoryTimeline private constructor(
                 spaceSnapshots = spaces,
                 objectSnapshots = objects,
                 plantingSnapshots = plantings,
+                zoneId = zoneId,
             )
         }
 
         private fun buildYearMilestones(
             minTime: Long,
             maxTime: Long,
+            zoneId: ZoneId,
         ): List<Pair<Int, Long>> {
-            val startYear = Instant.ofEpochMilli(minTime).atZone(ZoneOffset.UTC).year
-            val endYear = Instant.ofEpochMilli(maxTime).atZone(ZoneOffset.UTC).year
+            val startYear = Instant.ofEpochMilli(minTime).atZone(zoneId).year
+            val endYear = Instant.ofEpochMilli(maxTime).atZone(zoneId).year
             if (endYear <= startYear) return emptyList()
             return (startYear..endYear).map { year ->
                 val midYearMillis =
@@ -206,7 +211,7 @@ class GardenHistoryTimeline private constructor(
                         .from(
                             java.time.LocalDate
                                 .of(year, YEAR_MIDPOINT_MONTH, YEAR_MIDPOINT_DAY)
-                                .atStartOfDay(ZoneOffset.UTC),
+                                .atStartOfDay(zoneId),
                         ).toEpochMilli()
                         .coerceIn(minTime, maxTime)
                 year to midYearMillis

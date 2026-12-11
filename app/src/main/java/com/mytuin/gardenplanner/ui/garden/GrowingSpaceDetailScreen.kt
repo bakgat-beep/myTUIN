@@ -75,13 +75,17 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
 import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
+import com.mytuin.gardenplanner.ui.components.BedCapacityDetailCard
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.evidenceSourceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.harvestSizeCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
 import com.mytuin.gardenplanner.ui.planner.SuitabilityStatusBadge
 import com.mytuin.gardenplanner.ui.problem.ProblemListSection
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -97,6 +101,7 @@ fun GrowingSpaceDetailScreen(
     onWhatToGrowHere: (spaceId: String) -> Unit = {},
     onRecordSoil: (spaceId: String) -> Unit = {},
     onNavigateToSoilOverview: () -> Unit = {},
+    onNavigateToArea: (areaId: String) -> Unit = {},
     onProblemClick: (problemId: String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: GrowingSpaceDetailViewModel = hiltViewModel(),
@@ -140,6 +145,7 @@ fun GrowingSpaceDetailScreen(
             onWhatToGrowHere = { uiState.space?.let { onWhatToGrowHere(it.id) } },
             onRecordSoil = { uiState.space?.let { onRecordSoil(it.id) } },
             onNavigateToSoilOverview = onNavigateToSoilOverview,
+            onNavigateToArea = onNavigateToArea,
             onQuickLog = { activeQuickLogMode = it },
             onEditLogRecord = { editingLogRecord = it },
             onSelectTimelineFilter = viewModel::selectTimelineFilter,
@@ -231,6 +237,7 @@ fun GrowingSpaceDetailContent(
     onWhatToGrowHere: () -> Unit = {},
     onRecordSoil: () -> Unit = {},
     onNavigateToSoilOverview: () -> Unit = {},
+    onNavigateToArea: (areaId: String) -> Unit = {},
     onQuickLog: (QuickLogMode) -> Unit = {},
     onEditLogRecord: (EditableLogRecord) -> Unit = {},
     onSelectTimelineFilter: (SpaceTimelineFilter) -> Unit = {},
@@ -256,6 +263,7 @@ fun GrowingSpaceDetailContent(
                 onWhatToGrowHere = onWhatToGrowHere,
                 onRecordSoil = onRecordSoil,
                 onNavigateToSoilOverview = onNavigateToSoilOverview,
+                onNavigateToArea = onNavigateToArea,
                 onQuickLog = onQuickLog,
                 onEditLogRecord = onEditLogRecord,
                 onSelectTimelineFilter = onSelectTimelineFilter,
@@ -280,6 +288,7 @@ private fun LoadedGrowingSpaceDetail(
     onWhatToGrowHere: () -> Unit,
     onRecordSoil: () -> Unit,
     onNavigateToSoilOverview: () -> Unit,
+    onNavigateToArea: (areaId: String) -> Unit,
     onQuickLog: (QuickLogMode) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
     onSelectTimelineFilter: (SpaceTimelineFilter) -> Unit,
@@ -309,40 +318,104 @@ private fun LoadedGrowingSpaceDetail(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        SpacePlannerShortcutRow(onWhatToGrowHere = onWhatToGrowHere, onRecordSoil = onRecordSoil, onQuickLog = onQuickLog)
-        uiState.conditionSummary?.let {
-            SoilConditionCard(
-                summary = it,
-                onRecordSoil = onRecordSoil,
-                onNavigateToSoilOverview = onNavigateToSoilOverview,
+        uiState.area?.let { area ->
+            AssistChip(
+                onClick = { onNavigateToArea(area.id) },
+                label = { Text(stringResource(R.string.growing_space_area_badge_format, area.name)) },
+                modifier = Modifier.testTag("growing_space_area_chip"),
             )
         }
-        TopMatchesCard(matches = uiState.topMatches, onWhatToGrowHere = onWhatToGrowHere)
-        DescriptionSection(space)
+        SpacePlannerShortcutRow(onWhatToGrowHere = onWhatToGrowHere, onRecordSoil = onRecordSoil, onQuickLog = onQuickLog)
+        SpaceSummaryCardsSection(
+            uiState = uiState,
+            space = space,
+            onEdit = onEdit,
+            onAddPlant = onAddPlant,
+            onWhatToGrowHere = onWhatToGrowHere,
+            onRecordSoil = onRecordSoil,
+            onNavigateToSoilOverview = onNavigateToSoilOverview,
+        )
         PlantsSection(plants = uiState.plants, onAddPlant = onAddPlant, onPlantClick = onPlantClick)
-        ProblemListSection(
-            gardenId = space.gardenId,
-            growingSpaceId = space.id,
-            plantInstanceId = null,
-            emptyText = stringResource(R.string.problems_empty_space),
+        SpaceSecondaryDetailSections(
+            uiState = uiState,
+            space = space,
+            onEditLogRecord = onEditLogRecord,
+            onSelectTimelineFilter = onSelectTimelineFilter,
+            onShowMoreTimeline = onShowMoreTimeline,
             onFeedbackMessage = onFeedbackMessage,
             onProblemClick = onProblemClick,
         )
-        DimensionsSection(space = space, unitSystem = uiState.unitSystem)
-        GeometrySection(space)
-        NotesSection(space)
-        if (uiState.totalTimelineEventsCount > 0 || uiState.timelineEvents.isNotEmpty()) {
-            SpaceTimelineSection(
-                events = uiState.timelineEvents,
-                selectedFilter = uiState.selectedTimelineFilter,
-                hasMore = uiState.hasMoreTimelineEvents,
-                onSelectFilter = onSelectTimelineFilter,
-                onShowMore = onShowMoreTimeline,
-                onEditRecord = onEditLogRecord,
-            )
-        }
         DetailActions(space = space, onEdit = onEdit, onRequestArchive = { showArchiveConfirm = true }, onRestore = onRestore)
     }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SpaceSecondaryDetailSections(
+    uiState: GrowingSpaceDetailUiState,
+    space: GrowingSpace,
+    onEditLogRecord: (EditableLogRecord) -> Unit,
+    onSelectTimelineFilter: (SpaceTimelineFilter) -> Unit,
+    onShowMoreTimeline: () -> Unit,
+    onFeedbackMessage: (String) -> Unit,
+    onProblemClick: (String) -> Unit,
+) {
+    ProblemListSection(
+        gardenId = space.gardenId,
+        growingSpaceId = space.id,
+        plantInstanceId = null,
+        emptyText = stringResource(R.string.problems_empty_space),
+        onFeedbackMessage = onFeedbackMessage,
+        onProblemClick = onProblemClick,
+    )
+    DimensionsSection(
+        space = space,
+        computedDimensions = uiState.bedCapacity?.dimensions,
+        unitSystem = uiState.unitSystem,
+    )
+    GeometrySection(space)
+    NotesSection(space)
+    if (uiState.totalTimelineEventsCount > 0 || uiState.timelineEvents.isNotEmpty()) {
+        SpaceTimelineSection(
+            events = uiState.timelineEvents,
+            selectedFilter = uiState.selectedTimelineFilter,
+            hasMore = uiState.hasMoreTimelineEvents,
+            onSelectFilter = onSelectTimelineFilter,
+            onShowMore = onShowMoreTimeline,
+            onEditRecord = onEditLogRecord,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SpaceSummaryCardsSection(
+    uiState: GrowingSpaceDetailUiState,
+    space: GrowingSpace,
+    onEdit: () -> Unit,
+    onAddPlant: () -> Unit,
+    onWhatToGrowHere: () -> Unit,
+    onRecordSoil: () -> Unit,
+    onNavigateToSoilOverview: () -> Unit,
+) {
+    uiState.bedCapacity?.let { capacity ->
+        BedCapacityDetailCard(
+            summary = capacity,
+            unitSystem = uiState.unitSystem,
+            fitPreviews = uiState.topMatches.mapNotNull { it.cropFitEstimate },
+            onEditSpace = onEdit,
+            onAddPlant = onAddPlant,
+        )
+    }
+    uiState.conditionSummary?.let {
+        SoilConditionCard(
+            summary = it,
+            onRecordSoil = onRecordSoil,
+            onNavigateToSoilOverview = onNavigateToSoilOverview,
+        )
+    }
+    TopMatchesCard(matches = uiState.topMatches, onWhatToGrowHere = onWhatToGrowHere)
+    DescriptionSection(space)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -614,7 +687,11 @@ private fun SpaceTimelineSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(spaceTimelineTitle(event), style = MaterialTheme.typography.bodyMedium)
-                        Text(event.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            spaceTimelineSubtitle(event),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     event.editableRecord?.let { record ->
                         IconButton(
@@ -641,7 +718,15 @@ private fun SpaceTimelineSection(
 @Composable
 private fun spaceTimelineTitle(event: SpaceTimelineEvent): String =
     when (val kind = event.kind) {
-        is SpaceTimelineEventKind.ActivityEvent -> stringResource(activityTypeLabelRes(kind.type))
+        is SpaceTimelineEventKind.ActivityEvent -> {
+            val typeLabel = stringResource(activityTypeLabelRes(kind.type))
+            val methodLabel = activityDetailMethodLabelRes(kind.detail)?.let { stringResource(it) }
+            if (methodLabel != null) {
+                stringResource(R.string.timeline_activity_with_method_format, typeLabel, methodLabel)
+            } else {
+                typeLabel
+            }
+        }
         is SpaceTimelineEventKind.ObservationEvent ->
             stringResource(R.string.timeline_observation_format, stringResource(observationTypeLabelRes(kind.type)))
         is SpaceTimelineEventKind.MeasurementEvent ->
@@ -660,6 +745,21 @@ private fun spaceTimelineTitle(event: SpaceTimelineEvent): String =
         }
         null -> event.title
     }
+
+@Composable
+private fun spaceTimelineSubtitle(event: SpaceTimelineEvent): String {
+    val kind = event.kind
+    val extras =
+        if (kind is SpaceTimelineEventKind.HarvestEvent) {
+            listOfNotNull(
+                kind.sizeCategory?.let { stringResource(harvestSizeCategoryLabelRes(it)) },
+                kind.preservationMethod?.let { stringResource(preservationMethodLabelRes(it)) },
+            )
+        } else {
+            emptyList()
+        }
+    return (extras + event.subtitle).filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 @StringRes
 private fun timelineFilterLabelRes(filter: SpaceTimelineFilter): Int =
@@ -788,37 +888,60 @@ private fun DescriptionSection(space: GrowingSpace) {
 @Composable
 private fun DimensionsSection(
     space: GrowingSpace,
+    computedDimensions: com.mytuin.gardenplanner.domain.garden.SpaceDimensionsSummary?,
     unitSystem: UnitSystem,
 ) {
-    if (!hasAnyDimension(space)) return
+    val effectiveLength = space.lengthMetres ?: computedDimensions?.lengthMetres
+    val effectiveWidth = space.widthMetres ?: computedDimensions?.widthMetres
+    val effectiveArea = space.areaSquareMetres ?: computedDimensions?.areaSquareMetres
+    val effectiveVolume = space.volumeCubicMetres ?: computedDimensions?.volumeCubicMetres
+    val hasEffective =
+        hasAnyDimension(space) ||
+            listOf(effectiveLength, effectiveWidth, effectiveArea, effectiveVolume).any { it != null }
+    if (!hasEffective) return
     val lengthUnit = UnitConverter.lengthUnitLabel(unitSystem)
-    val areaUnit = UnitConverter.areaUnitLabel(unitSystem)
-    val volumeUnit = UnitConverter.volumeUnitLabel(unitSystem)
     Text(text = stringResource(R.string.growing_space_detail_section_dimensions), style = MaterialTheme.typography.titleMedium)
-    space.lengthMetres?.let {
-        val v = formatDimension(UnitConverter.lengthToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_length_unit_format, v, lengthUnit))
-    }
-    space.widthMetres?.let {
-        val v = formatDimension(UnitConverter.lengthToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_width_unit_format, v, lengthUnit))
-    }
-    space.heightMetres?.let {
-        val v = formatDimension(UnitConverter.lengthToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_height_unit_format, v, lengthUnit))
-    }
-    space.diameterMetres?.let {
-        val v = formatDimension(UnitConverter.lengthToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_diameter_unit_format, v, lengthUnit))
-    }
-    space.areaSquareMetres?.let {
-        val v = formatDimension(UnitConverter.areaToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_area_unit_format, v, areaUnit))
-    }
-    space.volumeCubicMetres?.let {
-        val v = formatDimension(UnitConverter.volumeToDisplay(it, unitSystem))
-        Text(stringResource(R.string.growing_space_detail_volume_unit_format, v, volumeUnit))
-    }
+    LengthDimensionText(R.string.growing_space_detail_length_unit_format, effectiveLength, unitSystem, lengthUnit)
+    LengthDimensionText(R.string.growing_space_detail_width_unit_format, effectiveWidth, unitSystem, lengthUnit)
+    LengthDimensionText(R.string.growing_space_detail_height_unit_format, space.heightMetres, unitSystem, lengthUnit)
+    LengthDimensionText(R.string.growing_space_detail_diameter_unit_format, space.diameterMetres, unitSystem, lengthUnit)
+    DerivedDimensionText(
+        formatRes = R.string.growing_space_detail_area_unit_format,
+        value = effectiveArea?.let { UnitConverter.areaToDisplay(it, unitSystem) },
+        unitLabel = UnitConverter.areaUnitLabel(unitSystem),
+        isComputed = space.areaSquareMetres == null && computedDimensions?.areaIsComputed == true,
+    )
+    DerivedDimensionText(
+        formatRes = R.string.growing_space_detail_volume_unit_format,
+        value = effectiveVolume?.let { UnitConverter.volumeToDisplay(it, unitSystem) },
+        unitLabel = UnitConverter.volumeUnitLabel(unitSystem),
+        isComputed = space.volumeCubicMetres == null && computedDimensions?.volumeIsComputed == true,
+    )
+}
+
+@Composable
+private fun LengthDimensionText(
+    @StringRes formatRes: Int,
+    metres: Double?,
+    unitSystem: UnitSystem,
+    unitLabel: String,
+) {
+    metres ?: return
+    val formatted = formatDimension(UnitConverter.lengthToDisplay(metres, unitSystem))
+    Text(stringResource(formatRes, formatted, unitLabel))
+}
+
+@Composable
+private fun DerivedDimensionText(
+    @StringRes formatRes: Int,
+    value: Double?,
+    unitLabel: String,
+    isComputed: Boolean,
+) {
+    value ?: return
+    val formatted = formatDimension(value)
+    val suffix = if (isComputed) " (${stringResource(R.string.growing_space_dimension_computed_tag)})" else ""
+    Text("${stringResource(formatRes, formatted, unitLabel)}$suffix")
 }
 
 @Composable

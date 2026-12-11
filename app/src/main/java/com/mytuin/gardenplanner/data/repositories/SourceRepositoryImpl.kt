@@ -27,6 +27,13 @@ class SourceRepositoryImpl
             sourceDao.insert(source.toEntity())
         }
 
+        override suspend fun update(source: Source) {
+            val rows = sourceDao.update(source.toEntity())
+            if (rows == 0) {
+                throw NotFoundError("Source", source.id)
+            }
+        }
+
         override suspend fun updateStatus(
             id: String,
             status: SourceStatus,

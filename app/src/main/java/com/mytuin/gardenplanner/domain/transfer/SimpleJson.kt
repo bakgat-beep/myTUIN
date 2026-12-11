@@ -292,7 +292,7 @@ object SimpleJson {
                 consumeDigits()
             }
             val raw = src.substring(start, pos)
-            val value = requireNotNull(raw.toDoubleOrNull()) { "Invalid number '$raw'" }
+            val value = requireNotNull(raw.toDoubleOrNull()?.takeIf { it.isFinite() }) { "Invalid number '$raw'" }
             return JsonValue.JsonNumber(raw, value)
         }
 
@@ -326,7 +326,12 @@ fun jsonObj(vararg pairs: Pair<String, JsonValue?>): JsonValue.JsonObject {
 
 fun String?.toJson(): JsonValue = if (this == null) JsonValue.JsonNull else JsonValue.JsonString(this)
 
-fun Number?.toJson(): JsonValue = if (this == null) JsonValue.JsonNull else JsonValue.JsonNumber(this.toString(), this.toDouble())
+fun Number?.toJson(): JsonValue {
+    if (this == null) return JsonValue.JsonNull
+    val doubleValue = toDouble()
+    require(doubleValue.isFinite()) { "JSON numbers must be finite, got $this" }
+    return JsonValue.JsonNumber(this.toString(), doubleValue)
+}
 
 fun Boolean?.toJson(): JsonValue = if (this == null) JsonValue.JsonNull else JsonValue.JsonBoolean(this)
 

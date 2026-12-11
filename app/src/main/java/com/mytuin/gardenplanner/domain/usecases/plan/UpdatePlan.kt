@@ -38,7 +38,7 @@ class UpdatePlan
                     reason = "Quantity and unit must both be set or both be null",
                 )
             }
-            if (input.quantity != null && input.quantity <= 0.0) {
+            if (input.quantity != null && (!input.quantity.isFinite() || input.quantity <= 0.0)) {
                 throw ValidationError(
                     field = "quantity",
                     reason = "Quantity must be greater than zero",
