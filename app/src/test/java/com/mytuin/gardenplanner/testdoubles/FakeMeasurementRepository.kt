@@ -15,6 +15,20 @@ class FakeMeasurementRepository : MeasurementRepository {
             rows.filter { it.gardenId == gardenId }.sortedByDescending { it.measuredAt.date }
         }
 
+    override fun observeRecentMeasurementsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Measurement>> =
+        store.map { rows ->
+            rows
+                .filter { it.gardenId == gardenId }
+                .sortedWith(
+                    compareByDescending<Measurement> { it.measuredAt.date }
+                        .thenByDescending { it.createdAt }
+                        .thenByDescending { it.id },
+                ).take(limit.coerceAtLeast(0))
+        }
+
     override fun observeMeasurementsForPlantInstance(plantInstanceId: String): Flow<List<Measurement>> =
         store.map { rows ->
             rows.filter { it.plantInstanceId == plantInstanceId }.sortedByDescending { it.measuredAt.date }

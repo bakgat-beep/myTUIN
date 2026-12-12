@@ -15,6 +15,11 @@ interface ActivityRepository {
         includeArchived: Boolean = false,
     ): Flow<List<Activity>>
 
+    fun observeRecentActivitiesInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Activity>>
+
     fun observeActivitiesForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean = false,

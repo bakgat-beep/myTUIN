@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.settings
 
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
@@ -195,6 +196,102 @@ class GardenPreferencesViewModelTest {
             advanceUntilIdle()
             assertEquals(1, notifier.cancelledCount)
             assertEquals(false to ReminderFrequency.WEEKLY, scheduler.syncedSchedules.last())
+        }
+
+    @Test
+    fun checkRemindersNow_surfaces_failure_status_when_notifier_fails() =
+        runTest(testDispatcher) {
+            val displayPrefsRepo = FakeDisplayPreferencesRepository()
+            val vm = createViewModel(gardenRepo, plantRepo, displayPrefsRepo)
+            advanceUntilIdle()
+
+            vm.setRemindersEnabled(true)
+            notifier.forcedResult =
+                com.mytuin.gardenplanner.domain.reminders.ReminderPostResult
+                    .Failed("Post error")
+            vm.checkRemindersNow()
+            advanceUntilIdle()
+
+            assertEquals(R.string.preferences_reminders_status_failed, vm.uiState.value.statusMessageRes)
+            assertNull(displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+        }
+
+    @Test
+    fun setLanguage_persists_code_and_updates_uiState() =
+        runTest(testDispatcher) {
+            val displayPrefsRepo = FakeDisplayPreferencesRepository()
+            val vm = createViewModel(gardenRepo, plantRepo, displayPrefsRepo)
+            advanceUntilIdle()
+
+            vm.setLanguage(AppLanguage.AFRIKAANS)
+            advanceUntilIdle()
+            assertEquals("af", vm.uiState.value.languageCode)
+            assertEquals("af", displayPrefsRepo.preferences.first().languageCode)
+
+            vm.setLanguage(AppLanguage.SYSTEM)
+            advanceUntilIdle()
+            assertEquals("", vm.uiState.value.languageCode)
+            assertEquals("", displayPrefsRepo.preferences.first().languageCode)
+        }
+
+    @Test
+    fun preference_write_failure_surfaces_localized_error_res_and_clearError_resets_it() =
+        runTest(testDispatcher) {
+            val failingPrefRepo =
+                object : com.mytuin.gardenplanner.domain.repository.GardenPreferenceRepository by prefRepo {
+                    override suspend fun setPreference(preference: com.mytuin.gardenplanner.domain.model.garden.GardenPreference) {
+                        error("db unavailable")
+                    }
+                }
+            val displayPrefsRepo = FakeDisplayPreferencesRepository()
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val refreshInbox =
+                RefreshInboxItems(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = FakeGrowingSpaceRepository(),
+                    plantInstanceRepository = FakePlantInstanceRepository(),
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    plantRepository = plantRepo,
+                    observationRepository = FakeObservationRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    planRepository = FakePlanRepository(),
+                    problemRepository = problemRepo,
+                    experimentRepository = FakeExperimentRepository(),
+                    inboxItemRepository = inboxRepo,
+                    createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                    clock = clock,
+                )
+            val vm =
+                GardenPreferencesViewModel(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    plantRepository = plantRepo,
+                    preferenceRepository = failingPrefRepo,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    reminderScheduler = scheduler,
+                    reminderNotifier = notifier,
+                    runReminderCheck =
+                        RunReminderCheckUseCase(
+                            observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                            refreshInboxItems = refreshInbox,
+                            inboxItemRepository = inboxRepo,
+                            problemRepository = problemRepo,
+                            displayPreferencesRepository = displayPrefsRepo,
+                            evaluator = EvaluateReminderCandidates(),
+                            notifier = notifier,
+                            clock = clock,
+                        ),
+                )
+            advanceUntilIdle()
+
+            vm.setPriority(GardenPreferenceKey.WATER_CONSERVATION_PRIORITY, GardenPriority.HIGH)
+            advanceUntilIdle()
+            assertEquals(R.string.preferences_error_update, vm.uiState.value.errorMessageRes)
+            assertNull(vm.uiState.value.errorMessage)
+
+            vm.clearError()
+            assertNull(vm.uiState.value.errorMessageRes)
         }
 
     private fun createViewModel(

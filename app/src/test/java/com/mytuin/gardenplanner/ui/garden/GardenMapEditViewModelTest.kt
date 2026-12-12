@@ -309,6 +309,105 @@ class GardenMapEditViewModelTest {
         }
 
     @Test
+    fun `saveGeometry preserves existing growingSpaceId when moving plant within overlapping region`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 4.0))
+            val bed2 = sampleSpace(id = "gs_2", name = "Bed 2", geometry = MapEditorGeometryOps.rectangle(2.0, 0.0, 6.0, 4.0))
+            val instance =
+                samplePlantInstance(
+                    id = "pi_1",
+                    growingSpaceId = "gs_2",
+                    geometry = Geometry.Point(Coordinate(5.0, 2.0)),
+                )
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val movedIntoOverlap = Geometry.Point(Coordinate(3.0, 2.0))
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = "gs_2"),
+                    geometry = instance.geometry!!,
+                )
+            vm.saveGeometry(shape, movedIntoOverlap, growingSpaces = listOf(bed1, bed2))
+            testScheduler.advanceUntilIdle()
+
+            val updated = piRepo.snapshot().first()
+            assertEquals("gs_2", updated.growingSpaceId)
+            assertEquals(movedIntoOverlap, updated.geometry)
+            assertNull(vm.uiState.value.pendingPlantSpaceChoice)
+        }
+
+    @Test
+    fun `saveGeometry prompts and applies explicit choice when moving plant into new overlapping spaces`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0))
+            val bed2 = sampleSpace(id = "gs_2", name = "Bed 2", geometry = MapEditorGeometryOps.rectangle(5.0, 0.0, 9.0, 4.0))
+            val bed3 = sampleSpace(id = "gs_3", name = "Bed 3", geometry = MapEditorGeometryOps.rectangle(7.0, 0.0, 11.0, 4.0))
+            val instance =
+                samplePlantInstance(
+                    id = "pi_1",
+                    growingSpaceId = "gs_1",
+                    geometry = Geometry.Point(Coordinate(1.0, 1.0)),
+                )
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val movedIntoNewOverlap = Geometry.Point(Coordinate(8.0, 2.0))
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = "gs_1"),
+                    geometry = instance.geometry!!,
+                )
+            vm.saveGeometry(shape, movedIntoNewOverlap, growingSpaces = listOf(bed1, bed2, bed3))
+            testScheduler.advanceUntilIdle()
+
+            val pending = vm.uiState.value.pendingPlantSpaceChoice
+            assertNotNull(pending)
+            assertEquals(setOf("gs_2", "gs_3"), pending!!.candidates.map { it.id }.toSet())
+            assertEquals("gs_1", piRepo.snapshot().first().growingSpaceId)
+
+            vm.confirmPlantMoveSpace("gs_3")
+            testScheduler.advanceUntilIdle()
+
+            val updated = piRepo.snapshot().first()
+            assertEquals("gs_3", updated.growingSpaceId)
+            assertEquals(movedIntoNewOverlap, updated.geometry)
+            assertNull(vm.uiState.value.pendingPlantSpaceChoice)
+        }
+
+    @Test
+    fun `dismissPlantMoveSpaceChoice cancels ambiguous move without persisting`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 4.0))
+            val bed2 = sampleSpace(id = "gs_2", name = "Bed 2", geometry = MapEditorGeometryOps.rectangle(2.0, 0.0, 6.0, 4.0))
+            val initialGeom = Geometry.Point(Coordinate(10.0, 10.0))
+            val instance = samplePlantInstance(id = "pi_1", growingSpaceId = null, geometry = initialGeom)
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = null),
+                    geometry = initialGeom,
+                )
+            vm.saveGeometry(shape, Geometry.Point(Coordinate(3.0, 2.0)), growingSpaces = listOf(bed1, bed2))
+            testScheduler.advanceUntilIdle()
+            assertNotNull(vm.uiState.value.pendingPlantSpaceChoice)
+
+            vm.dismissPlantMoveSpaceChoice()
+            testScheduler.advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingPlantSpaceChoice)
+            assertEquals(initialGeom, piRepo.snapshot().first().geometry)
+            assertNull(piRepo.snapshot().first().growingSpaceId)
+        }
+
+    @Test
     fun `placeExistingSpace sets geometry and selects space`() =
         runTest {
             val space = sampleSpace(id = "gs_unplaced", geometry = null)

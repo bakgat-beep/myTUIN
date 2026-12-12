@@ -31,6 +31,56 @@ data class Garden(
     val updatedAt: Long,
 )
 
+private const val MIN_LATITUDE = -90.0
+private const val MAX_LATITUDE = 90.0
+private const val MIN_LONGITUDE = -180.0
+private const val MAX_LONGITUDE = 180.0
+
+enum class GardenLocationStatus {
+    NONE,
+    COUNTRY_OR_REGION_ONLY,
+    INCOMPLETE_OR_INVALID_COORDINATES,
+    COMPLETE_COORDINATES,
+}
+
+data class GardenLocationCompleteness(
+    val status: GardenLocationStatus,
+    val hasValidCoordinates: Boolean,
+    val hasValidCountryOrRegion: Boolean,
+    val hasPartialOrInvalidCoordinates: Boolean,
+    val isSetupComplete: Boolean,
+)
+
+fun Garden.evaluateLocationCompleteness(): GardenLocationCompleteness {
+    val hasValidCoords =
+        isValidCoordinate(latitude, MIN_LATITUDE, MAX_LATITUDE) &&
+            isValidCoordinate(longitude, MIN_LONGITUDE, MAX_LONGITUDE)
+    val hasPartialOrInvalidCoords = (latitude != null || longitude != null) && !hasValidCoords
+    val hasCountryOrRegion = !countryCode.isNullOrBlank() || !region.isNullOrBlank()
+
+    val status =
+        when {
+            hasPartialOrInvalidCoords -> GardenLocationStatus.INCOMPLETE_OR_INVALID_COORDINATES
+            hasValidCoords -> GardenLocationStatus.COMPLETE_COORDINATES
+            hasCountryOrRegion -> GardenLocationStatus.COUNTRY_OR_REGION_ONLY
+            else -> GardenLocationStatus.NONE
+        }
+
+    return GardenLocationCompleteness(
+        status = status,
+        hasValidCoordinates = hasValidCoords,
+        hasValidCountryOrRegion = hasCountryOrRegion,
+        hasPartialOrInvalidCoordinates = hasPartialOrInvalidCoords,
+        isSetupComplete = hasValidCoords || (hasCountryOrRegion && !hasPartialOrInvalidCoords),
+    )
+}
+
+private fun isValidCoordinate(
+    value: Double?,
+    min: Double,
+    max: Double,
+): Boolean = value != null && value.isFinite() && value in min..max
+
 fun Garden?.resolvedZoneId(): ZoneId {
     val raw = this?.timezone?.trim()?.takeIf { it.isNotEmpty() } ?: return ZoneOffset.UTC
     return runCatching { ZoneId.of(raw) }.getOrDefault(ZoneOffset.UTC)

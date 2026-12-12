@@ -43,6 +43,20 @@ data class ReminderPlan(
     val updatedNotifiedSignatures: Set<String>,
 )
 
+sealed interface ReminderPostResult {
+    data class Posted(
+        val deliveredCount: Int,
+    ) : ReminderPostResult
+
+    data object SkippedPermissionDenied : ReminderPostResult
+
+    data object SkippedNoCandidates : ReminderPostResult
+
+    data class Failed(
+        val reason: String? = null,
+    ) : ReminderPostResult
+}
+
 enum class ReminderRunOutcome {
     DELIVERED,
     SKIPPED_DISABLED,
@@ -51,6 +65,7 @@ enum class ReminderRunOutcome {
     SKIPPED_COOLDOWN,
     SKIPPED_NO_PERMISSION,
     SKIPPED_NO_CANDIDATES,
+    FAILED,
 }
 
 data class ReminderRunResult(

@@ -173,20 +173,20 @@ names itself. Diagnose by:
 
 ## 7. Known exceptions
 
-### Resolved MapLibre POC demo-tile exception
+### Transitive MapLibre SDK manifest permissions
 
-The Phase 0 `MapLibrePoc` and provisional `DEC-050` demo-tile URL
-(`https://demotiles.maplibre.org/style.json`) have been removed and
-superseded by `DEC-052`. The Garden map now uses inline
-`MapLibreStyleConstants.LOCAL_STYLE_JSON` with zero network dependencies,
-and `app/src/debug/AndroidManifest.xml` has been removed. No offline map
-exception remains.
+`app/src/main/AndroidManifest.xml` declares only `POST_NOTIFICATIONS`. However, inspection of the merged manifest (`app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml`) confirms that `org.maplibre.gl:android-sdk:11.8.7` transitively merges the following permissions:
+
+- `android.permission.INTERNET`
+- `android.permission.ACCESS_WIFI_STATE`
+- `android.permission.ACCESS_COARSE_LOCATION`
+- `android.permission.ACCESS_FINE_LOCATION`
+
+The Garden map (`GardenShapesCanvas.kt`, `GardenMapStyle.kt`) renders exclusively against inline `MapLibreStyleConstants.LOCAL_STYLE_JSON` and client-side GeoJSON sources, making zero tile or style network requests. Do not strip these transitive permissions with `tools:node="remove"` without verifying on a real device/emulator that MapLibre's native initialization does not throw a `SecurityException` or crash when they are absent.
 
 ### Release build APK inspection
 
-Phase 1 in `tools/Verify-Offline.ps1` inspects the source manifests. When
-a production release signing config exists, Phase 1 can be strengthened
-to also inspect the built release APK via `aapt2 dump permissions`.
+Phase 1 in `tools/Verify-Offline.ps1` inspects the source manifest and, when present, the merged manifest. When a production release signing config exists, Phase 1 should also inspect the built release APK via `aapt2 dump permissions`.
 
 ---
 

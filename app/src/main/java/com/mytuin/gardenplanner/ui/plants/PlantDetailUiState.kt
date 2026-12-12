@@ -48,6 +48,7 @@ data class PlantSourceUi(
     val publicationDate: KnownDate? = null,
     val geographicScope: GeographicScope? = null,
     val notes: String? = null,
+    val linkNotes: String? = null,
 )
 
 data class SeasonalWindowUi(
@@ -112,6 +113,7 @@ data class PlantDetailUiState(
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
     val isSavingCultivar: Boolean = false,
     val cultivarSaveError: String? = null,
+    val cultivarSaveErrorRes: Int? = null,
     val loadError: Boolean = false,
     val activeGardenId: String? = null,
 )

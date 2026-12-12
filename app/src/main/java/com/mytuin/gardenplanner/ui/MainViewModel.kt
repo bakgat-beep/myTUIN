@@ -26,6 +26,15 @@ class MainViewModel
                     initialValue = ThemeMode.DEFAULT,
                 )
 
+        val languageCode: StateFlow<String?> =
+            displayPreferencesRepository.preferences
+                .map { it.languageCode as String? }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                    initialValue = null,
+                )
+
         private companion object {
             const val STOP_TIMEOUT_MS = 5_000L
         }

@@ -277,4 +277,111 @@ class BedCapacityCalculatorTest {
         assertEquals(0, fit.maxInEmptyBed)
         assertNull(fit.gridLayout)
     }
+
+    @Test
+    fun `resolveSpacingSpec uses range midpoint instead of silently biasing to min`() {
+        val pepper = plant("p_pepper", "Pepper")
+        val rangeOnly =
+            PlantNumericFact(
+                plantId = "p_pepper",
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = 30.0,
+                maxValue = 50.0,
+                typicalValue = null,
+                unit = QuantityUnit.CENTIMETRE,
+                notes = null,
+            )
+
+        val spec = BedCapacityCalculator.resolveSpacingSpec(plant = pepper, numericFacts = listOf(rangeOnly))
+        assertEquals(40.0, spec.spacingCm, 1e-4)
+        assertTrue(spec.isEstimatedFallback)
+        assertEquals(SpacingResolutionSource.RANGE_MIDPOINT, spec.resolutionSource)
+    }
+
+    @Test
+    fun `resolveSpacingSpec uses conservative max when only max is available`() {
+        val cabbage = plant("p_cabbage", "Cabbage")
+        val maxOnly =
+            PlantNumericFact(
+                plantId = "p_cabbage",
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = null,
+                maxValue = 55.0,
+                typicalValue = null,
+                unit = QuantityUnit.CENTIMETRE,
+                notes = null,
+            )
+
+        val spec = BedCapacityCalculator.resolveSpacingSpec(plant = cabbage, numericFacts = listOf(maxOnly))
+        assertEquals(55.0, spec.spacingCm, 1e-4)
+        assertTrue(spec.isEstimatedFallback)
+        assertEquals(SpacingResolutionSource.CONSERVATIVE_MAX, spec.resolutionSource)
+    }
+
+    @Test
+    fun `resolveSpacingSpec prefers wider matureWidth over min-only lower bound and falls back safely`() {
+        val bushBean = plant("p_bean", "Bush Bean")
+        val minOnly =
+            PlantNumericFact(
+                plantId = "p_bean",
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = 15.0,
+                maxValue = null,
+                typicalValue = null,
+                unit = QuantityUnit.CENTIMETRE,
+                notes = null,
+            )
+        val matureWidth =
+            PlantNumericFact(
+                plantId = "p_bean",
+                factKind = PlantNumericFactKind.MATURE_WIDTH,
+                minValue = null,
+                maxValue = null,
+                typicalValue = 30.0,
+                unit = QuantityUnit.CENTIMETRE,
+                notes = null,
+            )
+
+        val withWidth = BedCapacityCalculator.resolveSpacingSpec(plant = bushBean, numericFacts = listOf(minOnly, matureWidth))
+        assertEquals(30.0, withWidth.spacingCm, 1e-4)
+        assertTrue(withWidth.isEstimatedFallback)
+        assertEquals(SpacingResolutionSource.MATURE_WIDTH, withWidth.resolutionSource)
+
+        val minOnlySpec = BedCapacityCalculator.resolveSpacingSpec(plant = bushBean, numericFacts = listOf(minOnly))
+        assertEquals(15.0, minOnlySpec.spacingCm, 1e-4)
+        assertTrue(minOnlySpec.isEstimatedFallback)
+        assertEquals(SpacingResolutionSource.LOWER_BOUND_FALLBACK, minOnlySpec.resolutionSource)
+
+        val noFactsSpec = BedCapacityCalculator.resolveSpacingSpec(plant = bushBean, numericFacts = emptyList())
+        assertEquals(BedCapacityCalculator.DEFAULT_SPACING_CM, noFactsSpec.spacingCm, 1e-4)
+        assertTrue(noFactsSpec.isEstimatedFallback)
+        assertEquals(SpacingResolutionSource.DEFAULT_FALLBACK, noFactsSpec.resolutionSource)
+    }
+
+    @Test
+    fun `resolvePrimaryFactCentimetres converts units and averages min-max when typical absent`() {
+        val metresRange =
+            PlantNumericFact(
+                plantId = "p_shrub",
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = 0.6,
+                maxValue = 1.0,
+                typicalValue = null,
+                unit = QuantityUnit.METRE,
+                notes = null,
+            )
+        val inchesTypical =
+            PlantNumericFact(
+                plantId = "p_herb",
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = 8.0,
+                maxValue = 16.0,
+                typicalValue = 10.0,
+                unit = QuantityUnit.INCHES,
+                notes = null,
+            )
+
+        assertEquals(80.0, BedCapacityCalculator.resolvePrimaryFactCentimetres(metresRange) ?: 0.0, 1e-4)
+        assertEquals(25.4, BedCapacityCalculator.resolvePrimaryFactCentimetres(inchesTypical) ?: 0.0, 1e-2)
+    }
 }

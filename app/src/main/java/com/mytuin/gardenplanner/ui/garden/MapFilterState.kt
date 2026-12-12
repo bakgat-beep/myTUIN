@@ -13,6 +13,36 @@ enum class MapThematicOverlay {
     EXPERIMENTS,
 }
 
+enum class MapSeasonFilter {
+    ANY,
+    ACTIVE_THIS_MONTH,
+    UPCOMING,
+}
+
+enum class MapSeasonMatch {
+    NONE,
+    ACTIVE,
+    UPCOMING,
+}
+
+data class MapFilterOption(
+    val id: String,
+    val label: String,
+)
+
+data class MapFilterOptions(
+    val plants: List<MapFilterOption> = emptyList(),
+    val families: List<String> = emptyList(),
+    val cultivars: List<MapFilterOption> = emptyList(),
+)
+
+data class SpacePlantFilterTag(
+    val plantId: String?,
+    val family: String?,
+    val cultivarId: String?,
+    val seasonMatch: MapSeasonMatch = MapSeasonMatch.NONE,
+)
+
 /**
  * View-only filter and thematic overlay state for the Garden map.
  */
@@ -28,7 +58,18 @@ data class MapFilterState(
     val showHistoricalPlants: Boolean = false,
     val activeOverlay: MapThematicOverlay = MapThematicOverlay.NONE,
     val selectedAreaId: String? = null,
+    val selectedPlantId: String? = null,
+    val selectedPlantFamily: String? = null,
+    val selectedCultivarId: String? = null,
+    val seasonFilter: MapSeasonFilter = MapSeasonFilter.ANY,
 ) {
+    val hasPlantContentFilter: Boolean
+        get() =
+            selectedPlantId != null ||
+                selectedPlantFamily != null ||
+                selectedCultivarId != null ||
+                seasonFilter != MapSeasonFilter.ANY
+
     val isDefault: Boolean
         get() =
             showAreas &&
@@ -40,6 +81,7 @@ data class MapFilterState(
                 !showHistoricalPlants &&
                 activeOverlay == MapThematicOverlay.NONE &&
                 selectedAreaId == null &&
+                !hasPlantContentFilter &&
                 hiddenGrowingSpaceTypes.isEmpty() &&
                 hiddenInfrastructureTypes.isEmpty()
 
@@ -52,8 +94,9 @@ data class MapFilterState(
 
     fun isShapeVisible(shape: MapShape): Boolean {
         if (!isKindVisible(shape.kind)) return false
-        val areaFilter = selectedAreaId ?: return true
-        return matchesSelectedArea(shape, areaFilter)
+        if (selectedAreaId != null && !matchesSelectedArea(shape, selectedAreaId)) return false
+        if (hasPlantContentFilter && !matchesPlantContentFilter(shape.kind)) return false
+        return true
     }
 
     private fun isKindVisible(kind: MapShapeKind): Boolean =
@@ -80,4 +123,34 @@ data class MapFilterState(
             is MapShapeKind.SpatialObject -> kind.areaId == areaFilter
             is MapShapeKind.Plant -> kind.areaId == areaFilter
         }
+
+    private fun matchesPlantContentFilter(kind: MapShapeKind): Boolean =
+        when (kind) {
+            is MapShapeKind.Plant ->
+                matchesTag(
+                    SpacePlantFilterTag(
+                        plantId = kind.plantId,
+                        family = kind.plantFamily,
+                        cultivarId = kind.cultivarId,
+                        seasonMatch = kind.seasonMatch,
+                    ),
+                )
+            is MapShapeKind.GrowingSpace -> kind.containedPlantTags.any(::matchesTag)
+            is MapShapeKind.Area -> kind.containedPlantTags.any(::matchesTag)
+            is MapShapeKind.SpatialObject -> false
+        }
+
+    private fun matchesTag(tag: SpacePlantFilterTag): Boolean {
+        val matchesPlant = selectedPlantId == null || tag.plantId == selectedPlantId
+        val matchesFamily =
+            selectedPlantFamily == null || tag.family.equals(selectedPlantFamily, ignoreCase = true)
+        val matchesCultivar = selectedCultivarId == null || tag.cultivarId == selectedCultivarId
+        val matchesSeason =
+            when (seasonFilter) {
+                MapSeasonFilter.ANY -> true
+                MapSeasonFilter.ACTIVE_THIS_MONTH -> tag.seasonMatch == MapSeasonMatch.ACTIVE
+                MapSeasonFilter.UPCOMING -> tag.seasonMatch == MapSeasonMatch.UPCOMING
+            }
+        return matchesPlant && matchesFamily && matchesCultivar && matchesSeason
+    }
 }

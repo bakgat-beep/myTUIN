@@ -43,6 +43,21 @@ interface ObservationDao {
 
     @Query(
         """
+    SELECT o.* FROM observation o
+    INNER JOIN activity a ON a.id = o.activity_id
+    WHERE o.garden_id = :gardenId
+      AND (a.status IS NULL OR a.status != 'archived')
+    ORDER BY o.observed_at DESC, o.id DESC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentActiveForGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<ObservationEntity>>
+
+    @Query(
+        """
     SELECT * FROM observation
     WHERE garden_id = :gardenId
     ORDER BY observed_at DESC

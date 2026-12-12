@@ -42,6 +42,7 @@ fun MapLayersSheet(
     callbacks: MapLayersCallbacks,
     modifier: Modifier = Modifier,
     areas: List<Area> = emptyList(),
+    filterOptions: MapFilterOptions = MapFilterOptions(),
 ) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
@@ -70,6 +71,11 @@ fun MapLayersSheet(
                     onSelectArea = callbacks.onSelectAreaFilter,
                 )
             }
+            PlantContentFiltersSection(
+                filterState = filterState,
+                options = filterOptions,
+                callbacks = callbacks,
+            )
             LayersSection(filterState = filterState, callbacks = callbacks)
             if (filterState.showPlants) {
                 PlantLifecycleSection(filterState = filterState, callbacks = callbacks)
@@ -95,6 +101,10 @@ data class MapLayersCallbacks(
     val onShowHistoricalPlantsChange: (Boolean) -> Unit = {},
     val onSelectOverlay: (MapThematicOverlay) -> Unit = {},
     val onSelectAreaFilter: (String?) -> Unit = {},
+    val onSelectPlantFilter: (String?) -> Unit = {},
+    val onSelectPlantFamilyFilter: (String?) -> Unit = {},
+    val onSelectCultivarFilter: (String?) -> Unit = {},
+    val onSelectSeasonFilter: (MapSeasonFilter) -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -125,6 +135,111 @@ private fun AreasFilterSection(
                 onClick = { onSelectArea(if (selected) null else area.id) },
                 label = { Text(area.name) },
                 modifier = Modifier.testTag("map_area_filter_${area.id}"),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlantContentFiltersSection(
+    filterState: MapFilterState,
+    options: MapFilterOptions,
+    callbacks: MapLayersCallbacks,
+) {
+    SeasonFilterRow(selected = filterState.seasonFilter, onSelect = callbacks.onSelectSeasonFilter)
+    if (options.plants.isNotEmpty()) {
+        OptionFilterRow(
+            headerRes = R.string.map_layers_plant_filter_header,
+            allTag = "map_plant_filter_all",
+            tagPrefix = "map_plant_filter_",
+            options = options.plants,
+            selectedId = filterState.selectedPlantId,
+            onSelect = callbacks.onSelectPlantFilter,
+        )
+    }
+    if (options.families.isNotEmpty()) {
+        val familyOptions = options.families.map { MapFilterOption(id = it, label = it) }
+        OptionFilterRow(
+            headerRes = R.string.map_layers_family_filter_header,
+            allTag = "map_family_filter_all",
+            tagPrefix = "map_family_filter_",
+            options = familyOptions,
+            selectedId = filterState.selectedPlantFamily,
+            onSelect = callbacks.onSelectPlantFamilyFilter,
+        )
+    }
+    if (options.cultivars.isNotEmpty()) {
+        OptionFilterRow(
+            headerRes = R.string.map_layers_cultivar_filter_header,
+            allTag = "map_cultivar_filter_all",
+            tagPrefix = "map_cultivar_filter_",
+            options = options.cultivars,
+            selectedId = filterState.selectedCultivarId,
+            onSelect = callbacks.onSelectCultivarFilter,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeasonFilterRow(
+    selected: MapSeasonFilter,
+    onSelect: (MapSeasonFilter) -> Unit,
+) {
+    Text(text = stringResource(R.string.map_layers_season_filter_header), style = MaterialTheme.typography.titleMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        MapSeasonFilter.entries.forEach { season ->
+            FilterChip(
+                selected = selected == season,
+                onClick = { onSelect(season) },
+                label = { Text(stringResource(seasonFilterLabelRes(season))) },
+                modifier = Modifier.testTag("map_season_filter_${season.name.lowercase()}"),
+            )
+        }
+    }
+}
+
+@StringRes
+internal fun seasonFilterLabelRes(filter: MapSeasonFilter): Int =
+    when (filter) {
+        MapSeasonFilter.ANY -> R.string.map_season_filter_any
+        MapSeasonFilter.ACTIVE_THIS_MONTH -> R.string.map_season_filter_active
+        MapSeasonFilter.UPCOMING -> R.string.map_season_filter_upcoming
+    }
+
+@Suppress("LongParameterList")
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionFilterRow(
+    @StringRes headerRes: Int,
+    allTag: String,
+    tagPrefix: String,
+    options: List<MapFilterOption>,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+) {
+    Text(text = stringResource(headerRes), style = MaterialTheme.typography.titleMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        FilterChip(
+            selected = selectedId == null,
+            onClick = { onSelect(null) },
+            label = { Text(stringResource(R.string.map_filter_any)) },
+            modifier = Modifier.testTag(allTag),
+        )
+        options.forEach { option ->
+            val isSelected = selectedId == option.id
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelect(if (isSelected) null else option.id) },
+                label = { Text(option.label) },
+                modifier = Modifier.testTag("$tagPrefix${option.id}"),
             )
         }
     }

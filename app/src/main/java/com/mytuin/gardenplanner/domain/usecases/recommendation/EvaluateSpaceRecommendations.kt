@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.recommendation
 
+import com.mytuin.gardenplanner.domain.garden.BedCapacityCalculator
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
@@ -59,7 +60,6 @@ import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
-import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
@@ -259,8 +259,8 @@ class EvaluateSpaceRecommendations
                     numericFactsByPlant
                         .mapNotNull { (plantId, facts) ->
                             val fact = facts.firstOrNull { it.factKind == PlantNumericFactKind.SPACING } ?: return@mapNotNull null
-                            val raw = fact.typicalValue ?: fact.minValue ?: return@mapNotNull null
-                            plantId to toCentimetres(raw, fact.unit)
+                            val resolvedCm = BedCapacityCalculator.resolvePrimaryFactCentimetres(fact) ?: return@mapNotNull null
+                            plantId to resolvedCm
                         }.toMap()
 
                 val cultivarsByPlant = cultivarsDeferred.await()
@@ -332,15 +332,12 @@ class EvaluateSpaceRecommendations
                     }
                 val activitiesDeferred = async { activityRepository.observeActivitiesInGarden(gardenId).first() }
                 val experimentsDeferred = async { experimentRepository.observeExperimentsInGarden(gardenId).first() }
+                val experimentLinksDeferred = async { experimentRepository.observeLinksInGarden(gardenId).first() }
                 val recommendationsDeferred = async { recommendationRepository.observeRecommendationsInGarden(gardenId).first() }
                 val decisionsDeferred = async { userDecisionRepository.observeUserDecisionsInGarden(gardenId).first() }
                 val displayPrefsDeferred = async { displayPreferencesRepository.preferences.first() }
                 val experiments = experimentsDeferred.await()
-                val links =
-                    experiments
-                        .map { exp -> async { exp.id to experimentRepository.observeLinksForExperiment(exp.id).first() } }
-                        .awaitAll()
-                        .toMap()
+                val links = experimentLinksDeferred.await().groupBy { it.experimentId }
 
                 SharedGardenContext(
                     plantInstances = instancesDeferred.await(),
@@ -360,17 +357,6 @@ class EvaluateSpaceRecommendations
                     userDecisions = decisionsDeferred.await(),
                     includeExperimentalRules = displayPrefsDeferred.await().includeExperimentalRules,
                 )
-            }
-
-        private fun toCentimetres(
-            value: Double,
-            unit: QuantityUnit?,
-        ): Double =
-            when (unit) {
-                QuantityUnit.METRE -> value * CM_PER_METRE
-                QuantityUnit.MILLIMETRES -> value / MM_PER_CM
-                QuantityUnit.INCHES -> value * CM_PER_INCH
-                else -> value
             }
 
         private fun statusRank(status: RecommendationStatus): Int =
@@ -481,9 +467,6 @@ class EvaluateSpaceRecommendations
         )
 
         private companion object {
-            const val CM_PER_METRE = 100.0
-            const val CM_PER_INCH = 2.54
-            const val MM_PER_CM = 10.0
             const val RANK_MARGINAL = 3
             const val RANK_INSUFFICIENT = 4
             const val RANK_NOT_REC = 5

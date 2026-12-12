@@ -149,6 +149,8 @@ if (-not $SkipStructural) {
 
     $mainManifest = Join-Path $PSScriptRoot '..\app\src\main\AndroidManifest.xml'
     $debugManifest = Join-Path $PSScriptRoot '..\app\src\debug\AndroidManifest.xml'
+    $mergedReleaseManifest = Join-Path $PSScriptRoot '..\app\build\intermediates\merged_manifest\release\processReleaseManifest\AndroidManifest.xml'
+    $mergedDebugManifest = Join-Path $PSScriptRoot '..\app\build\intermediates\merged_manifest\debug\processDebugMainManifest\AndroidManifest.xml'
 
     if (-not (Test-Path $mainManifest)) {
         Write-Fail "main AndroidManifest.xml not found at $mainManifest"
@@ -156,24 +158,29 @@ if (-not $SkipStructural) {
     } else {
         $mainContent = Get-Content $mainManifest -Raw
         $mainHasInternet = $mainContent -match 'android\.permission\.INTERNET'
+        Write-Host "  Source manifest declares INTERNET permission: $(if ($mainHasInternet) { 'YES' } else { 'no' })"
 
-        Write-Host "  Release manifest declares INTERNET permission: $(if ($mainHasInternet) { 'YES' } else { 'no' })"
+        $mergedPath = if (Test-Path $mergedReleaseManifest) { $mergedReleaseManifest } elseif (Test-Path $mergedDebugManifest) { $mergedDebugManifest } else { $null }
+        $mergedHasInternet = $false
+        if ($null -ne $mergedPath) {
+            $mergedContent = Get-Content $mergedPath -Raw
+            $mergedHasInternet = $mergedContent -match 'android\.permission\.INTERNET'
+            Write-Host "  Merged manifest ($mergedPath) declares INTERNET permission: $(if ($mergedHasInternet) { 'YES' } else { 'no' })"
+        } else {
+            Write-Host '  Note: no merged manifest found; run :app:processReleaseManifest to inspect transitive dependency permissions.' -ForegroundColor Yellow
+        }
 
-        if ($mainHasInternet) {
-            Write-Fail 'Release manifest must not declare the INTERNET permission.'
-            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 for diagnosis.' -ForegroundColor Yellow
+        if ($mainHasInternet -or $mergedHasInternet) {
+            Write-Fail 'Manifest declares the INTERNET permission (source or transitively merged).'
+            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 and §7 for diagnosis (including MapLibre SDK transitive permissions).' -ForegroundColor Yellow
             $structuralResult = $false
         } else {
             if (Test-Path $debugManifest) {
                 $debugContent = Get-Content $debugManifest -Raw
                 $debugHasInternet = $debugContent -match 'android\.permission\.INTERNET'
                 Write-Host "  Debug manifest declares INTERNET permission: $(if ($debugHasInternet) { 'yes' } else { 'NO' })"
-                if (-not $debugHasInternet) {
-                    Write-Host '  Note: debug manifest no longer declares INTERNET.' -ForegroundColor Yellow
-                    Write-Host '  If the MapLibre proof of concept has been removed, this is expected.' -ForegroundColor Yellow
-                }
             }
-            Write-Pass 'Release manifest has no INTERNET permission.'
+            Write-Pass 'Checked manifest(s) have no INTERNET permission.'
             $structuralResult = $true
         }
     }

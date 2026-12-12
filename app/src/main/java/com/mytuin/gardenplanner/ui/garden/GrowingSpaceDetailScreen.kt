@@ -244,6 +244,7 @@ fun GrowingSpaceDetailContent(
     onShowMoreTimeline: () -> Unit = {},
     onFeedbackMessage: (String) -> Unit = {},
     onProblemClick: (String) -> Unit = {},
+    problemsSection: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -270,6 +271,7 @@ fun GrowingSpaceDetailContent(
                 onShowMoreTimeline = onShowMoreTimeline,
                 onFeedbackMessage = onFeedbackMessage,
                 onProblemClick = onProblemClick,
+                problemsSection = problemsSection,
                 modifier = modifier,
             )
     }
@@ -295,6 +297,7 @@ private fun LoadedGrowingSpaceDetail(
     onShowMoreTimeline: () -> Unit,
     onFeedbackMessage: (String) -> Unit,
     onProblemClick: (String) -> Unit,
+    problemsSection: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
@@ -344,6 +347,7 @@ private fun LoadedGrowingSpaceDetail(
             onShowMoreTimeline = onShowMoreTimeline,
             onFeedbackMessage = onFeedbackMessage,
             onProblemClick = onProblemClick,
+            problemsSection = problemsSection,
         )
         DetailActions(space = space, onEdit = onEdit, onRequestArchive = { showArchiveConfirm = true }, onRestore = onRestore)
     }
@@ -359,15 +363,20 @@ private fun SpaceSecondaryDetailSections(
     onShowMoreTimeline: () -> Unit,
     onFeedbackMessage: (String) -> Unit,
     onProblemClick: (String) -> Unit,
+    problemsSection: (@Composable () -> Unit)?,
 ) {
-    ProblemListSection(
-        gardenId = space.gardenId,
-        growingSpaceId = space.id,
-        plantInstanceId = null,
-        emptyText = stringResource(R.string.problems_empty_space),
-        onFeedbackMessage = onFeedbackMessage,
-        onProblemClick = onProblemClick,
-    )
+    if (problemsSection != null) {
+        problemsSection()
+    } else {
+        ProblemListSection(
+            gardenId = space.gardenId,
+            growingSpaceId = space.id,
+            plantInstanceId = null,
+            emptyText = stringResource(R.string.problems_empty_space),
+            onFeedbackMessage = onFeedbackMessage,
+            onProblemClick = onProblemClick,
+        )
+    }
     DimensionsSection(
         space = space,
         computedDimensions = uiState.bedCapacity?.dimensions,

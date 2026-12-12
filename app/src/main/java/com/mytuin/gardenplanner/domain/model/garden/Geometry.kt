@@ -20,8 +20,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.GeometryType
  * vertices plus the closing repeat. Below this the ring cannot
  * describe an area.
  */
-private const val MINIMUM_POLYGON_RING_SIZE = 4
-
 sealed interface Geometry {
     val geometryType: GeometryType
 
@@ -37,9 +35,7 @@ sealed interface Geometry {
         override val geometryType: GeometryType = GeometryType.LINE
 
         init {
-            require(vertices.size >= 2) {
-                "LineString requires at least 2 vertices; got ${vertices.size}"
-            }
+            GeometryValidator.validateLineString(vertices)
         }
     }
 
@@ -49,12 +45,7 @@ sealed interface Geometry {
         override val geometryType: GeometryType = GeometryType.POLYGON
 
         init {
-            require(ring.size >= MINIMUM_POLYGON_RING_SIZE) {
-                "Polygon ring requires at least 4 coordinates (closed); got ${ring.size}"
-            }
-            require(ring.first() == ring.last()) {
-                "Polygon ring must be closed: first coordinate must equal last"
-            }
+            GeometryValidator.validatePolygonRing(ring)
         }
     }
 }

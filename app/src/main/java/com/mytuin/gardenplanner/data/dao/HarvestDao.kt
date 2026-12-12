@@ -38,6 +38,21 @@ interface HarvestDao {
 
     @Query(
         """
+    SELECT h.* FROM harvest h
+    INNER JOIN activity a ON a.id = h.activity_id
+    WHERE h.garden_id = :gardenId
+      AND (a.status IS NULL OR a.status != 'archived')
+    ORDER BY h.created_at DESC, h.id DESC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentActiveForGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<HarvestEntity>>
+
+    @Query(
+        """
     SELECT * FROM harvest
     WHERE garden_id = :gardenId
     ORDER BY date_epoch_day DESC

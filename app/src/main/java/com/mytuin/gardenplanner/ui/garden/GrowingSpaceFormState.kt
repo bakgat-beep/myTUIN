@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
-import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.model.garden.GeometryValidator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
@@ -84,7 +84,7 @@ class GrowingSpaceFormState(
             0 -> true
             RECT_FIELD_COUNT -> {
                 val rect = rectValues() ?: return false
-                rect.x1 != rect.x2 && rect.y1 != rect.y2
+                GeometryValidator.isValidPolygonRing(rect.toClosedRing())
             }
             else -> false
         }
@@ -92,18 +92,20 @@ class GrowingSpaceFormState(
     private fun computeGeometryEdit(): GeometryEdit {
         if (rectFieldCount() == 0) return GeometryEdit.Unchanged
         val rect = rectValues() ?: return GeometryEdit.Unchanged
-        return GeometryEdit.Replace(
-            Geometry.Polygon(
-                listOf(
-                    Coordinate(rect.x1, rect.y1),
-                    Coordinate(rect.x2, rect.y1),
-                    Coordinate(rect.x2, rect.y2),
-                    Coordinate(rect.x1, rect.y2),
-                    Coordinate(rect.x1, rect.y1),
-                ),
-            ),
-        )
+        return GeometryValidator
+            .tryPolygon(rect.toClosedRing())
+            ?.let { GeometryEdit.Replace(it) }
+            ?: GeometryEdit.Unchanged
     }
+
+    private fun RectValues.toClosedRing(): List<Coordinate> =
+        listOf(
+            Coordinate(x1, y1),
+            Coordinate(x2, y1),
+            Coordinate(x2, y2),
+            Coordinate(x1, y2),
+            Coordinate(x1, y1),
+        )
 
     private fun rectFieldCount(): Int = listOf(rectX1, rectY1, rectX2, rectY2).count { it.isNotBlank() }
 

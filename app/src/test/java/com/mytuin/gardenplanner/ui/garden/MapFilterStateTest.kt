@@ -141,4 +141,96 @@ class MapFilterStateTest {
         assertTrue(state.isShapeVisible(plantInArea))
         assertFalse(state.isShapeVisible(plantOutside))
     }
+
+    @Test
+    fun `isDefault and hasPlantContentFilter reflect composable plant filters`() {
+        assertFalse(MapFilterState().hasPlantContentFilter)
+        assertTrue(MapFilterState(selectedPlantId = "p1").hasPlantContentFilter)
+        assertFalse(MapFilterState(selectedPlantId = "p1").isDefault)
+        assertTrue(MapFilterState(selectedPlantFamily = "Solanaceae").hasPlantContentFilter)
+        assertFalse(MapFilterState(selectedPlantFamily = "Solanaceae").isDefault)
+        assertTrue(MapFilterState(selectedCultivarId = "cv1").hasPlantContentFilter)
+        assertFalse(MapFilterState(selectedCultivarId = "cv1").isDefault)
+        assertTrue(MapFilterState(seasonFilter = MapSeasonFilter.ACTIVE_THIS_MONTH).hasPlantContentFilter)
+        assertFalse(MapFilterState(seasonFilter = MapSeasonFilter.ACTIVE_THIS_MONTH).isDefault)
+    }
+
+    @Test
+    fun `composable filters apply AND semantics on plants, growing spaces, and areas`() {
+        val tomatoTag =
+            SpacePlantFilterTag(
+                plantId = "p_tom",
+                family = "Solanaceae",
+                cultivarId = "cv_roma",
+                seasonMatch = MapSeasonMatch.ACTIVE,
+            )
+        val basilTag =
+            SpacePlantFilterTag(
+                plantId = "p_basil",
+                family = "Lamiaceae",
+                cultivarId = "cv_sweet",
+                seasonMatch = MapSeasonMatch.UPCOMING,
+            )
+        val spaceTomato =
+            MapShape(
+                "gs_tom",
+                MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, containedPlantTags = listOf(tomatoTag)),
+                Geometry.Point(Coordinate(0.0, 0.0)),
+            )
+        val spaceBasil =
+            MapShape(
+                "gs_basil",
+                MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, containedPlantTags = listOf(basilTag)),
+                Geometry.Point(Coordinate(0.0, 0.0)),
+            )
+        val areaTomato =
+            MapShape(
+                "a_tom",
+                MapShapeKind.Area(name = "Veg", containedPlantTags = listOf(tomatoTag)),
+                Geometry.Point(Coordinate(0.0, 0.0)),
+            )
+        val plantTomato =
+            MapShape(
+                "pi_tom",
+                MapShapeKind.Plant(
+                    plantName = "Tomato",
+                    isPlanned = false,
+                    plantId = "p_tom",
+                    plantFamily = "Solanaceae",
+                    cultivarId = "cv_roma",
+                    seasonMatch = MapSeasonMatch.ACTIVE,
+                ),
+                Geometry.Point(Coordinate(0.0, 0.0)),
+            )
+
+        val exactMatch =
+            MapFilterState(
+                selectedPlantId = "p_tom",
+                selectedPlantFamily = "solanaceae",
+                selectedCultivarId = "cv_roma",
+                seasonFilter = MapSeasonFilter.ACTIVE_THIS_MONTH,
+            )
+        assertTrue(exactMatch.isShapeVisible(spaceTomato))
+        assertFalse(exactMatch.isShapeVisible(spaceBasil))
+        assertTrue(exactMatch.isShapeVisible(areaTomato))
+        assertTrue(exactMatch.isShapeVisible(plantTomato))
+
+        val mismatchSeason = exactMatch.copy(seasonFilter = MapSeasonFilter.UPCOMING)
+        assertFalse(mismatchSeason.isShapeVisible(spaceTomato))
+        assertFalse(mismatchSeason.isShapeVisible(areaTomato))
+        assertFalse(mismatchSeason.isShapeVisible(plantTomato))
+
+        val mismatchCrossTag =
+            MapFilterState(
+                selectedPlantId = "p_tom",
+                selectedCultivarId = "cv_sweet",
+            )
+        val mixedSpace =
+            MapShape(
+                "gs_mix",
+                MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, containedPlantTags = listOf(tomatoTag, basilTag)),
+                Geometry.Point(Coordinate(0.0, 0.0)),
+            )
+        assertFalse(mismatchCrossTag.isShapeVisible(mixedSpace))
+    }
 }

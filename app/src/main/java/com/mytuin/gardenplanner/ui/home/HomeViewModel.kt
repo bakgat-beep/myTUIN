@@ -14,6 +14,7 @@ import com.mytuin.gardenplanner.domain.model.garden.InboxItem
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.Plan
+import com.mytuin.gardenplanner.domain.model.garden.evaluateLocationCompleteness
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
@@ -129,10 +130,10 @@ class HomeViewModel
 
             val historySignals =
                 combine(
-                    activityRepository.observeActivitiesInGarden(garden.id),
-                    observationRepository.observeObservationsInGarden(garden.id),
-                    measurementRepository.observeMeasurementsInGarden(garden.id),
-                    harvestRepository.observeHarvestsInGarden(garden.id),
+                    activityRepository.observeRecentActivitiesInGarden(garden.id, FEED_LIMIT),
+                    observationRepository.observeRecentObservationsInGarden(garden.id, FEED_LIMIT),
+                    measurementRepository.observeRecentMeasurementsInGarden(garden.id, SOIL_CHECK_LIMIT),
+                    harvestRepository.observeRecentHarvestsInGarden(garden.id, FEED_LIMIT),
                 ) { activities, observations, measurements, harvests ->
                     DashboardHistory(activities, observations, measurements, harvests)
                 }
@@ -167,7 +168,7 @@ class HomeViewModel
             val activeSpaces = base.spaces.filter { it.status == RecordStatus.ACTIVE }
             val activePlants = base.plants.filter { it.status == RecordStatus.ACTIVE }
             val hasSoilOrSiteData = history.observations.isNotEmpty() || history.measurements.isNotEmpty()
-            val hasLocation = !garden.countryCode.isNullOrBlank() || garden.latitude != null
+            val hasLocation = garden.evaluateLocationCompleteness().isSetupComplete
             val setupSteps = buildSetupSteps(hasLocation, activeSpaces.isNotEmpty(), hasSoilOrSiteData, activePlants.isNotEmpty())
 
             val priorityInbox =
@@ -267,7 +268,7 @@ class HomeViewModel
                 }
             return (activityItems + obsItems + harvestItems)
                 .distinctBy { it.id }
-                .sortedByDescending { it.timestampMillis }
+                .sortedWith(compareByDescending<HomeFeedItem> { it.timestampMillis }.thenBy { it.id })
                 .take(FEED_LIMIT)
         }
 
@@ -298,6 +299,7 @@ class HomeViewModel
             const val TAG = "HomeViewModel"
             const val STOP_TIMEOUT_MS = 5_000L
             const val PREVIEW_LIMIT = 3
+            const val SOIL_CHECK_LIMIT = 1
             const val FEED_LIMIT = 5
             const val WEIGHT_CRITICAL = 4
             const val WEIGHT_HIGH = 3

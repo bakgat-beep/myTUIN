@@ -15,6 +15,7 @@ data class GardenPreferencesUiState(
     val garden: Garden? = null,
     val themeMode: ThemeMode = ThemeMode.DEFAULT,
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    val languageCode: String = DisplayPreferences.DEFAULT_LANGUAGE_CODE,
     val includeExperimentalRules: Boolean = true,
     val remindersEnabled: Boolean = false,
     val reminderFrequency: ReminderFrequency = ReminderFrequency.DEFAULT,
@@ -30,4 +31,5 @@ data class GardenPreferencesUiState(
     val statusMessageRes: Int? = null,
     val statusMessageArg: Int? = null,
     val errorMessage: String? = null,
+    val errorMessageRes: Int? = null,
 )

@@ -15,13 +15,17 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.evaluateLocationCompleteness
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
+import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
 import com.mytuin.gardenplanner.domain.time.Clock
@@ -75,6 +79,7 @@ class GardenMapViewModel
         private val observeAreasInGarden: ObserveAreasInGarden,
         private val observePlantInstancesInGarden: ObservePlantInstancesInGarden,
         private val observePlants: ObservePlants,
+        private val plantRepository: PlantRepository,
         private val measurementRepository: MeasurementRepository,
         private val observationRepository: ObservationRepository,
         private val soilRecordRepository: SoilRecordRepository,
@@ -162,7 +167,14 @@ class GardenMapViewModel
                 )
 
         fun switchGarden(gardenId: String) {
-            _filterState.update { it.copy(selectedAreaId = null) }
+            _filterState.update {
+                it.copy(
+                    selectedAreaId = null,
+                    selectedPlantId = null,
+                    selectedPlantFamily = null,
+                    selectedCultivarId = null,
+                )
+            }
             viewModelScope.launch {
                 setActiveGarden(gardenId)
             }
@@ -170,6 +182,22 @@ class GardenMapViewModel
 
         fun selectAreaFilter(areaId: String?) {
             _filterState.update { it.copy(selectedAreaId = areaId) }
+        }
+
+        fun selectPlantFilter(plantId: String?) {
+            _filterState.update { it.copy(selectedPlantId = plantId) }
+        }
+
+        fun selectPlantFamilyFilter(family: String?) {
+            _filterState.update { it.copy(selectedPlantFamily = family) }
+        }
+
+        fun selectCultivarFilter(cultivarId: String?) {
+            _filterState.update { it.copy(selectedCultivarId = cultivarId) }
+        }
+
+        fun selectSeasonFilter(seasonFilter: MapSeasonFilter) {
+            _filterState.update { it.copy(seasonFilter = seasonFilter) }
         }
 
         fun setShowAreas(show: Boolean) {
@@ -240,6 +268,8 @@ class GardenMapViewModel
             val spaces: List<GrowingSpace>,
             val instances: List<PlantInstance>,
             val plants: List<Plant>,
+            val cultivars: List<Cultivar>,
+            val temporalFacts: List<PlantTemporalFact>,
         )
 
         private data class OverlayData(
@@ -253,23 +283,31 @@ class GardenMapViewModel
         )
 
         private fun gardenFlow(garden: Garden): Flow<GardenMapUiState> {
+            val plantCatalogFlow =
+                combine(
+                    observePlants(),
+                    plantRepository.observeAllCultivars(),
+                ) { plants, cultivars ->
+                    Triple(plants, cultivars, runCatching { plantRepository.getAllTemporalFacts() }.getOrDefault(emptyList()))
+                }
             val baseMapDataFlow =
                 combine(
                     observeAreasInGarden(garden.id),
                     observeSpatialObjectsInGarden(garden.id),
                     observeGrowingSpacesInGarden(garden.id),
                     observePlantInstancesInGarden(garden.id),
-                    observePlants(),
-                ) { areas, objects, spaces, instances, plants ->
-                    BaseMapData(areas, objects, spaces, instances, plants)
+                    plantCatalogFlow,
+                ) { areas, objects, spaces, instances, catalog ->
+                    BaseMapData(areas, objects, spaces, instances, catalog.first, catalog.second, catalog.third)
                 }
 
             val experimentsWithLinksFlow =
-                experimentRepository
-                    .observeExperimentsInGarden(garden.id)
-                    .flatMapLatest { experiments ->
-                        observeExperimentLinks(experiments).map { links -> experiments to links }
-                    }
+                combine(
+                    experimentRepository.observeExperimentsInGarden(garden.id),
+                    experimentRepository.observeLinksInGarden(garden.id),
+                ) { experiments, links ->
+                    experiments to links
+                }
 
             val overlayDataFlow =
                 combine(
@@ -304,15 +342,6 @@ class GardenMapViewModel
             }
         }
 
-        private fun observeExperimentLinks(experiments: List<Experiment>): Flow<List<ExperimentLink>> =
-            if (experiments.isEmpty()) {
-                flowOf(emptyList())
-            } else {
-                combine(experiments.map { experimentRepository.observeLinksForExperiment(it.id) }) { lists ->
-                    lists.toList().flatten()
-                }
-            }
-
         private fun buildState(
             garden: Garden,
             base: BaseMapData,
@@ -321,67 +350,105 @@ class GardenMapViewModel
             filters: MapFilterState,
         ): GardenMapUiState {
             val plantMap = base.plants.associateBy { it.id }
+            val cultivarMap = base.cultivars.associateBy { it.id }
             val activeInstances = base.instances.filter { it.status == RecordStatus.ACTIVE }
-            val overlayContext =
-                MapOverlayContext(
-                    hemisphere = garden.hemisphere,
-                    nowMillis = clock.nowMillis(),
-                    measurements = overlay.measurements,
-                    observations = overlay.observations,
-                    soilRecords = overlay.soilRecords,
-                    activities = overlay.activities,
-                    activeInstances = activeInstances,
-                    plantMap = plantMap,
-                    problems = overlay.problems,
-                    experiments = overlay.experiments,
-                    experimentLinks = overlay.experimentLinks,
-                    zoneId = garden.resolvedZoneId(),
-                )
+            val nowMillis = clock.nowMillis()
+            val seasonMatchByPlantId = MapFilterMetadataBuilder.computeSeasonMatches(garden, base.temporalFacts, nowMillis)
+            val filterOptions = MapFilterMetadataBuilder.buildFilterOptions(activeInstances, plantMap, cultivarMap)
             val effectiveFilters =
-                if (filters.selectedAreaId != null && base.areas.none { it.id == filters.selectedAreaId }) {
-                    filters.copy(selectedAreaId = null)
-                } else {
-                    filters
-                }
+                MapFilterMetadataBuilder.sanitizeFilters(
+                    filters = filters,
+                    validAreaIds = base.areas.mapTo(mutableSetOf()) { it.id },
+                    options = filterOptions,
+                )
+            val (tagsBySpaceId, tagsByAreaId) =
+                buildFilterTagMaps(base.spaces, activeInstances, plantMap, seasonMatchByPlantId)
+            val overlayContext =
+                buildOverlayContext(garden, nowMillis, overlay, activeInstances, plantMap)
             val spaceCountByAreaId =
                 base.spaces
                     .mapNotNull { it.areaId }
                     .groupingBy { it }
                     .eachCount()
             val allShapes =
-                buildBaseShapes(base.areas, base.objects, spaceCountByAreaId) +
-                    buildSpaceShapes(base.spaces, activeInstances, plantMap, effectiveFilters.activeOverlay, overlayContext) +
-                    buildPlantShapes(base.spaces, activeInstances, plantMap, effectiveFilters)
+                buildBaseShapes(base.areas, base.objects, spaceCountByAreaId, tagsByAreaId) +
+                    buildSpaceShapes(
+                        spaces = base.spaces,
+                        activeInstances = activeInstances,
+                        plantMap = plantMap,
+                        activeOverlay = effectiveFilters.activeOverlay,
+                        overlayContext = overlayContext,
+                        tagsBySpaceId = tagsBySpaceId,
+                    ) +
+                    buildPlantShapes(base.spaces, activeInstances, plantMap, cultivarMap, seasonMatchByPlantId, effectiveFilters)
 
-            return when {
-                allShapes.isEmpty() -> GardenMapUiState.NoGeometries
-                else -> {
-                    val visibleShapes = allShapes.filter { effectiveFilters.isShapeVisible(it) }
-                    if (visibleShapes.isEmpty()) {
-                        GardenMapUiState.AllLayersHidden
-                    } else {
-                        GardenMapUiState.Ready(
-                            gardenName = garden.name,
-                            origin = originOf(garden),
-                            shapes = visibleShapes,
-                            viewport = MapViewport.union(visibleShapes),
-                            gardenId = garden.id,
-                            growingSpaces = base.spaces,
-                            unplacedSpaces = base.spaces.filter { it.geometry == null },
-                            areas = base.areas,
-                            unplacedAreas = base.areas.filter { it.geometry == null },
-                            overlayLegend = MapThematicOverlayEvaluator.legendFor(effectiveFilters.activeOverlay),
-                            gardens = gardenList,
-                        )
-                    }
-                }
-            }
+            if (allShapes.isEmpty()) return GardenMapUiState.NoGeometries
+            val visibleShapes = allShapes.filter { effectiveFilters.isShapeVisible(it) }
+            if (visibleShapes.isEmpty()) return GardenMapUiState.AllLayersHidden
+            return GardenMapUiState.Ready(
+                gardenName = garden.name,
+                origin = originOf(garden),
+                shapes = visibleShapes,
+                viewport = MapViewport.union(visibleShapes),
+                gardenId = garden.id,
+                growingSpaces = base.spaces,
+                unplacedSpaces = base.spaces.filter { it.geometry == null },
+                areas = base.areas,
+                unplacedAreas = base.areas.filter { it.geometry == null },
+                overlayLegend = MapThematicOverlayEvaluator.legendFor(effectiveFilters.activeOverlay),
+                gardens = gardenList,
+                filterOptions = filterOptions,
+            )
         }
+
+        private fun buildFilterTagMaps(
+            spaces: List<GrowingSpace>,
+            activeInstances: List<PlantInstance>,
+            plantMap: Map<String, Plant>,
+            seasonMatchByPlantId: Map<String, MapSeasonMatch>,
+        ): Pair<Map<String, List<SpacePlantFilterTag>>, Map<String, List<SpacePlantFilterTag>>> {
+            val tagsBySpaceId =
+                activeInstances
+                    .filter { it.growingSpaceId != null }
+                    .groupBy { it.growingSpaceId.orEmpty() }
+                    .mapValues { (_, list) ->
+                        list.map { MapFilterMetadataBuilder.tagForInstance(it, plantMap, seasonMatchByPlantId) }
+                    }
+            val tagsByAreaId =
+                spaces
+                    .filter { it.areaId != null }
+                    .groupBy { it.areaId.orEmpty() }
+                    .mapValues { (_, areaSpaces) -> areaSpaces.flatMap { tagsBySpaceId[it.id].orEmpty() } }
+            return tagsBySpaceId to tagsByAreaId
+        }
+
+        private fun buildOverlayContext(
+            garden: Garden,
+            nowMillis: Long,
+            overlay: OverlayData,
+            activeInstances: List<PlantInstance>,
+            plantMap: Map<String, Plant>,
+        ): MapOverlayContext =
+            MapOverlayContext(
+                hemisphere = garden.hemisphere,
+                nowMillis = nowMillis,
+                measurements = overlay.measurements,
+                observations = overlay.observations,
+                soilRecords = overlay.soilRecords,
+                activities = overlay.activities,
+                activeInstances = activeInstances,
+                plantMap = plantMap,
+                problems = overlay.problems,
+                experiments = overlay.experiments,
+                experimentLinks = overlay.experimentLinks,
+                zoneId = garden.resolvedZoneId(),
+            )
 
         private fun buildBaseShapes(
             areas: List<Area>,
             objects: List<SpatialObject>,
             spaceCountByAreaId: Map<String, Int>,
+            tagsByAreaId: Map<String, List<SpacePlantFilterTag>>,
         ): List<MapShape> =
             areas.mapNotNull { area ->
                 area.geometry?.let { geom ->
@@ -393,6 +460,7 @@ class GardenMapViewModel
                                 areaType = area.areaType,
                                 description = area.description,
                                 spaceCount = spaceCountByAreaId[area.id] ?: 0,
+                                containedPlantTags = tagsByAreaId[area.id].orEmpty(),
                             ),
                         geometry = geom,
                     )
@@ -406,12 +474,14 @@ class GardenMapViewModel
                     )
                 }
 
+        @Suppress("LongParameterList")
         private fun buildSpaceShapes(
             spaces: List<GrowingSpace>,
             activeInstances: List<PlantInstance>,
             plantMap: Map<String, Plant>,
             activeOverlay: MapThematicOverlay,
             overlayContext: MapOverlayContext,
+            tagsBySpaceId: Map<String, List<SpacePlantFilterTag>>,
         ): List<MapShape> {
             val currentInstances = activeInstances.filter { it.lifecycle !in PAST_LIFECYCLES }
             val instancesBySpaceId = currentInstances.groupBy { it.growingSpaceId }
@@ -440,31 +510,29 @@ class GardenMapViewModel
                             thematicStyle = visual?.style,
                             overlayBadge = visual?.badge,
                             areaId = space.areaId,
+                            containedPlantTags = tagsBySpaceId[space.id].orEmpty(),
                         ),
                     geometry = geometry,
                 )
             }
         }
 
+        @Suppress("LongParameterList")
         private fun buildPlantShapes(
             spaces: List<GrowingSpace>,
             activeInstances: List<PlantInstance>,
             plantMap: Map<String, Plant>,
+            cultivarMap: Map<String, Cultivar>,
+            seasonMatchByPlantId: Map<String, MapSeasonMatch>,
             filters: MapFilterState,
         ): List<MapShape> {
             val spacesById = spaces.associateBy { it.id }
             val unpositionedBySpace =
                 activeInstances
                     .filter { instance ->
-                        val isHistorical = instance.lifecycle in PAST_LIFECYCLES
-                        val isPlanned = instance.lifecycle == PlantInstanceLifecycle.PLANNED
-                        val lifecycleEnabled =
-                            when {
-                                isHistorical -> filters.showHistoricalPlants
-                                isPlanned -> filters.showPlannedPlants
-                                else -> filters.showActivePlants
-                            }
-                        lifecycleEnabled && instance.geometry == null && instance.growingSpaceId != null
+                        isLifecycleEnabled(instance.lifecycle, filters) &&
+                            instance.geometry == null &&
+                            instance.growingSpaceId != null
                     }.groupBy { it.growingSpaceId.orEmpty() }
 
             return activeInstances.mapNotNull { instance ->
@@ -472,26 +540,45 @@ class GardenMapViewModel
                     instance.geometry ?: computeDistributedPlacement(instance, spaces, unpositionedBySpace)
                         ?: return@mapNotNull null
                 val plant = plantMap[instance.plantId]
-                val baseName = instance.name ?: plant?.canonicalName ?: "Plant"
-                val qtySuffix = instance.quantity?.takeIf { it > 1 }?.let { " ($it)" } ?: ""
-                val isHistorical = instance.lifecycle in PAST_LIFECYCLES
-                val isPlanned = instance.lifecycle == PlantInstanceLifecycle.PLANNED
+                val cultivar = instance.cultivarId?.let { cultivarMap[it] }
                 MapShape(
                     id = instance.id,
                     kind =
                         MapShapeKind.Plant(
-                            plantName = "$baseName$qtySuffix",
-                            isPlanned = isPlanned,
-                            isHistorical = isHistorical,
+                            plantName = formatPlantLabel(instance, plant),
+                            isPlanned = instance.lifecycle == PlantInstanceLifecycle.PLANNED,
+                            isHistorical = instance.lifecycle in PAST_LIFECYCLES,
                             growingSpaceId = instance.growingSpaceId,
                             areaId = instance.growingSpaceId?.let { spacesById[it]?.areaId },
                             plantId = instance.plantId,
                             canonicalPlantName = plant?.canonicalName,
                             plantFamily = plant?.family,
+                            cultivarId = instance.cultivarId,
+                            cultivarName = cultivar?.name,
+                            seasonMatch = seasonMatchByPlantId[instance.plantId] ?: MapSeasonMatch.NONE,
                         ),
                     geometry = geom,
                 )
             }
+        }
+
+        private fun isLifecycleEnabled(
+            lifecycle: PlantInstanceLifecycle?,
+            filters: MapFilterState,
+        ): Boolean =
+            when {
+                lifecycle in PAST_LIFECYCLES -> filters.showHistoricalPlants
+                lifecycle == PlantInstanceLifecycle.PLANNED -> filters.showPlannedPlants
+                else -> filters.showActivePlants
+            }
+
+        private fun formatPlantLabel(
+            instance: PlantInstance,
+            plant: Plant?,
+        ): String {
+            val baseName = instance.name ?: plant?.canonicalName ?: "Plant"
+            val qtySuffix = instance.quantity?.takeIf { it > 1 }?.let { " ($it)" } ?: ""
+            return "$baseName$qtySuffix"
         }
 
         private fun computeDistributedPlacement(
@@ -507,11 +594,16 @@ class GardenMapViewModel
             return MapEditorGeometryOps.distributedPointInGeometry(spaceGeom, index, total)?.let { Geometry.Point(it) }
         }
 
-        private fun originOf(garden: Garden): Wgs84 =
-            Wgs84(
-                latitude = garden.latitude ?: FALLBACK_LATITUDE,
-                longitude = garden.longitude ?: FALLBACK_LONGITUDE,
-            )
+        private fun originOf(garden: Garden): Wgs84 {
+            val completeness = garden.evaluateLocationCompleteness()
+            val lat = garden.latitude
+            val lon = garden.longitude
+            return if (completeness.hasValidCoordinates && lat != null && lon != null) {
+                Wgs84(latitude = lat, longitude = lon)
+            } else {
+                Wgs84(latitude = FALLBACK_LATITUDE, longitude = FALLBACK_LONGITUDE)
+            }
+        }
 
         private companion object {
             const val FALLBACK_LATITUDE = -43.5321

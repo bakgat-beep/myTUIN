@@ -38,6 +38,7 @@ sealed interface GardenMapUiState {
         val unplacedAreas: List<Area> = emptyList(),
         val overlayLegend: List<MapOverlayLegendItem> = emptyList(),
         val gardens: List<Garden> = emptyList(),
+        val filterOptions: MapFilterOptions = MapFilterOptions(),
     ) : GardenMapUiState
 
     data object Error : GardenMapUiState

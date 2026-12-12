@@ -876,6 +876,79 @@ private fun OverlapShapeLeadingIcon(kind: MapShapeKind) {
     }
 }
 
+data class GrowingSpaceCandidateOption(
+    val id: String,
+    val name: String,
+    val spaceType: GrowingSpaceType,
+)
+
+@Composable
+fun GrowingSpaceChoicePickerDialog(
+    candidates: List<GrowingSpaceCandidateOption>,
+    onSelectSpace: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.map_plant_space_picker_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(
+                    text = stringResource(R.string.map_plant_space_picker_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                candidates.forEach { option ->
+                    GrowingSpaceCandidateRow(
+                        option = option,
+                        onSelect = { onSelectSpace(option.id) },
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("plant_space_choice_cancel")) {
+                Text(stringResource(R.string.form_action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun GrowingSpaceCandidateRow(
+    option: GrowingSpaceCandidateOption,
+    onSelect: () -> Unit,
+) {
+    Card(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onSelect)
+                .testTag("plant_space_choice_${option.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Yard, contentDescription = null, modifier = Modifier.size(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = option.name.ifBlank { stringResource(spaceTypeLabelRes(option.spaceType)) },
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(spaceTypeLabelRes(option.spaceType)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun ArchiveMapShapeConfirmDialog(
     shape: MapShape,
@@ -998,6 +1071,7 @@ fun MapActiveFiltersStrip(
     callbacks: MapLayersCallbacks,
     modifier: Modifier = Modifier,
     areas: List<Area> = emptyList(),
+    filterOptions: MapFilterOptions = MapFilterOptions(),
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()).testTag("map_active_filters_strip"),
@@ -1005,6 +1079,7 @@ fun MapActiveFiltersStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ActiveAreaAndOverlayFilterChips(filterState = filterState, areas = areas, callbacks = callbacks)
+        ActivePlantContentFilterChips(filterState = filterState, options = filterOptions, callbacks = callbacks)
         ActiveLayerFilterChips(filterState = filterState, callbacks = callbacks)
         ActivePlantLifecycleFilterChips(filterState = filterState, callbacks = callbacks)
         ActiveSubtypeFilterChips(filterState = filterState, callbacks = callbacks)
@@ -1056,6 +1131,63 @@ private fun ActiveAreaAndOverlayFilterChips(
             modifier = Modifier.testTag("map_active_overlay_chip"),
         )
     }
+}
+
+@Composable
+private fun ActivePlantContentFilterChips(
+    filterState: MapFilterState,
+    options: MapFilterOptions,
+    callbacks: MapLayersCallbacks,
+) {
+    filterState.selectedPlantId?.let { id ->
+        val label = options.plants.firstOrNull { it.id == id }?.label ?: id
+        ActiveRemovableChip(
+            text = stringResource(R.string.map_filter_plant_chip_format, label),
+            testTag = "map_active_filter_plant_id",
+            onClick = { callbacks.onSelectPlantFilter(null) },
+        )
+    }
+    filterState.selectedPlantFamily?.let { family ->
+        ActiveRemovableChip(
+            text = stringResource(R.string.map_filter_family_chip_format, family),
+            testTag = "map_active_filter_family",
+            onClick = { callbacks.onSelectPlantFamilyFilter(null) },
+        )
+    }
+    filterState.selectedCultivarId?.let { id ->
+        val label = options.cultivars.firstOrNull { it.id == id }?.label ?: id
+        ActiveRemovableChip(
+            text = stringResource(R.string.map_filter_cultivar_chip_format, label),
+            testTag = "map_active_filter_cultivar",
+            onClick = { callbacks.onSelectCultivarFilter(null) },
+        )
+    }
+    if (filterState.seasonFilter != MapSeasonFilter.ANY) {
+        ActiveRemovableChip(
+            text = stringResource(seasonFilterLabelRes(filterState.seasonFilter)),
+            testTag = "map_active_filter_season",
+            onClick = { callbacks.onSelectSeasonFilter(MapSeasonFilter.ANY) },
+        )
+    }
+}
+
+@Composable
+private fun ActiveRemovableChip(
+    text: String,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(text) },
+        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
+        colors =
+            AssistChipDefaults.assistChipColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
+        modifier = Modifier.testTag(testTag),
+    )
 }
 
 @Composable

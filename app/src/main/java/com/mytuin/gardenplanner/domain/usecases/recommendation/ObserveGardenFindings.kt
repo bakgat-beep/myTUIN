@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -111,18 +110,11 @@ class ObserveGardenFindings
 
         private fun observeConditionAndTrials(gardenId: String): Flow<ConditionAndTrialBundle> {
             val experimentsWithLinksFlow =
-                experimentRepository.observeExperimentsInGarden(gardenId).flatMapLatest { experiments ->
-                    if (experiments.isEmpty()) {
-                        flowOf(emptyList<Experiment>() to emptyMap())
-                    } else {
-                        combine(
-                            experiments.map { exp ->
-                                experimentRepository.observeLinksForExperiment(exp.id).map { links -> exp.id to links }
-                            },
-                        ) { pairs ->
-                            experiments to pairs.toMap()
-                        }
-                    }
+                combine(
+                    experimentRepository.observeExperimentsInGarden(gardenId),
+                    experimentRepository.observeLinksInGarden(gardenId),
+                ) { experiments, links ->
+                    experiments to links.groupBy { it.experimentId }
                 }
             return combine(
                 measurementRepository.observeMeasurementsInGarden(gardenId),

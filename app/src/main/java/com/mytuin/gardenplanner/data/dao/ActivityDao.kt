@@ -36,6 +36,20 @@ interface ActivityDao {
         """
     SELECT * FROM activity
     WHERE garden_id = :gardenId
+      AND (status IS NULL OR status != 'archived')
+    ORDER BY occurred_at DESC, id DESC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentActiveForGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<ActivityEntity>>
+
+    @Query(
+        """
+    SELECT * FROM activity
+    WHERE garden_id = :gardenId
     ORDER BY occurred_at DESC
     """,
     )

@@ -8,7 +8,7 @@ interface ReminderNotifier {
     fun notify(
         gardenName: String,
         plan: ReminderPlan,
-    )
+    ): ReminderPostResult
 
     fun cancelAll()
 }

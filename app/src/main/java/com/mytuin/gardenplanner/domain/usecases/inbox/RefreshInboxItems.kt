@@ -7,6 +7,7 @@ import com.mytuin.gardenplanner.domain.model.garden.NewInboxItem
 import com.mytuin.gardenplanner.domain.model.garden.Plan
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Problem
+import com.mytuin.gardenplanner.domain.model.garden.evaluateLocationCompleteness
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
 import com.mytuin.gardenplanner.domain.repository.GardenRepository
@@ -167,7 +168,7 @@ class RefreshInboxItems
             garden: Garden,
             existingAll: List<InboxItem>,
         ) {
-            val missing = garden.countryCode.isNullOrBlank() && garden.latitude == null
+            val missing = !garden.evaluateLocationCompleteness().isSetupComplete
             if (missing) {
                 insertIfAbsentByRule(
                     existingAll = existingAll,

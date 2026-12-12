@@ -47,6 +47,14 @@ class ActivityRepositoryImpl
             return source.map { rows -> rows.map { it.toDomain() } }
         }
 
+        override fun observeRecentActivitiesInGarden(
+            gardenId: String,
+            limit: Int,
+        ): Flow<List<Activity>> =
+            activityDao
+                .observeRecentActiveForGarden(gardenId, limit)
+                .map { rows -> rows.map { it.toDomain() } }
+
         override fun observeActivitiesForPlantInstance(
             plantInstanceId: String,
             includeArchived: Boolean,

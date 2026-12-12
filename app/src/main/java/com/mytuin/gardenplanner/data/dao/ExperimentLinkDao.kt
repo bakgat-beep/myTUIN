@@ -16,6 +16,15 @@ interface ExperimentLinkDao {
     @Query("SELECT * FROM experiment_link WHERE experiment_id = :experimentId")
     fun observeForExperiment(experimentId: String): Flow<List<ExperimentLinkEntity>>
 
+    @Query(
+        """
+        SELECT el.* FROM experiment_link el
+        INNER JOIN experiment e ON e.id = el.experiment_id
+        WHERE e.garden_id = :gardenId
+        """,
+    )
+    fun observeForGarden(gardenId: String): Flow<List<ExperimentLinkEntity>>
+
     @Query("SELECT * FROM experiment_link WHERE linked_type = :linkedType AND linked_id = :linkedId")
     suspend fun getByLinkedRef(
         linkedType: ExperimentLinkType,

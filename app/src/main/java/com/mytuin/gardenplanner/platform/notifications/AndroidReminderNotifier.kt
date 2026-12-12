@@ -13,6 +13,7 @@ import com.mytuin.gardenplanner.domain.reminders.EvaluateReminderCandidates
 import com.mytuin.gardenplanner.domain.reminders.ReminderCandidate
 import com.mytuin.gardenplanner.domain.reminders.ReminderNotifier
 import com.mytuin.gardenplanner.domain.reminders.ReminderPlan
+import com.mytuin.gardenplanner.domain.reminders.ReminderPostResult
 import com.mytuin.gardenplanner.domain.reminders.ReminderRouteTarget
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -41,18 +42,28 @@ class AndroidReminderNotifier
         override fun notify(
             gardenName: String,
             plan: ReminderPlan,
-        ) {
-            if (!canPostNotifications() || plan.candidates.isEmpty()) return
-            ReminderChannels.ensureReminderChannel(context)
-            val manager = NotificationManagerCompat.from(context)
-            clearStaleSlots(manager)
+        ): ReminderPostResult =
+            when {
+                plan.candidates.isEmpty() -> ReminderPostResult.SkippedNoCandidates
+                !canPostNotifications() -> ReminderPostResult.SkippedPermissionDenied
+                else ->
+                    try {
+                        ReminderChannels.ensureReminderChannel(context)
+                        val manager = NotificationManagerCompat.from(context)
+                        clearStaleSlots(manager)
 
-            plan.candidates.forEachIndexed { index, candidate ->
-                val notificationId = ReminderChannels.BASE_ITEM_NOTIFICATION_ID + index
-                manager.notify(notificationId, buildCandidateNotification(gardenName, notificationId, candidate))
+                        plan.candidates.forEachIndexed { index, candidate ->
+                            val notificationId = ReminderChannels.BASE_ITEM_NOTIFICATION_ID + index
+                            manager.notify(notificationId, buildCandidateNotification(gardenName, notificationId, candidate))
+                        }
+                        manager.notify(ReminderChannels.SUMMARY_NOTIFICATION_ID, buildSummaryNotification(gardenName, plan))
+                        ReminderPostResult.Posted(deliveredCount = plan.candidates.size)
+                    } catch (e: SecurityException) {
+                        ReminderPostResult.Failed(e.message)
+                    } catch (e: IllegalStateException) {
+                        ReminderPostResult.Failed(e.message)
+                    }
             }
-            manager.notify(ReminderChannels.SUMMARY_NOTIFICATION_ID, buildSummaryNotification(gardenName, plan))
-        }
 
         private fun buildCandidateNotification(
             gardenName: String,

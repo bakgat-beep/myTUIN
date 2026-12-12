@@ -4,7 +4,9 @@ import com.mytuin.gardenplanner.domain.model.garden.ComputedDimensions
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GeometryDimensionsCalculator
+import com.mytuin.gardenplanner.domain.model.garden.GeometryValidator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -78,16 +80,15 @@ object MapEditorGeometryOps {
         } else if (index == polygon.ring.lastIndex) {
             newRing[0] = newRing[newRing.lastIndex]
         }
-        return Geometry.Polygon(newRing)
+        return GeometryValidator.tryPolygon(newRing)
     }
 
     /**
      * Removes ring[index] from the polygon. Endpoints (index 0 and
      * ring.lastIndex) cannot be deleted directly because they carry
      * the shared closure coordinate; the user must reshape via drag
-     * instead. Returns null if the deletion would leave fewer than
-     * MINIMUM_POLYGON_RING_SIZE coordinates (i.e. the polygon would
-     * no longer describe an area).
+     * instead. Returns null if the deletion would leave an invalid
+     * or degenerate polygon.
      */
     fun deleteVertex(
         polygon: Geometry.Polygon,
@@ -96,13 +97,13 @@ object MapEditorGeometryOps {
         if (index <= 0 || index >= polygon.ring.lastIndex) return null
         if (polygon.ring.size - 1 < MINIMUM_POLYGON_RING_SIZE) return null
         val newRing = polygon.ring.toMutableList().apply { removeAt(index) }
-        return Geometry.Polygon(newRing)
+        return GeometryValidator.tryPolygon(newRing)
     }
 
     /**
      * Inserts a new vertex at the midpoint of the edge starting at
      * ring[edgeStartIndex]. Returns null if edgeStartIndex is out of
-     * range for a closed ring.
+     * range for a closed ring or would create an invalid polygon.
      */
     fun insertVertexAtEdgeMidpoint(
         polygon: Geometry.Polygon,
@@ -113,7 +114,7 @@ object MapEditorGeometryOps {
         val b = polygon.ring[edgeStartIndex + 1]
         val midpoint = Coordinate((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
         val newRing = polygon.ring.toMutableList().apply { add(edgeStartIndex + 1, midpoint) }
-        return Geometry.Polygon(newRing)
+        return GeometryValidator.tryPolygon(newRing)
     }
 
     fun centroidOf(geometry: Geometry): Coordinate? =
@@ -190,34 +191,56 @@ object MapEditorGeometryOps {
                 }
         }
 
-    fun findSpaceAtPoint(
+    fun findSpacesAtPoint(
         point: Coordinate,
         shapes: List<MapShape>,
         toleranceMetres: Double = DEFAULT_TOLERANCE_M,
-    ): MapShape? {
+    ): List<MapShape> {
         val spaceShapes = shapes.filter { it.kind is MapShapeKind.GrowingSpace }
-        val exactMatch = spaceShapes.firstOrNull { containsPoint(it.geometry, point) }
-        if (exactMatch != null) return exactMatch
+        val exactMatches = spaceShapes.filter { containsPoint(it.geometry, point) }
+        if (exactMatches.isNotEmpty()) {
+            return exactMatches.sortedBy { geometryAreaOrderKey(it.geometry) }
+        }
         return spaceShapes
             .map { it to distanceToGeometry(it.geometry, point) }
             .filter { (_, distance) -> distance <= toleranceMetres }
-            .minByOrNull { (_, distance) -> distance }
-            ?.first
+            .sortedBy { (_, distance) -> distance }
+            .map { (shape, _) -> shape }
     }
 
-    fun findGrowingSpaceForPoint(
+    fun findGrowingSpacesForPoint(
         point: Coordinate,
         spaces: List<GrowingSpace>,
         toleranceMetres: Double = DEFAULT_TOLERANCE_M,
-    ): GrowingSpace? {
+    ): List<GrowingSpace> {
         val withGeometry = spaces.mapNotNull { space -> space.geometry?.let { space to it } }
-        val exactMatch = withGeometry.firstOrNull { (_, geometry) -> containsPoint(geometry, point) }?.first
-        if (exactMatch != null) return exactMatch
+        val exactMatches = withGeometry.filter { (_, geometry) -> containsPoint(geometry, point) }
+        if (exactMatches.isNotEmpty()) {
+            return exactMatches
+                .sortedBy { (_, geometry) -> geometryAreaOrderKey(geometry) }
+                .map { (space, _) -> space }
+        }
         return withGeometry
             .map { (space, geometry) -> space to distanceToGeometry(geometry, point) }
             .filter { (_, distance) -> distance <= toleranceMetres }
-            .minByOrNull { (_, distance) -> distance }
-            ?.first
+            .sortedBy { (_, distance) -> distance }
+            .map { (space, _) -> space }
+    }
+
+    private fun geometryAreaOrderKey(geometry: Geometry): Double =
+        when (geometry) {
+            is Geometry.Polygon -> rawPolygonArea(geometry.ring)
+            is Geometry.Point, is Geometry.LineString -> Double.MAX_VALUE
+        }
+
+    private fun rawPolygonArea(ring: List<Coordinate>): Double {
+        var twiceArea = 0.0
+        for (i in 0 until ring.lastIndex) {
+            val a = ring[i]
+            val b = ring[i + 1]
+            twiceArea += (a.x * b.y) - (b.x * a.y)
+        }
+        return abs(twiceArea) / 2.0
     }
 
     fun rectangle(

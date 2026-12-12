@@ -258,9 +258,9 @@ internal object RecommendationSpaceConstraintEvaluators {
     ): Double? =
         resolvedTraits?.spacingCm?.value
             ?: resolvedTraits?.matureWidthCm?.value
-            ?: bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.SPACING }?.let {
-                toCentimetres(it.typicalValue ?: it.minValue, it.unit)
-            }
+            ?: bundle.numericFacts
+                .firstOrNull { it.factKind == PlantNumericFactKind.SPACING }
+                ?.let { BedCapacityCalculator.resolvePrimaryFactCentimetres(it) }
 
     private fun addSpacingFactor(
         context: GardenContextInput,
@@ -336,7 +336,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         candidateSpacingCm: Double?,
     ): Double {
         val rowFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.ROW_SPACING }
-        val rowCm = rowFact?.let { toCentimetres(it.typicalValue ?: it.minValue, it.unit) }
+        val rowCm = BedCapacityCalculator.resolvePrimaryFactCentimetres(rowFact)
         val candSpec =
             BedCapacityCalculator.resolveSpacingSpec(
                 plant = bundle.plant,

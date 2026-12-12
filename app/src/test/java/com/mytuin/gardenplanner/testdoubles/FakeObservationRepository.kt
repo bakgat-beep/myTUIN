@@ -37,6 +37,17 @@ class FakeObservationRepository : ObservationRepository {
                 }.sortedByDescending { it.observedAt }
         }
 
+    override fun observeRecentObservationsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Observation>> =
+        store.map { rows ->
+            rows
+                .filter { it.gardenId == gardenId && it.id !in archivedIds }
+                .sortedWith(compareByDescending<Observation> { it.observedAt }.thenByDescending { it.id })
+                .take(limit.coerceAtLeast(0))
+        }
+
     override fun observeObservationsForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean,

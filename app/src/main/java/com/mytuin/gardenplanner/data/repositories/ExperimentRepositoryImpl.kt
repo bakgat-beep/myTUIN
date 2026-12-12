@@ -75,6 +75,11 @@ class ExperimentRepositoryImpl
                 .observeForExperiment(experimentId)
                 .map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeLinksInGarden(gardenId: String): Flow<List<ExperimentLink>> =
+            experimentLinkDao
+                .observeForGarden(gardenId)
+                .map { rows -> rows.map { it.toDomain() } }
+
         override suspend fun addLink(link: ExperimentLink) {
             // FK on experiment_id is enforced by SQLite; the linked_id
             // is polymorphic and not pre-checked (E1 (b)).

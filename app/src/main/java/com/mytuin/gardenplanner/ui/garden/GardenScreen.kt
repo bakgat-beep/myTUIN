@@ -100,6 +100,10 @@ private fun rememberFilterCallbacks(viewModel: GardenMapViewModel): MapLayersCal
             onShowHistoricalPlantsChange = viewModel::setShowHistoricalPlants,
             onSelectOverlay = viewModel::setThematicOverlay,
             onSelectAreaFilter = viewModel::selectAreaFilter,
+            onSelectPlantFilter = viewModel::selectPlantFilter,
+            onSelectPlantFamilyFilter = viewModel::selectPlantFamilyFilter,
+            onSelectCultivarFilter = viewModel::selectCultivarFilter,
+            onSelectSeasonFilter = viewModel::selectSeasonFilter,
         )
     }
 
@@ -167,6 +171,8 @@ private fun rememberScreenCallbacks(
             onRequestPlaceArea = onRequestPlaceArea,
             onUndoArchive = editViewModel::undoArchive,
             onDismissArchiveUndo = editViewModel::dismissArchiveUndo,
+            onConfirmPlantMoveSpace = editViewModel::confirmPlantMoveSpace,
+            onDismissPlantMoveSpaceChoice = editViewModel::dismissPlantMoveSpaceChoice,
             onSelectGarden = viewModel::switchGarden,
             filterCallbacks = filterCallbacks,
         )

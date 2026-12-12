@@ -21,23 +21,43 @@ object SeedData {
 
     val insertStatements: List<String> =
         CorePlantSeedData.corePlantInserts + ExtendedSeedData.plantAndCultivarInserts +
+            CatalogExpansionSeedData.plantAndCultivarInserts +
             CorePlantSeedData.rotationGroups + ExtendedSeedData.rotationGroupInserts +
+            CatalogExpansionSeedData.rotationGroupInserts +
             CorePlantSeedData.multiValues + ExtendedSeedData.multiValueInserts +
+            CatalogExpansionSeedData.multiValueInserts +
             CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
+            CatalogExpansionSeedData.numericFactInserts +
             CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
-            ExtendedSeedData.noteInserts +
-            CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts
+            CatalogExpansionSeedData.temporalFactInserts +
+            ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
+            CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
+            CatalogExpansionSeedData.relationshipInserts +
+            ProvenanceAndAliasSeedData.sourceInserts +
+            ProvenanceAndAliasSeedData.plantSourceInserts +
+            ProvenanceAndAliasSeedData.plantAliasInserts
 
     val ensureStandardPlantsStatements: List<String> =
-        (CorePlantSeedData.corePlantInserts + ExtendedSeedData.plantAndCultivarInserts).map { stmt ->
+        (
+            CorePlantSeedData.corePlantInserts + ExtendedSeedData.plantAndCultivarInserts +
+                CatalogExpansionSeedData.plantAndCultivarInserts
+        ).map { stmt ->
             stmt.replace("INSERT INTO", "INSERT OR IGNORE INTO")
         } + CorePlantSeedData.traitBackfillUpdates + CorePlantSeedData.repairInvalidVocabularyIds +
             CorePlantSeedData.rotationGroups + ExtendedSeedData.rotationGroupInserts +
+            CatalogExpansionSeedData.rotationGroupInserts +
             CorePlantSeedData.multiValues + ExtendedSeedData.multiValueInserts +
+            CatalogExpansionSeedData.multiValueInserts +
             CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
+            CatalogExpansionSeedData.numericFactInserts +
             CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
-            ExtendedSeedData.noteInserts +
+            CatalogExpansionSeedData.temporalFactInserts +
+            ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
             CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
+            CatalogExpansionSeedData.relationshipInserts +
+            ProvenanceAndAliasSeedData.sourceInserts +
+            ProvenanceAndAliasSeedData.plantSourceInserts +
+            ProvenanceAndAliasSeedData.plantAliasInserts +
             removeLegacyExamplePlants
 
     val needsSeedMaintenanceQuery: String =
@@ -48,8 +68,20 @@ object SeedData {
                 'plant_strawberry', 'plant_spinach', 'plant_cucumber', 'plant_pea', 'plant_zucchini',
                 'plant_rosemary', 'plant_chives', 'plant_mint', 'plant_parsley', 'plant_coriander',
                 'plant_kale', 'plant_broccoli', 'plant_radish', 'plant_garlic', 'plant_beetroot',
-                'plant_onion', 'plant_bush_bean', 'plant_crimson_clover', 'plant_blueberry', 'plant_marigold'
-            )) < 25
+                'plant_onion', 'plant_bush_bean', 'plant_crimson_clover', 'plant_blueberry', 'plant_marigold',
+                'plant_swiss_chard', 'plant_butternut', 'plant_sweet_potato', 'plant_thyme',
+                'plant_lemon', 'plant_fig', 'plant_spekboom', 'plant_kei_apple'
+            )) < 33
+            OR (SELECT COUNT(*) FROM source WHERE id IN (
+                'source_builtin_fao_crops', 'source_builtin_rhs_veg', 'source_builtin_clemson_hgic',
+                'source_builtin_arc_sa', 'source_builtin_sanbi_plantzafrica', 'source_builtin_usda_plants'
+            )) < 6
+            OR NOT EXISTS (
+                SELECT 1 FROM plant_source
+                WHERE plant_id = 'plant_kei_apple' AND source_id = 'source_builtin_sanbi_plantzafrica'
+            )
+            OR NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_tomato_tamatie')
+            OR NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_kei_apple_umqokolo')
             OR EXISTS (
                 SELECT 1 FROM plant
                 WHERE id IN (
@@ -64,6 +96,7 @@ object SeedData {
                    OR maturity IN ('quick', 'moderate', 'slow')
             )
             OR NOT EXISTS (SELECT 1 FROM rotation_group WHERE id = 'rotationgroup_brassicaceae')
+            OR NOT EXISTS (SELECT 1 FROM rotation_group WHERE id = 'rotationgroup_amaranthaceae')
             OR NOT EXISTS (SELECT 1 FROM plant_note WHERE plant_id = 'plant_garlic' AND note_kind = 'harvest_indicators')
             OR NOT EXISTS (
                 SELECT 1 FROM plant_relationship

@@ -262,7 +262,7 @@ private fun CoordinatesSection(
                 labelRes = R.string.garden_detail_latitude_label,
                 placeholderRes = R.string.location_latitude_placeholder,
                 isError = formState.errors.latitudeError,
-                errorRes = R.string.edit_location_latitude_error,
+                errorRes = formState.errors.latitudeErrorRes,
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
             )
@@ -272,7 +272,7 @@ private fun CoordinatesSection(
                 labelRes = R.string.garden_detail_longitude_label,
                 placeholderRes = R.string.location_longitude_placeholder,
                 isError = formState.errors.longitudeError,
-                errorRes = R.string.edit_location_longitude_error,
+                errorRes = formState.errors.longitudeErrorRes,
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
             )
@@ -480,6 +480,8 @@ private data class LocationErrors(
     val countryError: Boolean = false,
     val latitudeError: Boolean = false,
     val longitudeError: Boolean = false,
+    @StringRes val latitudeErrorRes: Int = R.string.edit_location_latitude_error,
+    @StringRes val longitudeErrorRes: Int = R.string.edit_location_longitude_error,
 ) {
     val isValid: Boolean
         get() = !countryError && !latitudeError && !longitudeError
@@ -494,12 +496,30 @@ private fun validateLocation(
     latitudeText: String,
     longitudeText: String,
 ): LocationErrors {
+    val latPresent = latitudeText.isNotBlank()
+    val lonPresent = longitudeText.isNotBlank()
     val lat = NumberInputParser.parseFiniteDouble(latitudeText)
     val lon = NumberInputParser.parseFiniteDouble(longitudeText)
+    val latRangeInvalid = latPresent && (lat == null || lat !in LATITUDE_RANGE)
+    val lonRangeInvalid = lonPresent && (lon == null || lon !in LONGITUDE_RANGE)
+    val missingLatPair = !latPresent && lonPresent
+    val missingLonPair = latPresent && !lonPresent
     return LocationErrors(
         countryError = !isValidCountryCode(countryCode),
-        latitudeError = latitudeText.isNotBlank() && (lat == null || lat !in LATITUDE_RANGE),
-        longitudeError = longitudeText.isNotBlank() && (lon == null || lon !in LONGITUDE_RANGE),
+        latitudeError = latRangeInvalid || missingLatPair,
+        longitudeError = lonRangeInvalid || missingLonPair,
+        latitudeErrorRes =
+            if (missingLatPair) {
+                R.string.edit_location_coordinate_pair_error
+            } else {
+                R.string.edit_location_latitude_error
+            },
+        longitudeErrorRes =
+            if (missingLonPair) {
+                R.string.edit_location_coordinate_pair_error
+            } else {
+                R.string.edit_location_longitude_error
+            },
     )
 }
 

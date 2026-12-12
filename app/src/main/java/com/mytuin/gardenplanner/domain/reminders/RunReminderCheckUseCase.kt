@@ -90,15 +90,28 @@ class RunReminderCheckUseCase
             if (plan.candidates.isEmpty()) {
                 return ReminderRunResult(outcome = ReminderRunOutcome.SKIPPED_NO_CANDIDATES)
             }
-            notifier.notify(gardenName = garden.name, plan = plan)
-            displayPreferencesRepository.recordReminderDelivery(
-                sentAtMillis = nowMillis,
-                notifiedSignatures = plan.updatedNotifiedSignatures,
-            )
-            return ReminderRunResult(
-                outcome = ReminderRunOutcome.DELIVERED,
-                sentCount = plan.candidates.size,
-                overflowCount = plan.overflowCount,
-            )
+            return when (val postResult = notifier.notify(gardenName = garden.name, plan = plan)) {
+                is ReminderPostResult.Posted -> {
+                    if (postResult.deliveredCount > 0) {
+                        displayPreferencesRepository.recordReminderDelivery(
+                            sentAtMillis = nowMillis,
+                            notifiedSignatures = plan.updatedNotifiedSignatures,
+                        )
+                        ReminderRunResult(
+                            outcome = ReminderRunOutcome.DELIVERED,
+                            sentCount = postResult.deliveredCount,
+                            overflowCount = plan.overflowCount,
+                        )
+                    } else {
+                        ReminderRunResult(outcome = ReminderRunOutcome.SKIPPED_NO_CANDIDATES)
+                    }
+                }
+                ReminderPostResult.SkippedPermissionDenied ->
+                    ReminderRunResult(outcome = ReminderRunOutcome.SKIPPED_NO_PERMISSION)
+                ReminderPostResult.SkippedNoCandidates ->
+                    ReminderRunResult(outcome = ReminderRunOutcome.SKIPPED_NO_CANDIDATES)
+                is ReminderPostResult.Failed ->
+                    ReminderRunResult(outcome = ReminderRunOutcome.FAILED)
+            }
         }
     }

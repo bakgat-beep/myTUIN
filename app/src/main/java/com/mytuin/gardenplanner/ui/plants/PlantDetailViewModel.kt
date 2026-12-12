@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.catalog.CatalogPlantProblems
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -298,17 +299,21 @@ class PlantDetailViewModel
             onSaved: (Cultivar) -> Unit = {},
         ) {
             viewModelScope.launch {
-                _uiState.update { it.copy(isSavingCultivar = true, cultivarSaveError = null) }
+                _uiState.update { it.copy(isSavingCultivar = true, cultivarSaveError = null, cultivarSaveErrorRes = null) }
                 val result = saveCustomCultivar(draft.copy(plantId = plantId))
                 result.fold(
                     onSuccess = { saved ->
-                        _uiState.update { it.copy(isSavingCultivar = false, cultivarSaveError = null) }
+                        _uiState.update { it.copy(isSavingCultivar = false, cultivarSaveError = null, cultivarSaveErrorRes = null) }
                         onSaved(saved)
                     },
                     onFailure = { error ->
                         Log.w(TAG, "Failed to save cultivar", error)
                         _uiState.update {
-                            it.copy(isSavingCultivar = false, cultivarSaveError = error.message ?: "Failed to save cultivar.")
+                            it.copy(
+                                isSavingCultivar = false,
+                                cultivarSaveError = error.message,
+                                cultivarSaveErrorRes = if (error.message == null) R.string.plant_detail_error_save_cultivar else null,
+                            )
                         }
                     },
                 )
@@ -316,7 +321,7 @@ class PlantDetailViewModel
         }
 
         fun clearCultivarSaveError() {
-            _uiState.update { it.copy(cultivarSaveError = null) }
+            _uiState.update { it.copy(cultivarSaveError = null, cultivarSaveErrorRes = null) }
         }
 
         fun selectCultivarForSpace(
@@ -500,6 +505,7 @@ class PlantDetailViewModel
                     publicationDate = source.publicationDate,
                     geographicScope = source.geographicScope,
                     notes = source.notes,
+                    linkNotes = link.notes,
                 )
             }
 

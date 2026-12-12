@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.BuildConfig
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.data.database.GARDEN_DATABASE_VERSION
+import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
@@ -64,6 +65,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPreferenceKey
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
+import com.mytuin.gardenplanner.platform.locale.AppLocaleController
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.labels.gardenPriorityLabelRes
 import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
@@ -109,6 +111,10 @@ fun GardenPreferencesScreen(
             onSetPlantPref = viewModel::setPlantPreference,
             onSetThemeMode = viewModel::setThemeMode,
             onSetUnitSystem = viewModel::setUnitSystem,
+            onSetLanguage = { language ->
+                viewModel.setLanguage(language)
+                AppLocaleController.applyLocale(context, language.code, recreateOnLegacyChange = true)
+            },
             onSetIncludeExperimentalRules = viewModel::setIncludeExperimentalRules,
             onToggleReminders = { enabled ->
                 viewModel.setRemindersEnabled(enabled)
@@ -132,13 +138,14 @@ private fun ObservePreferenceMessages(
     snackbarHostState: SnackbarHostState,
     viewModel: GardenPreferencesViewModel,
 ) {
+    val resolvedErrorText = uiState.errorMessageRes?.let { stringResource(it) } ?: uiState.errorMessage
     val resolvedStatusText =
         uiState.statusMessageRes?.let { resId ->
             uiState.statusMessageArg?.let { arg -> stringResource(resId, arg) } ?: stringResource(resId)
         } ?: uiState.statusMessage
 
-    LaunchedEffect(uiState.errorMessage) {
-        val message = uiState.errorMessage ?: return@LaunchedEffect
+    LaunchedEffect(resolvedErrorText) {
+        val message = resolvedErrorText ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.clearError()
     }
@@ -186,6 +193,7 @@ fun GardenPreferencesContent(
     modifier: Modifier = Modifier,
     onSetThemeMode: (ThemeMode) -> Unit = {},
     onSetUnitSystem: (UnitSystem) -> Unit = {},
+    onSetLanguage: (AppLanguage) -> Unit = {},
     onSetIncludeExperimentalRules: (Boolean) -> Unit = {},
     onToggleReminders: (Boolean) -> Unit = {},
     onSelectReminderFrequency: (ReminderFrequency) -> Unit = {},
@@ -210,8 +218,10 @@ fun GardenPreferencesContent(
             AppearanceAndUnitsCard(
                 themeMode = uiState.themeMode,
                 unitSystem = uiState.unitSystem,
+                selectedLanguage = AppLanguage.fromCode(uiState.languageCode),
                 onSelectTheme = onSetThemeMode,
                 onSelectUnitSystem = onSetUnitSystem,
+                onSelectLanguage = onSetLanguage,
             )
         }
         item(key = "rec_rules_card") {
@@ -293,8 +303,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.gardenPreferenceItems
 private fun AppearanceAndUnitsCard(
     themeMode: ThemeMode,
     unitSystem: UnitSystem,
+    selectedLanguage: AppLanguage,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectUnitSystem: (UnitSystem) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().testTag("pref_appearance_card")) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
@@ -317,6 +329,17 @@ private fun AppearanceAndUnitsCard(
                         onClick = { onSelectUnitSystem(system) },
                         label = { Text(unitLabel(system)) },
                         modifier = Modifier.testTag("pref_unit_${system.id}"),
+                    )
+                }
+            }
+            Text(text = stringResource(R.string.preferences_language_label), style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                AppLanguage.entries.forEach { language ->
+                    FilterChip(
+                        selected = selectedLanguage == language,
+                        onClick = { onSelectLanguage(language) },
+                        label = { Text(languageLabel(language)) },
+                        modifier = Modifier.testTag("pref_lang_${language.name.lowercase()}"),
                     )
                 }
             }
@@ -366,6 +389,14 @@ private fun unitLabel(system: UnitSystem): String =
     when (system) {
         UnitSystem.METRIC -> stringResource(R.string.preferences_units_metric)
         UnitSystem.IMPERIAL -> stringResource(R.string.preferences_units_imperial)
+    }
+
+@Composable
+private fun languageLabel(language: AppLanguage): String =
+    when (language) {
+        AppLanguage.SYSTEM -> stringResource(R.string.preferences_language_system)
+        AppLanguage.ENGLISH -> stringResource(R.string.preferences_language_english)
+        AppLanguage.AFRIKAANS -> stringResource(R.string.preferences_language_afrikaans)
     }
 
 @OptIn(ExperimentalLayoutApi::class)

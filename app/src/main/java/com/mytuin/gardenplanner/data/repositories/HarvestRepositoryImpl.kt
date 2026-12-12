@@ -61,6 +61,14 @@ class HarvestRepositoryImpl
             return source.map { rows -> rows.map { it.toDomain() } }
         }
 
+        override fun observeRecentHarvestsInGarden(
+            gardenId: String,
+            limit: Int,
+        ): Flow<List<Harvest>> =
+            harvestDao
+                .observeRecentActiveForGarden(gardenId, limit)
+                .map { rows -> rows.map { it.toDomain() } }
+
         override fun observeHarvestsForPlantInstance(
             plantInstanceId: String,
             includeArchived: Boolean,

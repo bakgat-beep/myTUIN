@@ -129,23 +129,106 @@ class MapEditorGeometryOpsTest {
     }
 
     @Test
-    fun `findSpaceAtPoint returns containing growing space shape`() {
-        val bed1 =
-            MapShape(
-                id = "bed_1",
-                kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = "North Bed"),
-                geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0),
-            )
-        val bed2 =
-            MapShape(
-                id = "bed_2",
-                kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = "South Bed"),
-                geometry = MapEditorGeometryOps.rectangle(4.0, 0.0, 6.0, 2.0),
-            )
-        val match = MapEditorGeometryOps.findSpaceAtPoint(Coordinate(5.0, 1.0), listOf(bed1, bed2))
-        assertEquals("bed_2", match?.id)
-        assertNull(MapEditorGeometryOps.findSpaceAtPoint(Coordinate(20.0, 20.0), listOf(bed1, bed2)))
+    fun `replaceVertex returns null instead of throwing if move creates invalid polygon`() {
+        val polygon = samplePolygon()
+        // Moving vertex 1 (4, 0) by (-4, 0) collapses it onto vertex 0 (0, 0)
+        assertNull(MapEditorGeometryOps.replaceVertex(polygon, 1, Coordinate(-4.0, 0.0)))
     }
+
+    @Test
+    fun `findSpacesAtPoint returns single matching growing space and empty outside`() {
+        val bed1 = spaceShape("bed_1", "North Bed", 0.0, 0.0, 2.0, 2.0)
+        val bed2 = spaceShape("bed_2", "South Bed", 4.0, 0.0, 6.0, 2.0)
+
+        val match = MapEditorGeometryOps.findSpacesAtPoint(Coordinate(5.0, 1.0), listOf(bed1, bed2))
+        assertEquals(listOf("bed_2"), match.map { it.id })
+        assertTrue(MapEditorGeometryOps.findSpacesAtPoint(Coordinate(20.0, 20.0), listOf(bed1, bed2)).isEmpty())
+    }
+
+    @Test
+    fun `findSpacesAtPoint returns all overlapping spaces containing point`() {
+        val bed1 = spaceShape("bed_1", "Bed A", 0.0, 0.0, 4.0, 4.0)
+        val bed2 = spaceShape("bed_2", "Bed B", 2.0, 0.0, 6.0, 4.0)
+
+        val matches = MapEditorGeometryOps.findSpacesAtPoint(Coordinate(3.0, 2.0), listOf(bed1, bed2))
+        assertEquals(setOf("bed_1", "bed_2"), matches.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `findSpacesAtPoint returns nested enclosed spaces ordered smallest first`() {
+        val outer = spaceShape("outer", "Main Border", 0.0, 0.0, 10.0, 10.0)
+        val inner = spaceShape("inner", "Herb Planter", 2.0, 2.0, 4.0, 4.0)
+
+        val matches = MapEditorGeometryOps.findSpacesAtPoint(Coordinate(3.0, 3.0), listOf(outer, inner))
+        assertEquals(listOf("inner", "outer"), matches.map { it.id })
+    }
+
+    @Test
+    fun `findSpacesAtPoint returns adjacent spaces on shared boundary or within tolerance`() {
+        val left = spaceShape("left", "Left Bed", 0.0, 0.0, 2.0, 2.0)
+        val rightTouch = spaceShape("right", "Right Bed", 2.0, 0.0, 4.0, 2.0)
+        val boundaryMatches = MapEditorGeometryOps.findSpacesAtPoint(Coordinate(2.0, 1.0), listOf(left, rightTouch))
+        assertEquals(setOf("left", "right"), boundaryMatches.map { it.id }.toSet())
+
+        val rightGap = spaceShape("right_gap", "Right Bed Gap", 2.3, 0.0, 4.3, 2.0)
+        val nearMatches =
+            MapEditorGeometryOps.findSpacesAtPoint(
+                point = Coordinate(2.15, 1.0),
+                shapes = listOf(left, rightGap),
+                toleranceMetres = 0.4,
+            )
+        assertEquals(setOf("left", "right_gap"), nearMatches.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `findGrowingSpacesForPoint matches overlapping and outside cases accurately`() {
+        val bed1 = domainSpace("gs_1", "Bed 1", 0.0, 0.0, 4.0, 4.0)
+        val bed2 = domainSpace("gs_2", "Bed 2", 2.0, 0.0, 6.0, 4.0)
+
+        val overlapMatches = MapEditorGeometryOps.findGrowingSpacesForPoint(Coordinate(3.0, 2.0), listOf(bed1, bed2))
+        assertEquals(setOf("gs_1", "gs_2"), overlapMatches.map { it.id }.toSet())
+        assertTrue(MapEditorGeometryOps.findGrowingSpacesForPoint(Coordinate(12.0, 12.0), listOf(bed1, bed2)).isEmpty())
+    }
+
+    private fun spaceShape(
+        id: String,
+        name: String,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+    ) = MapShape(
+        id = id,
+        kind = MapShapeKind.GrowingSpace(GrowingSpaceType.RAISED_BED, name = name),
+        geometry = MapEditorGeometryOps.rectangle(x1, y1, x2, y2),
+    )
+
+    private fun domainSpace(
+        id: String,
+        name: String,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+    ) = com.mytuin.gardenplanner.domain.model.garden.GrowingSpace(
+        id = id,
+        gardenId = "g_1",
+        name = name,
+        spaceType = GrowingSpaceType.RAISED_BED,
+        status = com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ACTIVE,
+        geometry = MapEditorGeometryOps.rectangle(x1, y1, x2, y2),
+        lengthMetres = null,
+        widthMetres = null,
+        heightMetres = null,
+        diameterMetres = null,
+        areaSquareMetres = null,
+        volumeCubicMetres = null,
+        description = null,
+        areaId = null,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 
     @Test
     fun `nextNonOverlappingRect skips occupied area`() {

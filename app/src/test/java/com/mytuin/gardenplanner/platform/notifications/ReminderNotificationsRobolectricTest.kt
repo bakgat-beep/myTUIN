@@ -20,6 +20,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.reminders.EvaluateReminderCandidates
 import com.mytuin.gardenplanner.domain.reminders.ReminderCandidate
 import com.mytuin.gardenplanner.domain.reminders.ReminderPlan
+import com.mytuin.gardenplanner.domain.reminders.ReminderPostResult
 import com.mytuin.gardenplanner.domain.reminders.ReminderRouteTarget
 import com.mytuin.gardenplanner.domain.reminders.RunReminderCheckUseCase
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -49,6 +50,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeReminderNotifier
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,9 +103,25 @@ class ReminderNotificationsRobolectricTest {
                 updatedNotifiedSignatures = setOf("sig-1", "sig-2"),
             )
 
-        notifier.notify(gardenName = "Home Patch", plan = plan)
-
         val notificationManager = appContext.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(false)
+        assertEquals(
+            ReminderPostResult.SkippedPermissionDenied,
+            notifier.notify(gardenName = "Home Patch", plan = plan),
+        )
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        assertEquals(
+            ReminderPostResult.SkippedNoCandidates,
+            notifier.notify(
+                gardenName = "Home Patch",
+                plan = plan.copy(candidates = emptyList(), totalEligibleCount = 0, overflowCount = 0),
+            ),
+        )
+
+        val postedResult = notifier.notify(gardenName = "Home Patch", plan = plan)
+        assertEquals(ReminderPostResult.Posted(deliveredCount = 2), postedResult)
+
         val posted = Shadows.shadowOf(notificationManager).allNotifications
         assertEquals(3, posted.size)
         assertTrue(posted.any { it.flags and Notification.FLAG_GROUP_SUMMARY != 0 })
@@ -112,6 +130,39 @@ class ReminderNotificationsRobolectricTest {
 
         notifier.cancelAll()
         assertEquals(0, Shadows.shadowOf(notificationManager).allNotifications.size)
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun androidReminderNotifier_returnsSkippedPermissionDeniedWhenPostNotificationsMissingOnApi33() {
+        Shadows.shadowOf(appContext).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifier = AndroidReminderNotifier(appContext)
+        assertFalse(notifier.canPostNotifications())
+
+        val plan =
+            ReminderPlan(
+                candidates =
+                    listOf(
+                        ReminderCandidate(
+                            inboxItemId = "item-1",
+                            signature = "sig-1",
+                            itemType = InboxItemType.WARNING,
+                            priority = PlanningPriority.CRITICAL,
+                            title = "Water Tomatoes",
+                            body = "Needs watering",
+                            routeTarget = ReminderRouteTarget.Planner,
+                            score = 450,
+                        ),
+                    ),
+                totalEligibleCount = 1,
+                overflowCount = 0,
+                updatedNotifiedSignatures = setOf("sig-1"),
+            )
+
+        assertEquals(
+            ReminderPostResult.SkippedPermissionDenied,
+            notifier.notify(gardenName = "Home Patch", plan = plan),
+        )
     }
 
     @Test
@@ -230,5 +281,86 @@ class ReminderNotificationsRobolectricTest {
             val result = worker.doWork()
             assertEquals(ListenableWorker.Result.success(), result)
             assertNotNull(fakeNotifier.deliveredPlans.singleOrNull())
+        }
+
+    @Test
+    fun gardenReminderWorker_retriesAndSkipsRecordingDeliveryWhenNotifierFails() =
+        runTest {
+            val midday = ZonedDateTime.of(2026, 5, 11, 12, 0, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
+            val clock = FakeClock(midday)
+            val garden =
+                Garden(
+                    id = "garden-1",
+                    name = "Patio",
+                    description = null,
+                    countryCode = null,
+                    region = null,
+                    locality = null,
+                    latitude = null,
+                    longitude = null,
+                    timezone = "UTC",
+                    hemisphere = Hemisphere.SOUTHERN,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val gardenRepo = FakeGardenRepository().apply { insert(garden) }
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val fakeNotifier =
+                FakeReminderNotifier(
+                    canPost = true,
+                    forcedResult = ReminderPostResult.Failed("Permission revoked during post"),
+                )
+            val displayPrefsRepo = FakeDisplayPreferencesRepository(DisplayPreferences.DEFAULTS.copy(remindersEnabled = true))
+            val runCheck =
+                RunReminderCheckUseCase(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository(garden.id)),
+                    refreshInboxItems =
+                        RefreshInboxItems(
+                            gardenRepository = gardenRepo,
+                            growingSpaceRepository = FakeGrowingSpaceRepository(),
+                            plantInstanceRepository = FakePlantInstanceRepository(),
+                            plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                            plantRepository = FakePlantRepository(),
+                            observationRepository = FakeObservationRepository(),
+                            measurementRepository = FakeMeasurementRepository(),
+                            planRepository = FakePlanRepository(),
+                            problemRepository = problemRepo,
+                            experimentRepository = FakeExperimentRepository(),
+                            inboxItemRepository = inboxRepo,
+                            createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                            updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                            clock = clock,
+                        ),
+                    inboxItemRepository = inboxRepo,
+                    problemRepository = problemRepo,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    evaluator = EvaluateReminderCandidates(),
+                    notifier = fakeNotifier,
+                    clock = clock,
+                )
+            val factory =
+                object : WorkerFactory() {
+                    override fun createWorker(
+                        appContext: Context,
+                        workerClassName: String,
+                        workerParameters: WorkerParameters,
+                    ): ListenableWorker = GardenReminderWorker(appContext, workerParameters, runCheck)
+                }
+            val worker =
+                TestListenableWorkerBuilder<GardenReminderWorker>(appContext)
+                    .setWorkerFactory(factory)
+                    .build()
+
+            val result = worker.doWork()
+            assertEquals(ListenableWorker.Result.retry(), result)
+            assertEquals(null, displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+            assertTrue(
+                displayPrefsRepo.preferences
+                    .first()
+                    .notifiedItemSignatures
+                    .isEmpty(),
+            )
         }
 }

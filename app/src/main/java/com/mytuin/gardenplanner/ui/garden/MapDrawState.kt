@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
+import com.mytuin.gardenplanner.domain.model.garden.GeometryValidator
 
 internal const val MIN_POLYGON_VERTEX_COUNT = 3
 
@@ -34,7 +35,7 @@ class MapDrawState(
     }
 
     fun addVertex(coordinate: Coordinate) {
-        if (mode == MapEditMode.DRAW) {
+        if (mode == MapEditMode.DRAW && vertices.lastOrNull() != coordinate) {
             vertices = vertices + coordinate
         }
     }
@@ -46,7 +47,7 @@ class MapDrawState(
     fun buildPolygon(): Geometry.Polygon? {
         if (vertices.size < MIN_POLYGON_VERTEX_COUNT) return null
         val closed = vertices + vertices.first()
-        return Geometry.Polygon(closed)
+        return GeometryValidator.tryPolygon(closed)
     }
 }
 

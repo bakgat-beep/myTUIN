@@ -18,4 +18,9 @@ package com.mytuin.gardenplanner.domain.model.garden
 data class Coordinate(
     val x: Double,
     val y: Double,
-)
+) {
+    init {
+        require(x.isFinite()) { "Coordinate x must be finite; got $x" }
+        require(y.isFinite()) { "Coordinate y must be finite; got $y" }
+    }
+}

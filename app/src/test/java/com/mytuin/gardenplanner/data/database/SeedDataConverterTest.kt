@@ -74,7 +74,15 @@ class SeedDataConverterTest {
             val rotationRepo = RotationGroupRepositoryImpl(firstOpen.rotationGroupDao())
 
             val plants = plantRepo.observePlants().first()
-            assertTrue("Expected at least 10 seeded plants, got ${plants.size}", plants.size >= 10)
+            assertTrue("Expected at least 33 seeded plants, got ${plants.size}", plants.size >= 33)
+            val plantIds = plants.map { it.id }.toSet()
+            listOf("plant_swiss_chard", "plant_butternut", "plant_lemon", "plant_spekboom", "plant_kei_apple")
+                .forEach { expectedId ->
+                    assertTrue("Missing expanded seed plant $expectedId", expectedId in plantIds)
+                }
+
+            val sources = firstOpen.sourceDao().observeAll().first()
+            assertTrue("Expected at least 6 seeded sources, got ${sources.size}", sources.size >= 6)
 
             for (plant in plants) {
                 assertFalse(plant.canonicalName.isBlank())
@@ -87,7 +95,35 @@ class SeedDataConverterTest {
                 plantRepo.observeNotesForPlant(plant.id).first()
                 plantRepo.observeRelationshipsForPlant(plant.id).first()
                 plantRepo.observeProblemRelationshipsForPlant(plant.id).first()
-                plantRepo.observeSourcesForPlant(plant.id).first()
+                val plantSources = plantRepo.observeSourcesForPlant(plant.id).first()
+                assertTrue("Expected source citation for ${plant.id}", plantSources.isNotEmpty())
+            }
+
+            val tomatoAliases = plantRepo.observeAliasesForPlant("plant_tomato").first()
+            assertTrue(
+                "Expected Afrikaans alias Tamatie for plant_tomato",
+                tomatoAliases.any { it.language == "af" && it.alias.equals("Tamatie", ignoreCase = true) },
+            )
+            val spekboomAliases = plantRepo.observeAliasesForPlant("plant_spekboom").first()
+            assertTrue(
+                "Expected Afrikaans alias Spekboom for plant_spekboom",
+                spekboomAliases.any { it.language == "af" && it.alias.equals("Spekboom", ignoreCase = true) },
+            )
+            val keiAppleAliases = plantRepo.observeAliasesForPlant("plant_kei_apple").first()
+            assertTrue(
+                "Expected Afrikaans alias Kei-appel for plant_kei_apple",
+                keiAppleAliases.any { it.language == "af" && it.alias.equals("Kei-appel", ignoreCase = true) },
+            )
+
+            // Perennial/tree additions must keep unknown days_to_maturity honest (absent/NULL)
+            listOf("plant_lemon", "plant_spekboom", "plant_kei_apple").forEach { treeId ->
+                val facts = plantRepo.observeNumericFactsForPlant(treeId).first()
+                assertFalse(
+                    "Did not expect fabricated days_to_maturity for $treeId",
+                    facts.any {
+                        it.factKind == com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind.DAYS_TO_MATURITY
+                    },
+                )
             }
 
             val allMultiValues =
@@ -103,13 +139,16 @@ class SeedDataConverterTest {
 
             val rotationGroups = rotationRepo.observeSystemGroups().first()
             assertFalse(rotationGroups.isEmpty())
+            assertTrue(rotationGroups.any { it.id == "rotationgroup_amaranthaceae" })
 
             firstOpen.close()
             db = null
 
             val reopened = openSeededDatabase().also { db = it }
             val reopenedPlants = createPlantRepository(reopened).observePlants().first()
-            assertTrue(reopenedPlants.size >= 10)
+            assertTrue(reopenedPlants.size == plants.size)
+            val reopenedSources = reopened.sourceDao().observeAll().first()
+            assertTrue(reopenedSources.size == sources.size)
         }
 
     @Test

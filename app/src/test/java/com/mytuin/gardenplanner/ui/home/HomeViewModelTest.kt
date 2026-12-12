@@ -241,6 +241,133 @@ class HomeViewModelTest {
             }
         }
 
+    @Test
+    fun uiState_bounds_recent_feed_and_uses_garden_location_completeness() =
+        runTest(testDispatcher) {
+            val repository = FakeGardenRepository()
+            val activityRepo = FakeActivityRepository()
+            val harvestRepo = FakeHarvestRepository()
+            val partialCoordGarden =
+                sampleGarden().copy(
+                    countryCode = "ZA",
+                    latitude = -33.92,
+                    longitude = null,
+                )
+            repository.insert(partialCoordGarden)
+            repeat(12) { idx ->
+                activityRepo.insert(
+                    com.mytuin.gardenplanner.domain.model.garden.Activity(
+                        id = "act_$idx",
+                        gardenId = partialCoordGarden.id,
+                        activityType = com.mytuin.gardenplanner.domain.vocabulary.ActivityType.WATERING,
+                        occurredAt = (idx + 1) * 1_000L,
+                        createdAt = (idx + 1) * 1_000L,
+                        areaId = null,
+                        growingSpaceId = null,
+                        spatialObjectId = null,
+                        plantInstanceId = null,
+                        planId = null,
+                        quantity = null,
+                        unit = null,
+                        detail = com.mytuin.gardenplanner.domain.model.garden.ActivityDetail.Plain,
+                        dataOrigin = com.mytuin.gardenplanner.domain.vocabulary.DataOrigin.USER_CREATED,
+                        status = RecordStatus.ACTIVE,
+                        notes = null,
+                    ),
+                )
+            }
+            harvestRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.Harvest(
+                    id = "har_backdated",
+                    gardenId = partialCoordGarden.id,
+                    activityId = "act_0",
+                    date =
+                        com.mytuin.gardenplanner.domain.model.garden
+                            .KnownDate(java.time.LocalDate.of(2024, 1, 5)),
+                    quantity = 2.0,
+                    unit = com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit.KILOGRAM,
+                    createdAt = 99_000L,
+                    plantInstanceId = null,
+                    growingSpaceId = null,
+                    sizeCategory = null,
+                    preservationMethod = null,
+                    notes = null,
+                ),
+            )
+
+            val clock = FakeClock()
+            val inboxRepo = FakeInboxItemRepository()
+            val spaceRepo = FakeGrowingSpaceRepository()
+            val instanceRepo = FakePlantInstanceRepository()
+            val planRepo = FakePlanRepository()
+            val obsRepo = FakeObservationRepository()
+            val measRepo = FakeMeasurementRepository()
+            val expRepo = FakeExperimentRepository()
+            val refreshInbox =
+                RefreshInboxItems(
+                    gardenRepository = repository,
+                    growingSpaceRepository = spaceRepo,
+                    plantInstanceRepository = instanceRepo,
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    plantRepository = FakePlantRepository(),
+                    observationRepository = obsRepo,
+                    measurementRepository = measRepo,
+                    planRepository = planRepo,
+                    problemRepository = FakeProblemRepository(),
+                    experimentRepository = expRepo,
+                    inboxItemRepository = inboxRepo,
+                    createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                    clock = clock,
+                )
+            val viewModel =
+                HomeViewModel(
+                    observeActiveGarden = ObserveActiveGarden(repository, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(repository),
+                    setActiveGarden = SetActiveGarden(FakeActiveGardenRepository()),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    growingSpaceRepository = spaceRepo,
+                    plantInstanceRepository = instanceRepo,
+                    inboxItemRepository = inboxRepo,
+                    planRepository = planRepo,
+                    experimentRepository = expRepo,
+                    activityRepository = activityRepo,
+                    observationRepository = obsRepo,
+                    measurementRepository = measRepo,
+                    harvestRepository = harvestRepo,
+                    refreshInboxItems = refreshInbox,
+                    clock = clock,
+                )
+
+            viewModel.uiState.test {
+                assertEquals(HomeUiState.Loading, awaitItem())
+                val ready = awaitItem() as HomeUiState.Ready
+                val locationStep = ready.setupSteps.first { it.kind == SetupStepKind.LOCATION }
+                assertEquals(false, locationStep.isComplete)
+                assertEquals(5, ready.recentFeed.size)
+                assertEquals("harv_har_backdated", ready.recentFeed.first().id)
+
+                repository.updateLocation(
+                    id = partialCoordGarden.id,
+                    location =
+                        com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation(
+                            countryCode = "ZA",
+                            region = null,
+                            locality = null,
+                            latitude = -33.92,
+                            longitude = 18.42,
+                            timezone = null,
+                            hemisphere = Hemisphere.SOUTHERN,
+                        ),
+                    updatedAt = 2_000L,
+                )
+                val updated = awaitItem() as HomeUiState.Ready
+                val updatedLocationStep = updated.setupSteps.first { it.kind == SetupStepKind.LOCATION }
+                assertTrue(updatedLocationStep.isComplete)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
     private fun sampleGarden(): Garden =
         Garden(
             id = "garden_test_0001",

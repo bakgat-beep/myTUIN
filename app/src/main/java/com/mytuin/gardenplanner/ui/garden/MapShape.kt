@@ -27,6 +27,7 @@ sealed interface MapShapeKind {
         val thematicStyle: ShapeStyle? = null,
         val overlayBadge: String? = null,
         val areaId: String? = null,
+        val containedPlantTags: List<SpacePlantFilterTag> = emptyList(),
     ) : MapShapeKind
 
     data class SpatialObject(
@@ -40,6 +41,7 @@ sealed interface MapShapeKind {
         val areaType: AreaType = AreaType.ZONE,
         val description: String? = null,
         val spaceCount: Int = 0,
+        val containedPlantTags: List<SpacePlantFilterTag> = emptyList(),
     ) : MapShapeKind
 
     data class Plant(
@@ -51,6 +53,9 @@ sealed interface MapShapeKind {
         val plantId: String? = null,
         val canonicalPlantName: String? = null,
         val plantFamily: String? = null,
+        val cultivarId: String? = null,
+        val cultivarName: String? = null,
+        val seasonMatch: MapSeasonMatch = MapSeasonMatch.NONE,
     ) : MapShapeKind {
         fun iconKind(): PlantIconKind =
             PlantIconResolver.resolve(

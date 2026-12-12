@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.reminders.ReminderRouteTarget
+import com.mytuin.gardenplanner.platform.locale.AppLocaleController
 import com.mytuin.gardenplanner.platform.notifications.ReminderNotificationIntents
 import com.mytuin.gardenplanner.ui.navigation.MyTuinNavHost
 import com.mytuin.gardenplanner.ui.theme.MyTuinTheme
@@ -33,6 +35,15 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val themeMode by mainViewModel.themeMode.collectAsStateWithLifecycle()
+            val languageCode by mainViewModel.languageCode.collectAsStateWithLifecycle()
+            LaunchedEffect(languageCode) {
+                val code = languageCode ?: return@LaunchedEffect
+                AppLocaleController.applyLocale(
+                    context = this@MainActivity,
+                    languageCode = code,
+                    recreateOnLegacyChange = true,
+                )
+            }
             val darkTheme =
                 when (themeMode) {
                     ThemeMode.SYSTEM -> isSystemInDarkTheme()

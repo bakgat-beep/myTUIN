@@ -40,6 +40,8 @@ interface ExperimentRepository {
 
     fun observeLinksForExperiment(experimentId: String): Flow<List<ExperimentLink>>
 
+    fun observeLinksInGarden(gardenId: String): Flow<List<ExperimentLink>>
+
     suspend fun addLink(link: ExperimentLink)
 
     suspend fun removeLink(

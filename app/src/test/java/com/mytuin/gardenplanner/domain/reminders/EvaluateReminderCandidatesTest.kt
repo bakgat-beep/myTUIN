@@ -302,6 +302,85 @@ class EvaluateReminderCandidatesTest {
             assertEquals(ReminderRunOutcome.SKIPPED_COOLDOWN, useCase().outcome)
         }
 
+    @Test
+    fun runReminderCheck_doesNotRecordDeliveryWhenNotifierFailsOrDeniesPermissionOrPostsZero() =
+        runTest {
+            val midday = ZonedDateTime.of(2026, 5, 11, 12, 0, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
+            val clock = FakeClock(midday)
+            val gardenRepo = FakeGardenRepository().apply { insert(garden.copy(countryCode = null)) }
+            val activeGardenRepo = FakeActiveGardenRepository(garden.id)
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val displayPrefsRepo = FakeDisplayPreferencesRepository(DisplayPreferences.DEFAULTS.copy(remindersEnabled = true))
+            val notifier = FakeReminderNotifier(canPost = true)
+            val refreshInbox =
+                RefreshInboxItems(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = FakeGrowingSpaceRepository(),
+                    plantInstanceRepository = FakePlantInstanceRepository(),
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    plantRepository = FakePlantRepository(),
+                    observationRepository = FakeObservationRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    planRepository = FakePlanRepository(),
+                    problemRepository = problemRepo,
+                    experimentRepository = FakeExperimentRepository(),
+                    inboxItemRepository = inboxRepo,
+                    createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                    clock = clock,
+                )
+            val useCase =
+                RunReminderCheckUseCase(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
+                    refreshInboxItems = refreshInbox,
+                    inboxItemRepository = inboxRepo,
+                    problemRepository = problemRepo,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    evaluator = evaluator,
+                    notifier = notifier,
+                    clock = clock,
+                )
+
+            notifier.forcedResult = ReminderPostResult.Failed("SecurityException")
+            val failed = useCase()
+            assertEquals(ReminderRunOutcome.FAILED, failed.outcome)
+            assertEquals(null, displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+            assertTrue(
+                displayPrefsRepo.preferences
+                    .first()
+                    .notifiedItemSignatures
+                    .isEmpty(),
+            )
+
+            notifier.forcedResult = ReminderPostResult.SkippedPermissionDenied
+            val deniedAfterGate = useCase()
+            assertEquals(ReminderRunOutcome.SKIPPED_NO_PERMISSION, deniedAfterGate.outcome)
+            assertEquals(null, displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+            assertTrue(
+                displayPrefsRepo.preferences
+                    .first()
+                    .notifiedItemSignatures
+                    .isEmpty(),
+            )
+
+            notifier.forcedResult = ReminderPostResult.Posted(deliveredCount = 0)
+            val postedZero = useCase()
+            assertEquals(ReminderRunOutcome.SKIPPED_NO_CANDIDATES, postedZero.outcome)
+            assertEquals(null, displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+
+            notifier.forcedResult = null
+            val retriedSuccess = useCase()
+            assertEquals(ReminderRunOutcome.DELIVERED, retriedSuccess.outcome)
+            assertEquals(midday, displayPrefsRepo.preferences.first().lastReminderSentAtMillis)
+            assertTrue(
+                displayPrefsRepo.preferences
+                    .first()
+                    .notifiedItemSignatures
+                    .isNotEmpty(),
+            )
+        }
+
     private fun sampleItem(
         id: String,
         type: InboxItemType,

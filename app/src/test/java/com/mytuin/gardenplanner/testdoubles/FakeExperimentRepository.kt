@@ -8,6 +8,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 class FakeExperimentRepository : ExperimentRepository {
@@ -65,6 +66,12 @@ class FakeExperimentRepository : ExperimentRepository {
 
     override fun observeLinksForExperiment(experimentId: String): Flow<List<ExperimentLink>> =
         links.map { rows -> rows.filter { it.experimentId == experimentId } }
+
+    override fun observeLinksInGarden(gardenId: String): Flow<List<ExperimentLink>> =
+        combine(experiments, links) { expRows, linkRows ->
+            val gardenExpIds = expRows.filter { it.gardenId == gardenId }.mapTo(mutableSetOf()) { it.id }
+            linkRows.filter { it.experimentId in gardenExpIds }
+        }
 
     override suspend fun addLink(link: ExperimentLink) {
         links.value =

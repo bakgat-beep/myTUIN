@@ -32,6 +32,14 @@ class MeasurementRepositoryImpl
                 .observeForGarden(gardenId)
                 .map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeRecentMeasurementsInGarden(
+            gardenId: String,
+            limit: Int,
+        ): Flow<List<Measurement>> =
+            measurementDao
+                .observeRecentForGarden(gardenId, limit)
+                .map { rows -> rows.map { it.toDomain() } }
+
         override fun observeMeasurementsForPlantInstance(plantInstanceId: String): Flow<List<Measurement>> =
             measurementDao
                 .observeForPlantInstance(plantInstanceId)

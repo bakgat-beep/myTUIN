@@ -440,6 +440,165 @@ class EvaluateSpaceRecommendationsTest {
             assertEquals(null, disabledEval.experimentNotes)
         }
 
+    @Test
+    fun recommendation_uses_midpoint_for_range_only_spacing_and_avoids_per_experiment_link_queries() =
+        runTest {
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(
+                        Garden(
+                            id = "g1",
+                            name = "Plot",
+                            description = null,
+                            countryCode = "ZA",
+                            region = null,
+                            locality = null,
+                            latitude = null,
+                            longitude = null,
+                            timezone = null,
+                            hemisphere = Hemisphere.SOUTHERN,
+                            status = RecordStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(
+                        GrowingSpace(
+                            id = "bed1",
+                            gardenId = "g1",
+                            name = "Small Box",
+                            spaceType = GrowingSpaceType.RAISED_BED,
+                            status = RecordStatus.ACTIVE,
+                            geometry = null,
+                            lengthMetres = 0.5,
+                            widthMetres = 0.3,
+                            heightMetres = null,
+                            diameterMetres = null,
+                            areaSquareMetres = 0.15,
+                            volumeCubicMetres = null,
+                            description = null,
+                            areaId = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("p_pepper", "Pepper", containerSuitable = true, origin = DataOrigin.BUILT_IN)),
+                    initialNumericFacts =
+                        listOf(
+                            com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact(
+                                plantId = "p_pepper",
+                                factKind = com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind.SPACING,
+                                minValue = 20.0,
+                                maxValue = 60.0,
+                                typicalValue = null,
+                                unit = com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit.CENTIMETRE,
+                                notes = null,
+                            ),
+                        ),
+                )
+            var perExperimentCalls = 0
+            var gardenLinkCalls = 0
+            val backingExpRepo = FakeExperimentRepository()
+            backingExpRepo.insert(
+                Experiment(
+                    id = "exp1",
+                    gardenId = "g1",
+                    name = "Trial 1",
+                    question = "Q1?",
+                    hypothesis = null,
+                    status = ExperimentStatus.ACTIVE,
+                    startDate = null,
+                    endDate = null,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            val expRepo =
+                object : com.mytuin.gardenplanner.domain.repository.ExperimentRepository by backingExpRepo {
+                    override fun observeLinksForExperiment(experimentId: String) =
+                        kotlinx.coroutines.flow.flow {
+                            perExperimentCalls += 1
+                            emit(emptyList<com.mytuin.gardenplanner.domain.model.garden.ExperimentLink>())
+                        }
+
+                    override fun observeLinksInGarden(gardenId: String) =
+                        kotlinx.coroutines.flow.flow {
+                            gardenLinkCalls += 1
+                            emit(emptyList<com.mytuin.gardenplanner.domain.model.garden.ExperimentLink>())
+                        }
+                }
+            val instanceRepo =
+                FakePlantInstanceRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+                            id = "pi_existing",
+                            gardenId = "g1",
+                            plantId = "p_pepper",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = "bed1",
+                            spatialObjectId = null,
+                            name = "Pepper",
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val useCase =
+                EvaluateSpaceRecommendations(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    plantInstanceRepository = instanceRepo,
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    observationRepository = FakeObservationRepository(),
+                    soilRecordRepository = FakeSoilRecordRepository(),
+                    harvestRepository = FakeHarvestRepository(),
+                    harvestLossRepository = FakeHarvestLossRepository(),
+                    problemRepository = FakeProblemRepository(),
+                    spatialObjectRepository = FakeSpatialObjectRepository(),
+                    gardenPreferenceRepository = FakeGardenPreferenceRepository(),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    activityRepository = FakeActivityRepository(),
+                    experimentRepository = expRepo,
+                    recommendationRepository = FakeRecommendationRepository(),
+                    userDecisionRepository = FakeUserDecisionRepository(),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    engine = RecommendationEngine(SoilProfileEstimator()),
+                    clock = clock,
+                )
+
+            val eval = useCase("g1", "bed1")!!.evaluations.single()
+            assertEquals(0, perExperimentCalls)
+            assertEquals(1, gardenLinkCalls)
+            assertEquals(40.0, eval.cropFitEstimate?.spec?.spacingCm ?: 0.0, 1e-4)
+            assertTrue(
+                eval.factors.any {
+                    it.ruleId == RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY &&
+                        it.result == com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult.MARGINAL
+                },
+            )
+        }
+
     private fun samplePlant(
         id: String,
         name: String,

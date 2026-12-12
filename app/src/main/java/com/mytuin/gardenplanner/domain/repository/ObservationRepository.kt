@@ -21,6 +21,11 @@ interface ObservationRepository {
         includeArchived: Boolean = false,
     ): Flow<List<Observation>>
 
+    fun observeRecentObservationsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Observation>>
+
     fun observeObservationsForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean = false,

@@ -308,7 +308,7 @@ private fun PlantDetailDialogs(
             initial = editingResolved,
             initialOverride = editingCultivarId?.let { uiState.cultivarOverridesById[it] },
             isSaving = uiState.isSavingCultivar,
-            errorMessage = uiState.cultivarSaveError,
+            errorMessage = uiState.cultivarSaveErrorRes?.let { stringResource(it) } ?: uiState.cultivarSaveError,
             onSave = onSaveCultivar,
             onDismiss = onDismissEditor,
         )
@@ -1113,36 +1113,48 @@ private fun PlantDetailSourceRow(
                 Text(text = src.title, style = MaterialTheme.typography.bodyMedium)
                 SourceStatusPill(status = src.status)
             }
-            val typeLabel = src.typeEnum?.let { stringResource(sourceTypeLabelRes(it)) } ?: src.sourceType
-            val relLabel = src.relationshipEnum?.let { stringResource(sourceRelationshipLabelRes(it)) } ?: src.relationship
-            val scopeLabel = src.geographicScope?.let { stringResource(geographicScopeLabelRes(it)) }
-            val dateLabel = src.publicationDate?.date?.toString()
-            val meta =
-                listOfNotNull(src.authorOrOrg, typeLabel, relLabel, scopeLabel, dateLabel)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            src.url?.takeIf { it.isNotBlank() }?.let { url ->
-                Text(text = url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            }
-            src.notes?.takeIf { it.isNotBlank() }?.let { notes ->
-                Text(
-                    text = notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            PlantSourceMetaText(src = src)
         }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = src.title,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PlantSourceMetaText(src: PlantSourceUi) {
+    val typeLabel = src.typeEnum?.let { stringResource(sourceTypeLabelRes(it)) } ?: src.sourceType
+    val relLabel = src.relationshipEnum?.let { stringResource(sourceRelationshipLabelRes(it)) } ?: src.relationship
+    val scopeLabel = src.geographicScope?.let { stringResource(geographicScopeLabelRes(it)) }
+    val dateLabel = src.publicationDate?.date?.toString()
+    val meta =
+        listOfNotNull(src.authorOrOrg, typeLabel, relLabel, scopeLabel, dateLabel)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+    if (meta.isNotEmpty()) {
+        Text(
+            text = meta,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    src.url?.takeIf { it.isNotBlank() }?.let { url ->
+        Text(text = url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    }
+    src.linkNotes?.takeIf { it.isNotBlank() }?.let { linkNote ->
+        Text(
+            text = linkNote,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    src.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+        Text(
+            text = notes,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
@@ -86,6 +87,7 @@ class GardenPreferencesViewModel
                             garden = bundle.garden,
                             themeMode = displayPrefs.themeMode,
                             unitSystem = displayPrefs.unitSystem,
+                            languageCode = displayPrefs.languageCode,
                             includeExperimentalRules = displayPrefs.includeExperimentalRules,
                             remindersEnabled = displayPrefs.remindersEnabled,
                             reminderFrequency = displayPrefs.reminderFrequency,
@@ -138,6 +140,12 @@ class GardenPreferencesViewModel
         fun setUnitSystem(unitSystem: UnitSystem) {
             viewModelScope.launch {
                 displayPreferencesRepository.setUnitSystem(unitSystem)
+            }
+        }
+
+        fun setLanguage(language: AppLanguage) {
+            viewModelScope.launch {
+                displayPreferencesRepository.setLanguageCode(language.code)
             }
         }
 
@@ -207,6 +215,7 @@ class GardenPreferencesViewModel
                             ReminderRunOutcome.SKIPPED_NO_PERMISSION -> R.string.preferences_reminders_status_no_permission to null
                             ReminderRunOutcome.SKIPPED_DISABLED -> R.string.preferences_reminders_status_no_candidates to null
                             ReminderRunOutcome.SKIPPED_NO_CANDIDATES -> R.string.preferences_reminders_status_no_candidates to null
+                            ReminderRunOutcome.FAILED -> R.string.preferences_reminders_status_failed to null
                         }
                     _uiState.update {
                         it.copy(
@@ -219,7 +228,7 @@ class GardenPreferencesViewModel
                     _uiState.update { it.copy(errorMessage = e.message) }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to run reminder check", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to check reminders.") }
+                    _uiState.update { it.copy(errorMessageRes = R.string.preferences_error_check_reminders) }
                 }
             }
         }
@@ -239,10 +248,15 @@ class GardenPreferencesViewModel
                 } catch (e: DomainError) {
                     _uiState.update { it.copy(errorMessage = e.message) }
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update preferences.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = e.message,
+                            errorMessageRes = if (e.message == null) R.string.preferences_error_update else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update priority preference", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to update preferences.") }
+                    _uiState.update { it.copy(errorMessageRes = R.string.preferences_error_update) }
                 }
             }
         }
@@ -258,10 +272,15 @@ class GardenPreferencesViewModel
                 } catch (e: DomainError) {
                     _uiState.update { it.copy(errorMessage = e.message) }
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update preferences.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = e.message,
+                            errorMessageRes = if (e.message == null) R.string.preferences_error_update else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update plant preference", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to update preferences.") }
+                    _uiState.update { it.copy(errorMessageRes = R.string.preferences_error_update) }
                 }
             }
         }
@@ -271,7 +290,7 @@ class GardenPreferencesViewModel
         }
 
         fun clearError() {
-            _uiState.update { it.copy(errorMessage = null) }
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
         }
 
         private data class GardenPrefBundle(

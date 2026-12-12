@@ -352,7 +352,7 @@ private fun ShellBody(
     }
 }
 
-private fun navigateToTopLevel(
+internal fun navigateToTopLevel(
     navController: NavHostController,
     route: String,
 ) {
@@ -382,7 +382,7 @@ private fun routeReminderTarget(
 }
 
 @Composable
-private fun ShellBottomBar(
+internal fun ShellBottomBar(
     navController: NavHostController,
     navBackStackEntry: NavBackStackEntry?,
 ) {

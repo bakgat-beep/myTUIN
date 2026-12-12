@@ -37,6 +37,17 @@ class FakeHarvestRepository : HarvestRepository {
                 }.sortedByDescending { it.date.date }
         }
 
+    override fun observeRecentHarvestsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Harvest>> =
+        store.map { rows ->
+            rows
+                .filter { it.gardenId == gardenId && it.id !in archivedIds }
+                .sortedWith(compareByDescending<Harvest> { it.createdAt }.thenByDescending { it.id })
+                .take(limit.coerceAtLeast(0))
+        }
+
     override fun observeHarvestsForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean,

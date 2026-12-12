@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.Flow
 interface MeasurementRepository {
     fun observeMeasurementsInGarden(gardenId: String): Flow<List<Measurement>>
 
+    fun observeRecentMeasurementsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Measurement>>
+
     fun observeMeasurementsForPlantInstance(plantInstanceId: String): Flow<List<Measurement>>
 
     fun observeMeasurementsInGrowingSpace(growingSpaceId: String): Flow<List<Measurement>>

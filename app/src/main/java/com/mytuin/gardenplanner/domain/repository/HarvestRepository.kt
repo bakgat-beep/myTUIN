@@ -18,6 +18,11 @@ interface HarvestRepository {
         includeArchived: Boolean = false,
     ): Flow<List<Harvest>>
 
+    fun observeRecentHarvestsInGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<Harvest>>
+
     fun observeHarvestsForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean = false,

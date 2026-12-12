@@ -33,6 +33,19 @@ interface MeasurementDao {
     @Query(
         """
     SELECT * FROM measurement
+    WHERE garden_id = :gardenId
+    ORDER BY measured_at_epoch_day DESC, created_at DESC, id DESC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentForGarden(
+        gardenId: String,
+        limit: Int,
+    ): Flow<List<MeasurementEntity>>
+
+    @Query(
+        """
+    SELECT * FROM measurement
     WHERE plant_instance_id = :plantInstanceId
     ORDER BY measured_at_epoch_day DESC
     """,

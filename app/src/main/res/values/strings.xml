@@ -74,6 +74,7 @@
     <string name="edit_location_country_error">Enter a two-letter country code</string>
     <string name="edit_location_latitude_error">Latitude must be between -90 and 90</string>
     <string name="edit_location_longitude_error">Longitude must be between -180 and 180</string>
+    <string name="edit_location_coordinate_pair_error">Enter both latitude and longitude together</string>
     <string name="edit_location_save_error_generic">We couldn\'t save that change. Try again.</string>
 
     <string name="location_updated_message">Location updated</string>
@@ -944,6 +945,8 @@
     <string name="map_shape_kind_area">Garden area</string>
     <string name="map_overlap_picker_title">Multiple items here</string>
     <string name="map_overlap_picker_subtitle">Choose which item to select:</string>
+    <string name="map_plant_space_picker_title">Choose growing space</string>
+    <string name="map_plant_space_picker_subtitle">Multiple growing spaces match this spot. Pick which one holds this plant:</string>
     <string name="map_filter_hidden_areas">Areas hidden</string>
     <string name="map_filter_hidden_spaces">Beds hidden</string>
     <string name="map_filter_hidden_objects">Objects hidden</string>
@@ -2119,6 +2122,27 @@
     <string name="preferences_reminders_status_no_garden">Create or select a garden before checking reminders.</string>
     <string name="preferences_reminders_status_no_permission">Allow notification permission to receive reminders.</string>
     <string name="preferences_reminders_status_cooldown">Reminder cooldown is active — check Inbox for current items.</string>
+    <string name="preferences_reminders_status_failed">Could not post reminder notifications. Try again.</string>
+
+    <!-- P2.3: Composable map filters -->
+    <string name="map_layers_plant_filter_header">Plant</string>
+    <string name="map_layers_family_filter_header">Plant family</string>
+    <string name="map_layers_cultivar_filter_header">Cultivar</string>
+    <string name="map_layers_season_filter_header">Seasonal timing</string>
+    <string name="map_filter_any">All</string>
+    <string name="map_season_filter_any">Any season</string>
+    <string name="map_season_filter_active">Active this month</string>
+    <string name="map_season_filter_upcoming">Upcoming window</string>
+    <string name="map_filter_plant_chip_format">Plant: %1$s</string>
+    <string name="map_filter_family_chip_format">Family: %1$s</string>
+    <string name="map_filter_cultivar_chip_format">Cultivar: %1$s</string>
+
+    <!-- P2.4: App language preference & localized error messages -->
+    <string name="preferences_language_label">Language</string>
+    <string name="preferences_language_system">System</string>
+    <string name="preferences_language_english">English</string>
+    <string name="preferences_language_afrikaans">Afrikaans</string>
+    <string name="preferences_error_check_reminders">Failed to check reminders.</string>
+    <string name="preferences_error_update">Failed to update preferences.</string>
+    <string name="plant_detail_error_save_cultivar">Failed to save cultivar.</string>
 </resources>
-
-

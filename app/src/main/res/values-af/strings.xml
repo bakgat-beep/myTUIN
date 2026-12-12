@@ -74,6 +74,7 @@
     <string name="edit_location_country_error">Voer \'n twee-letter landkode in</string>
     <string name="edit_location_latitude_error">Breedtegraad moet tussen -90 en 90 wees</string>
     <string name="edit_location_longitude_error">Lengtegraad moet tussen -180 en 180 wees</string>
+    <string name="edit_location_coordinate_pair_error">Voer beide breedtegraad en lengtegraad saam in</string>
     <string name="edit_location_save_error_generic">Ons kon nie daardie verandering stoor nie. Probeer weer.</string>
 
     <string name="location_updated_message">Ligging opgedateer</string>
@@ -940,6 +941,8 @@
     <string name="map_shape_kind_area">Tuinsone</string>
     <string name="map_overlap_picker_title">Veelvuldige items hier</string>
     <string name="map_overlap_picker_subtitle">Kies watter item om te selekteer:</string>
+    <string name="map_plant_space_picker_title">Kies groeiarea</string>
+    <string name="map_plant_space_picker_subtitle">Veelvuldige groeiareas pas by hierdie plek. Kies aan watter een hierdie plant behoort:</string>
     <string name="map_filter_hidden_areas">Sones versteek</string>
     <string name="map_filter_hidden_spaces">Beddings versteek</string>
     <string name="map_filter_hidden_objects">Strukture versteek</string>
@@ -2114,4 +2117,27 @@
     <string name="preferences_reminders_status_no_garden">Skep of kies \'n tuin voordat herinnerings gekontroleer word.</string>
     <string name="preferences_reminders_status_no_permission">Laat kennisgewingtoestemming toe om herinnerings te ontvang.</string>
     <string name="preferences_reminders_status_cooldown">Herinnering-afkoelperiode is aktief — kyk in die Inkassie vir huidige items.</string>
+    <string name="preferences_reminders_status_failed">Kon nie herinneringkennisgewings plaas nie. Probeer weer.</string>
+
+    <!-- P2.3: Saamstelbare kaartfilters -->
+    <string name="map_layers_plant_filter_header">Plant</string>
+    <string name="map_layers_family_filter_header">Plantfamilie</string>
+    <string name="map_layers_cultivar_filter_header">Kultivar</string>
+    <string name="map_layers_season_filter_header">Seisoen-tydsberekening</string>
+    <string name="map_filter_any">Almal</string>
+    <string name="map_season_filter_any">Enige seisoen</string>
+    <string name="map_season_filter_active">Aktief hierdie maand</string>
+    <string name="map_season_filter_upcoming">Opkomende venster</string>
+    <string name="map_filter_plant_chip_format">Plant: %1$s</string>
+    <string name="map_filter_family_chip_format">Familie: %1$s</string>
+    <string name="map_filter_cultivar_chip_format">Kultivar: %1$s</string>
+
+    <!-- P2.4: Toepassingstaalvoorkeur & gelokaliseerde foutboodskappe -->
+    <string name="preferences_language_label">Taal</string>
+    <string name="preferences_language_system">Stelsel</string>
+    <string name="preferences_language_english">Engels</string>
+    <string name="preferences_language_afrikaans">Afrikaans</string>
+    <string name="preferences_error_check_reminders">Kon nie herinnerings kontroleer nie.</string>
+    <string name="preferences_error_update">Kon nie voorkeure opdateer nie.</string>
+    <string name="plant_detail_error_save_cultivar">Kon nie kultivar stoor nie.</string>
 </resources>
