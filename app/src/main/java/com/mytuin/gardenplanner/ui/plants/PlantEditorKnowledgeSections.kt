@@ -84,10 +84,10 @@ fun BuiltInModeSelectorCard(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 FilterChip(
-                    selected = mode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
-                    onClick = { onModeSelect(BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY) },
-                    label = { Text(stringResource(R.string.plant_editor_mode_overlay)) },
-                    modifier = Modifier.testTag("plant_editor_mode_overlay_chip"),
+                    selected = mode == BuiltInSaveMode.EDIT_IN_PLACE,
+                    onClick = { onModeSelect(BuiltInSaveMode.EDIT_IN_PLACE) },
+                    label = { Text(stringResource(R.string.plant_editor_mode_edit_direct)) },
+                    modifier = Modifier.testTag("plant_editor_mode_edit_direct_chip"),
                 )
                 FilterChip(
                     selected = mode == BuiltInSaveMode.CLONE_AS_CUSTOM,
@@ -99,10 +99,10 @@ fun BuiltInModeSelectorCard(
             Text(
                 text =
                     stringResource(
-                        if (mode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY) {
-                            R.string.plant_editor_overlay_banner
-                        } else {
-                            R.string.plant_editor_builtin_copy_banner
+                        when (mode) {
+                            BuiltInSaveMode.EDIT_IN_PLACE -> R.string.plant_editor_edit_direct_banner
+                            BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY -> R.string.plant_editor_overlay_banner
+                            BuiltInSaveMode.CLONE_AS_CUSTOM -> R.string.plant_editor_builtin_copy_banner
                         },
                     ),
                 style = MaterialTheme.typography.bodySmall,

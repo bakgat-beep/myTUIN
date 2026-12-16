@@ -23,6 +23,7 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
 import com.mytuin.gardenplanner.domain.model.plant.PlantRelationship
 import com.mytuin.gardenplanner.domain.model.plant.PlantSource
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.plant.CultivarTraitResolver
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
@@ -35,6 +36,8 @@ import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.DeleteCultivar
+import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObserveCultivarsForPlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
@@ -70,6 +73,8 @@ class PlantDetailViewModel
         private val plantRepository: PlantRepository,
         private val writeRepository: PlantKnowledgeWriteRepository,
         private val saveCustomCultivar: SaveCustomCultivar,
+        private val deletePlantUseCase: DeletePlant,
+        private val deleteCultivarUseCase: DeleteCultivar,
         private val rotationGroupRepository: RotationGroupRepository,
         private val sourceRepository: SourceRepository,
         private val problemRepository: ProblemRepository,
@@ -141,7 +146,7 @@ class PlantDetailViewModel
                     combine(
                         plantFlow,
                         plantRepository.observeAliasesForPlant(plantId),
-                        observeCultivarsForPlant(plantId),
+                        observeCultivarsForPlant(plantId).map { list -> list.filter { it.isCatalogVisible() } },
                         plantRepository.observeNumericFactsForPlant(plantId),
                         plantRepository.observeTemporalFactsForPlant(plantId),
                     ) { plant, aliases, cultivars, numericFacts, temporalFacts ->
@@ -203,7 +208,7 @@ class PlantDetailViewModel
             extras: PlantExtrasBundle,
         ) {
             val plant = knowledge.plant
-            if (plant == null) {
+            if (plant == null || plant.status == RecordStatus.ARCHIVED) {
                 _uiState.update { it.copy(isLoading = false, loadError = true) }
                 return
             }
@@ -322,6 +327,59 @@ class PlantDetailViewModel
 
         fun clearCultivarSaveError() {
             _uiState.update { it.copy(cultivarSaveError = null, cultivarSaveErrorRes = null) }
+        }
+
+        fun deletePlant(onDeleted: () -> Unit) {
+            if (_uiState.value.isDeleting) return
+            viewModelScope.launch {
+                _uiState.update { it.copy(isDeleting = true, deleteError = null, deleteErrorRes = null) }
+                deletePlantUseCase(plantId).fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(isDeleting = false, deleteError = null, deleteErrorRes = null) }
+                        onDeleted()
+                    },
+                    onFailure = { error ->
+                        Log.w(TAG, "Failed to delete plant $plantId", error)
+                        _uiState.update {
+                            it.copy(
+                                isDeleting = false,
+                                deleteError = error.message,
+                                deleteErrorRes = if (error.message == null) R.string.plant_delete_error else null,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        fun deleteCultivar(
+            cultivarId: String,
+            onDeleted: () -> Unit = {},
+        ) {
+            if (_uiState.value.isDeleting) return
+            viewModelScope.launch {
+                _uiState.update { it.copy(isDeleting = true, deleteError = null, deleteErrorRes = null) }
+                deleteCultivarUseCase(cultivarId).fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(isDeleting = false, deleteError = null, deleteErrorRes = null) }
+                        onDeleted()
+                    },
+                    onFailure = { error ->
+                        Log.w(TAG, "Failed to delete cultivar $cultivarId", error)
+                        _uiState.update {
+                            it.copy(
+                                isDeleting = false,
+                                deleteError = error.message,
+                                deleteErrorRes = if (error.message == null) R.string.cultivar_delete_error else null,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        fun clearDeleteError() {
+            _uiState.update { it.copy(deleteError = null, deleteErrorRes = null) }
         }
 
         fun selectCultivarForSpace(

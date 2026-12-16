@@ -41,6 +41,12 @@ object RecommendationRuleRegistry {
     const val RULE_GARDEN_PROBLEMS = "rule_garden_problems"
     const val RULE_EXPERIMENT_FINDING = "rule_experiment_finding"
     const val RULE_GROWTH_STAGE = "rule_growth_stage"
+    const val RULE_SUCCESSION_FIT = "rule_succession_fit"
+    const val RULE_MATURITY_WINDOW = "rule_maturity_window"
+    const val RULE_SOILBORNE_DISEASE_HISTORY = "rule_soilborne_disease_history"
+    const val RULE_MICROCLIMATE_DISEASE_RISK = "rule_microclimate_disease_risk"
+    const val RULE_NEARBY_ADJACENCY = "rule_nearby_adjacency"
+    const val RULE_STRUCTURE_EFFECT = "rule_structure_effect"
 
     val specs: Map<String, RecommendationRuleSpec> =
         listOf(
@@ -72,6 +78,28 @@ object RecommendationRuleRegistry {
                 status = RuleStatus.EXPERIMENTAL,
             ),
             spec(RULE_GROWTH_STAGE, SuitabilityDimension.TIMING, "Growth-stage sensitivity, dormancy, and stage uncertainty"),
+            spec(RULE_SUCCESSION_FIT, SuitabilityDimension.ROTATION, "Succession planting fit after recent or planned crops"),
+            spec(RULE_MATURITY_WINDOW, SuitabilityDimension.TIMING, "Germination and maturity days vs remaining safe season"),
+            spec(
+                RULE_SOILBORNE_DISEASE_HISTORY,
+                SuitabilityDimension.HISTORY,
+                "Historical soil-borne disease persistence beyond resolution",
+            ),
+            spec(
+                RULE_MICROCLIMATE_DISEASE_RISK,
+                SuitabilityDimension.HISTORY,
+                "Elevated fungal/blight risk from humidity, wet soil, or crowding",
+            ),
+            spec(
+                RULE_NEARBY_ADJACENCY,
+                SuitabilityDimension.RELATIONSHIPS,
+                "Cross-bed companion, antagonist, disease-spread, and shade interactions",
+            ),
+            spec(
+                RULE_STRUCTURE_EFFECT,
+                SuitabilityDimension.LIGHT,
+                "Shading and shelter effects from nearby mapped structures",
+            ),
         ).associateBy { it.ruleId }
 
     fun statusOf(ruleId: String?): RuleStatus = specs[ruleId]?.status ?: RuleStatus.ACTIVE

@@ -622,6 +622,9 @@ fun QuickCreateSpaceOnMapDialog(
     var selectedType by remember { mutableStateOf(GrowingSpaceType.RAISED_BED) }
     var widthText by remember { mutableStateOf(DEFAULT_SPACE_WIDTH_M.toString()) }
     var lengthText by remember { mutableStateOf(DEFAULT_SPACE_LENGTH_M.toString()) }
+    val parsedWidth = parseValidDimension(widthText)
+    val parsedLength = parseValidDimension(lengthText)
+    val hasDimError = parsedWidth == null || parsedLength == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -632,6 +635,9 @@ fun QuickCreateSpaceOnMapDialog(
                 selectedType = selectedType,
                 widthText = widthText,
                 lengthText = lengthText,
+                widthError = parsedWidth == null,
+                lengthError = parsedLength == null,
+                showDimError = hasDimError,
                 onNameChange = { name = it },
                 onTypeChange = { selectedType = it },
                 onWidthChange = { widthText = it },
@@ -641,11 +647,11 @@ fun QuickCreateSpaceOnMapDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val w = parseDimensionOrDefault(widthText, DEFAULT_SPACE_WIDTH_M)
-                    val l = parseDimensionOrDefault(lengthText, DEFAULT_SPACE_LENGTH_M)
-                    onConfirm(name.trim(), selectedType, w, l)
+                    if (parsedWidth != null && parsedLength != null && name.isNotBlank()) {
+                        onConfirm(name.trim(), selectedType, parsedWidth, parsedLength)
+                    }
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !hasDimError,
                 modifier = Modifier.testTag("map_quick_create_space_save"),
             ) {
                 Text(stringResource(R.string.form_action_save))
@@ -666,6 +672,9 @@ private fun QuickCreateSpaceFormContent(
     selectedType: GrowingSpaceType,
     widthText: String,
     lengthText: String,
+    widthError: Boolean,
+    lengthError: Boolean,
+    showDimError: Boolean,
     onNameChange: (String) -> Unit,
     onTypeChange: (GrowingSpaceType) -> Unit,
     onWidthChange: (String) -> Unit,
@@ -698,10 +707,20 @@ private fun QuickCreateSpaceFormContent(
         )
         SpaceDimensionsFields(
             widthText = widthText,
+            widthError = widthError,
             onWidthChange = onWidthChange,
             lengthText = lengthText,
+            lengthError = lengthError,
             onLengthChange = onLengthChange,
         )
+        if (showDimError) {
+            Text(
+                text = stringResource(R.string.map_quick_create_dim_error),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("map_quick_create_dim_error"),
+            )
+        }
     }
 }
 
@@ -747,11 +766,12 @@ private fun SpaceTypeSelectorBox(
 
 @Composable
 private fun QuickSizePresetChips(onSelectPreset: (width: String, length: String) -> Unit) {
+    val unitLabel = "m"
     val presets =
         listOf(
-            "1 × 2 m" to ("1.0" to "2.0"),
-            "1.2 × 2.4 m" to ("1.2" to "2.4"),
-            "1 × 1 m" to ("1.0" to "1.0"),
+            stringResource(R.string.map_quick_size_preset_format, "1", "2", unitLabel) to ("1.0" to "2.0"),
+            stringResource(R.string.map_quick_size_preset_format, "1.2", "2.4", unitLabel) to ("1.2" to "2.4"),
+            stringResource(R.string.map_quick_size_preset_format, "1", "1", unitLabel) to ("1.0" to "1.0"),
         )
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -766,11 +786,14 @@ private fun QuickSizePresetChips(onSelectPreset: (width: String, length: String)
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun SpaceDimensionsFields(
     widthText: String,
+    widthError: Boolean,
     onWidthChange: (String) -> Unit,
     lengthText: String,
+    lengthError: Boolean,
     onLengthChange: (String) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
@@ -778,25 +801,24 @@ private fun SpaceDimensionsFields(
             value = widthText,
             onValueChange = onWidthChange,
             label = { Text(stringResource(R.string.map_quick_create_space_width_label)) },
+            isError = widthError,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("map_quick_create_space_width"),
         )
         OutlinedTextField(
             value = lengthText,
             onValueChange = onLengthChange,
             label = { Text(stringResource(R.string.map_quick_create_space_length_label)) },
+            isError = lengthError,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("map_quick_create_space_length"),
         )
     }
 }
 
-private fun parseDimensionOrDefault(
-    raw: String,
-    defaultValue: Double,
-): Double = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it > MIN_SPACE_DIMENSION_M } ?: defaultValue
+private fun parseValidDimension(raw: String): Double? = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it > MIN_SPACE_DIMENSION_M }
 
 @Composable
 fun OverlapShapePickerDialog(
@@ -1072,13 +1094,19 @@ fun MapActiveFiltersStrip(
     modifier: Modifier = Modifier,
     areas: List<Area> = emptyList(),
     filterOptions: MapFilterOptions = MapFilterOptions(),
+    suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()).testTag("map_active_filters_strip"),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ActiveAreaAndOverlayFilterChips(filterState = filterState, areas = areas, callbacks = callbacks)
+        ActiveAreaAndOverlayFilterChips(
+            filterState = filterState,
+            areas = areas,
+            suitabilityPlantOptions = suitabilityPlantOptions,
+            callbacks = callbacks,
+        )
         ActivePlantContentFilterChips(filterState = filterState, options = filterOptions, callbacks = callbacks)
         ActiveLayerFilterChips(filterState = filterState, callbacks = callbacks)
         ActivePlantLifecycleFilterChips(filterState = filterState, callbacks = callbacks)
@@ -1100,6 +1128,7 @@ fun MapActiveFiltersStrip(
 private fun ActiveAreaAndOverlayFilterChips(
     filterState: MapFilterState,
     areas: List<Area>,
+    suitabilityPlantOptions: List<MapFilterOption>,
     callbacks: MapLayersCallbacks,
 ) {
     if (filterState.selectedAreaId != null) {
@@ -1117,11 +1146,19 @@ private fun ActiveAreaAndOverlayFilterChips(
         )
     }
     if (filterState.activeOverlay != MapThematicOverlay.NONE) {
+        val selectedSuitabilityName =
+            filterState.selectedSuitabilityPlantId?.let { id ->
+                suitabilityPlantOptions.firstOrNull { it.id == id }?.label
+            }
+        val overlayChipLabel =
+            if (filterState.activeOverlay == MapThematicOverlay.SUITABILITY && selectedSuitabilityName != null) {
+                stringResource(R.string.map_overlay_suitability_chip_format, selectedSuitabilityName)
+            } else {
+                stringResource(R.string.map_overlay_chip_format, stringResource(overlayLabelRes(filterState.activeOverlay)))
+            }
         AssistChip(
             onClick = { callbacks.onSelectOverlay(MapThematicOverlay.NONE) },
-            label = {
-                Text(stringResource(R.string.map_overlay_chip_format, stringResource(overlayLabelRes(filterState.activeOverlay))))
-            },
+            label = { Text(overlayChipLabel) },
             trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(SMALL_ICON_SIZE)) },
             colors =
                 AssistChipDefaults.assistChipColors(

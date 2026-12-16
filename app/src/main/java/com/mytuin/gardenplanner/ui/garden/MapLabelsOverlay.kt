@@ -25,10 +25,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.ui.components.PlantIcon
 import com.mytuin.gardenplanner.ui.components.PlantIconKind
@@ -67,7 +69,7 @@ fun MapLabelsOverlay(
     onShapeTap: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Re-read cameraTick so recomposition tracks pan and zoom smoothly.
+    // Re-read cameraTick inside layout so pan/zoom repositions labels without recomposing every pill.
     if (map == null || cameraTick < 0) return
 
     val anchorsById =
@@ -78,6 +80,8 @@ fun MapLabelsOverlay(
                 }.toMap()
         }
     var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    val plantOffsetPx = with(LocalDensity.current) { PLANT_LABEL_OFFSET_DP.toPx() }
+    val tickProvider = remember(cameraTick) { cameraTick }
 
     Box(
         modifier =
@@ -88,14 +92,20 @@ fun MapLabelsOverlay(
     ) {
         shapes.forEach { shape ->
             val anchor = anchorsById[shape.id] ?: return@forEach
-            val screenPt = projectToScreen(map, origin, anchor) ?: return@forEach
-            if (!isWithinCullBounds(screenPt.x, screenPt.y, overlaySize)) return@forEach
-            ShapeLabelAtPoint(
+            val offsetY = if (shape.kind is MapShapeKind.Plant) plantOffsetPx else 0f
+            ShapeLabelContent(
                 shape = shape,
-                screenX = screenPt.x,
-                screenY = screenPt.y,
                 isSelected = shape.id == selectedShapeId,
                 onShapeTap = onShapeTap,
+                modifier =
+                    Modifier.positionProjectedAt(
+                        map = map,
+                        origin = origin,
+                        anchor = anchor,
+                        offsetY = offsetY,
+                        overlaySize = overlaySize,
+                        cameraTick = tickProvider,
+                    ),
             )
         }
     }
@@ -149,9 +159,11 @@ internal fun ShapeLabelContent(
     when (val kind = shape.kind) {
         is MapShapeKind.GrowingSpace ->
             SpaceLabelPill(
-                title = kind.name.ifBlank { "Bed" },
+                title = kind.name.ifBlank { stringResource(R.string.map_label_default_bed) },
                 plantCount = kind.plantNames.size,
                 overlayBadge = kind.overlayBadge,
+                overlayBadgeRes = kind.overlayBadgeRes,
+                overlayBadgeArgs = kind.overlayBadgeArgs,
                 isSelected = isSelected,
                 onClick = clickHandler,
                 modifier = modifier,
@@ -200,6 +212,29 @@ private fun projectToScreen(
         pt.takeIf { it.x.isFinite() && it.y.isFinite() }
     }.getOrNull()
 
+@Suppress("LongParameterList")
+private fun Modifier.positionProjectedAt(
+    map: MapLibreMap,
+    origin: Wgs84,
+    anchor: Coordinate,
+    offsetY: Float,
+    overlaySize: IntSize,
+    cameraTick: Int,
+): Modifier =
+    layout { measurable, constraints ->
+        // Consume cameraTick so the layout phase re-runs on pan/zoom without full pill recomposition.
+        if (cameraTick < 0) return@layout layout(0, 0) {}
+        val screenPt = projectToScreen(map, origin, anchor) ?: return@layout layout(0, 0) {}
+        if (!isWithinCullBounds(screenPt.x, screenPt.y, overlaySize)) return@layout layout(0, 0) {}
+        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(0, 0) {
+            placeable.placeRelative(
+                x = (screenPt.x - placeable.width / 2f).roundToInt(),
+                y = (screenPt.y + offsetY - placeable.height / 2f).roundToInt(),
+            )
+        }
+    }
+
 private fun Modifier.positionCenteredAt(
     centerX: Float,
     centerY: Float,
@@ -224,6 +259,8 @@ private fun SpaceLabelPill(
     title: String,
     plantCount: Int,
     overlayBadge: String?,
+    @androidx.annotation.StringRes overlayBadgeRes: Int? = null,
+    overlayBadgeArgs: List<Any> = emptyList(),
     isSelected: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -263,8 +300,15 @@ private fun SpaceLabelPill(
                 modifier = Modifier.size(ICON_SIZE_SPACE),
                 tint = MaterialTheme.colorScheme.primary,
             )
+            val resolvedBadge =
+                when {
+                    overlayBadgeRes == null -> overlayBadge
+                    overlayBadgeArgs.isEmpty() -> stringResource(overlayBadgeRes)
+                    overlayBadgeArgs.size == 1 -> stringResource(overlayBadgeRes, overlayBadgeArgs[0])
+                    else -> stringResource(overlayBadgeRes, overlayBadgeArgs[0], overlayBadgeArgs[1])
+                }
             val baseLabel = if (plantCount > 0) "$title · $plantCount" else title
-            val fullLabel = if (!overlayBadge.isNullOrBlank()) "$baseLabel · $overlayBadge" else baseLabel
+            val fullLabel = if (!resolvedBadge.isNullOrBlank()) "$baseLabel · $resolvedBadge" else baseLabel
             Text(
                 text = fullLabel,
                 style = MaterialTheme.typography.labelSmall,
@@ -352,8 +396,8 @@ private fun PlantLabelPill(
             )
             val formattedTitle =
                 when {
-                    isHistorical -> "$title (past)"
-                    isPlanned -> "$title (plan)"
+                    isHistorical -> stringResource(R.string.map_label_past_format, title)
+                    isPlanned -> stringResource(R.string.map_label_plan_format, title)
                     else -> title
                 }
             val labelColor =

@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.transfer
 
+import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -7,11 +8,15 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantAlias
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantSource
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 
 const val PLANT_PACK_FORMAT = "mytuin_plant_pack"
-const val PLANT_PACK_VERSION = 1
+const val PLANT_PACK_MIN_VERSION = 1
+const val PLANT_PACK_VERSION = 2
 
 enum class PlantImportFormat {
     JSON_PACK,
@@ -47,11 +52,15 @@ data class PlantPackEntry(
     val numericFacts: List<PlantNumericFact> = emptyList(),
     val temporalFacts: List<PlantTemporalFact> = emptyList(),
     val notes: List<PlantNote> = emptyList(),
+    val plantSources: List<PlantSource> = emptyList(),
+    val relationships: List<PlantRelationship> = emptyList(),
+    val problemRelationships: List<PlantProblemRelationship> = emptyList(),
 )
 
 data class PlantPack(
     val metadata: PlantPackMetadata = PlantPackMetadata(),
     val entries: List<PlantPackEntry> = emptyList(),
+    val sources: List<Source> = emptyList(),
 )
 
 data class PlantImportCandidate(
@@ -70,6 +79,7 @@ data class PlantImportPreview(
     val isValid: Boolean,
     val candidates: List<PlantImportCandidate>,
     val issues: List<ValidationIssue>,
+    val sources: List<Source> = emptyList(),
 )
 
 data class PlantImportReport(
@@ -79,6 +89,10 @@ data class PlantImportReport(
     val skippedPlants: Int,
     val importedCultivars: Int,
     val warnings: List<String> = emptyList(),
+    val importedSources: Int = 0,
+    val importedPlantSources: Int = 0,
+    val importedRelationships: Int = 0,
+    val importedProblemRelationships: Int = 0,
 )
 
 enum class MissingPlantAction {

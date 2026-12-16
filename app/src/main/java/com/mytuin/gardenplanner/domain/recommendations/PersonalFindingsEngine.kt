@@ -57,6 +57,8 @@ object PersonalFindingsEngine {
     private const val MAX_SUPPORT_REFS = 6
     private const val PH_ACIDIC_THRESHOLD = 6.0
     private const val PH_ALKALINE_THRESHOLD = 7.2
+    private const val PH_TREND_WINDOW_DAYS = 365L
+    private const val PH_TREND_FALLBACK_COUNT = 3
     private const val OBSERVED_HEADER = "Observed result:"
     private const val CONCLUSION_HEADER = "Garden conclusion:"
 
@@ -101,7 +103,7 @@ object PersonalFindingsEngine {
         val instanceIds = instances.map { it.id }.toSet()
         val harvests = input.harvests.filter { it.plantInstanceId in instanceIds }
         val losses = input.harvestLosses.filter { it.plantInstanceId in instanceIds }
-        val failed = instances.filter { it.lifecycle == PlantInstanceLifecycle.FAILED }
+        val failed = instances.filter { it.lifecycle == PlantInstanceLifecycle.FAILED && it.status != RecordStatus.ARCHIVED }
         if (harvests.isEmpty() && losses.isEmpty() && failed.isEmpty()) return null
 
         val plantName = plantById[plantId]?.canonicalName ?: instances.firstNotNullOfOrNull { it.name } ?: plantId
@@ -171,6 +173,8 @@ object PersonalFindingsEngine {
             supportingRecords = support,
             confidence = confidence,
             createdAt = createdAt,
+            localizedStatement = LocalizedFindingText.CropSuccess(plantName, harvests.size, spaceNames),
+            localizedDetail = buildHarvestTotalLocalized(harvests, unitSystem),
         )
     }
 
@@ -198,6 +202,8 @@ object PersonalFindingsEngine {
             supportingRecords = support,
             confidence = Confidence.MODERATE,
             createdAt = createdAt,
+            localizedStatement = LocalizedFindingText.CropMixed(plantName, harvests.size, lossesCount, failedCount),
+            localizedDetail = buildHarvestTotalLocalized(harvests, unitSystem),
         )
 
     @Suppress("LongParameterList")
@@ -235,6 +241,8 @@ object PersonalFindingsEngine {
             supportingRecords = support,
             confidence = confidence,
             createdAt = createdAt,
+            localizedStatement = LocalizedFindingText.CropStruggle(plantName, losses.size, failedCount, topCause),
+            localizedDetail = spaceNames.takeIf { it.isNotEmpty() }?.let { LocalizedFindingText.ObservedIn(it) },
         )
     }
 
@@ -261,6 +269,7 @@ object PersonalFindingsEngine {
                         timestampMillis = ts,
                         plantInstanceId = h.plantInstanceId,
                         growingSpaceId = h.growingSpaceId,
+                        localizedLabel = LocalizedFindingText.SupportHarvest(qty, h.date.date.toString()),
                     ),
                 )
             }
@@ -279,18 +288,21 @@ object PersonalFindingsEngine {
                         timestampMillis = ts,
                         plantInstanceId = l.plantInstanceId,
                         growingSpaceId = l.growingSpaceId,
+                        localizedLabel = LocalizedFindingText.SupportLoss(qty, l.cause?.id?.replace('_', ' ')),
                     ),
                 )
             }
             failed.sortedByDescending { it.updatedAt }.take(MAX_SUPPORT_REFS).forEach { inst ->
+                val failedLabel = inst.name ?: inst.plantId
                 add(
                     PersonalFindingSupport(
                         sourceType = RecommendationEvidenceSourceType.PLANT_INSTANCE,
                         sourceId = inst.id,
-                        label = "Failed planting: ${inst.name ?: inst.plantId}",
+                        label = "Failed planting: $failedLabel",
                         timestampMillis = inst.updatedAt,
                         plantInstanceId = inst.id,
                         growingSpaceId = inst.growingSpaceId,
+                        localizedLabel = LocalizedFindingText.SupportFailedPlanting(failedLabel),
                     ),
                 )
             }
@@ -308,6 +320,18 @@ object PersonalFindingsEngine {
         return "Logged yield: ${totalsByUnit.joinToString(", ")}"
     }
 
+    private fun buildHarvestTotalLocalized(
+        harvests: List<Harvest>,
+        unitSystem: UnitSystem,
+    ): LocalizedFindingText? {
+        if (harvests.isEmpty()) return null
+        val totalsByUnit =
+            harvests
+                .groupBy { it.unit }
+                .map { (unit, rows) -> UnitConverter.formatMeasurement(rows.sumOf { it.quantity }, unit, unitSystem) }
+        return LocalizedFindingText.HarvestTotal(totalsByUnit.joinToString(", "))
+    }
+
     private fun deriveSpaceSoilFindings(
         input: PersonalFindingsInput,
         spaceById: Map<String, GrowingSpace>,
@@ -317,43 +341,69 @@ object PersonalFindingsEngine {
                 .filter { it.property == MeasurementProperty.PH && it.growingSpaceId != null }
                 .groupBy { it.growingSpaceId!! }
         return phBySpace.mapNotNull { (spaceId, rows) ->
-            if (rows.size < 2) return@mapNotNull null
-            val space = spaceById[spaceId] ?: return@mapNotNull null
-            val avgPh = rows.map { it.value }.average()
-            val classification =
-                when {
-                    avgPh < PH_ACIDIC_THRESHOLD -> "acidic"
-                    avgPh > PH_ALKALINE_THRESHOLD -> "alkaline"
-                    else -> "neutral"
-                }
-            val avgFormatted = String.format(Locale.US, "%.1f", avgPh)
-            val support =
-                rows.sortedByDescending { it.measuredAt.date }.take(MAX_SUPPORT_REFS).map { m ->
-                    PersonalFindingSupport(
-                        sourceType = RecommendationEvidenceSourceType.MEASUREMENT,
-                        sourceId = m.id,
-                        label = "pH ${String.format(Locale.US, "%.1f", m.value)} (${m.measuredAt.date})",
-                        timestampMillis =
-                            m.measuredAt.date
-                                .atStartOfDay(input.zoneId)
-                                .toInstant()
-                                .toEpochMilli(),
-                        growingSpaceId = spaceId,
-                    )
-                }
-            PersonalFinding(
-                id = "finding_soil_ph_$spaceId",
-                subjectType = PersonalFindingSubjectType.GROWING_SPACE,
-                subjectId = spaceId,
-                subjectLabel = space.name,
-                category = PersonalFindingCategory.SOIL_TREND,
-                statement = "${space.name} trends $classification (average pH $avgFormatted across ${rows.size} readings).",
-                detailSummary = support.firstOrNull()?.let { "Most recent: ${it.label}" },
-                supportingRecords = support,
-                confidence = if (rows.size >= 3) Confidence.HIGH else Confidence.MODERATE,
-                createdAt = support.maxOf { it.timestampMillis ?: 0L },
-            )
+            buildSpaceSoilFinding(input, spaceById, spaceId, rows)
         }
+    }
+
+    private fun buildSpaceSoilFinding(
+        input: PersonalFindingsInput,
+        spaceById: Map<String, GrowingSpace>,
+        spaceId: String,
+        rows: List<Measurement>,
+    ): PersonalFinding? {
+        if (rows.size < 2) return null
+        val space = spaceById[spaceId] ?: return null
+        val sortedAllRows = rows.sortedByDescending { it.measuredAt.date }
+        val latestDate = sortedAllRows.first().measuredAt.date
+        val recentRows = sortedAllRows.filter { !it.measuredAt.date.isBefore(latestDate.minusDays(PH_TREND_WINDOW_DAYS)) }
+        val windowRows = if (recentRows.size >= 2) recentRows else sortedAllRows.take(PH_TREND_FALLBACK_COUNT)
+        val avgPh = windowRows.map { it.value }.average()
+        val phClass =
+            when {
+                avgPh < PH_ACIDIC_THRESHOLD -> SoilPhClassification.ACIDIC
+                avgPh > PH_ALKALINE_THRESHOLD -> SoilPhClassification.ALKALINE
+                else -> SoilPhClassification.NEUTRAL
+            }
+        val classification = phClass.name.lowercase(Locale.US)
+        val avgFormatted = String.format(Locale.US, "%.1f", avgPh)
+        val support =
+            windowRows.take(MAX_SUPPORT_REFS).map { m ->
+                val valueFormatted = String.format(Locale.US, "%.1f", m.value)
+                val dateFormatted = m.measuredAt.date.toString()
+                PersonalFindingSupport(
+                    sourceType = RecommendationEvidenceSourceType.MEASUREMENT,
+                    sourceId = m.id,
+                    label = "pH $valueFormatted ($dateFormatted)",
+                    timestampMillis =
+                        m.measuredAt.date
+                            .atStartOfDay(input.zoneId)
+                            .toInstant()
+                            .toEpochMilli(),
+                    growingSpaceId = spaceId,
+                    localizedLabel = LocalizedFindingText.SupportPhReading(valueFormatted, dateFormatted),
+                )
+            }
+        val latestRow = windowRows.firstOrNull()
+        return PersonalFinding(
+            id = "finding_soil_ph_$spaceId",
+            subjectType = PersonalFindingSubjectType.GROWING_SPACE,
+            subjectId = spaceId,
+            subjectLabel = space.name,
+            category = PersonalFindingCategory.SOIL_TREND,
+            statement = "${space.name} trends $classification (average pH $avgFormatted across ${windowRows.size} readings).",
+            detailSummary = support.firstOrNull()?.let { "Most recent: ${it.label}" },
+            supportingRecords = support,
+            confidence = if (windowRows.size >= 3) Confidence.HIGH else Confidence.MODERATE,
+            createdAt = support.maxOf { it.timestampMillis ?: 0L },
+            localizedStatement = LocalizedFindingText.SoilPhTrend(space.name, phClass, avgFormatted, windowRows.size),
+            localizedDetail =
+                latestRow?.let {
+                    LocalizedFindingText.MostRecent(
+                        value = String.format(Locale.US, "%.1f", it.value),
+                        date = it.measuredAt.date.toString(),
+                    )
+                },
+        )
     }
 
     private fun deriveSpaceProblemFindings(
@@ -373,53 +423,64 @@ object PersonalFindingsEngine {
                 }.groupBy({ it.first }, { it.second })
 
         return problemsBySpace.mapNotNull { (spaceId, spaceProblems) ->
-            val space = spaceById[spaceId] ?: return@mapNotNull null
-            val openSevere =
-                spaceProblems.filter {
-                    it.status != ProblemStatus.RESOLVED &&
-                        (it.severity == ProblemSeverity.CRITICAL || it.severity == ProblemSeverity.MAJOR)
-                }
-            val recurrent =
-                spaceProblems.groupBy { it.problemType }.values.firstOrNull { it.size >= 2 }
-            if (openSevere.isEmpty() && recurrent == null) return@mapNotNull null
-
-            val relevant = (openSevere + recurrent.orEmpty()).distinctBy { it.id }.sortedByDescending { it.updatedAt }
-            val support =
-                relevant.take(MAX_SUPPORT_REFS).map { p ->
-                    PersonalFindingSupport(
-                        sourceType = RecommendationEvidenceSourceType.PROBLEM,
-                        sourceId = p.id,
-                        label = "${p.name} (${p.status.id})",
-                        timestampMillis = p.updatedAt,
-                        growingSpaceId = spaceId,
-                        plantInstanceId = p.plantInstanceId,
-                        problemId = p.id,
-                    )
-                }
-            val statement =
-                if (recurrent != null) {
-                    val catName =
-                        recurrent
-                            .first()
-                            .problemType.id
-                            .replace('_', ' ')
-                    "${space.name} has ${recurrent.size} recorded $catName issues."
-                } else {
-                    "${space.name} has ${openSevere.size} unresolved high-severity issue(s)."
-                }
-            PersonalFinding(
-                id = "finding_space_problem_$spaceId",
-                subjectType = PersonalFindingSubjectType.GROWING_SPACE,
-                subjectId = spaceId,
-                subjectLabel = space.name,
-                category = PersonalFindingCategory.SPACE_PATTERN,
-                statement = statement,
-                detailSummary = relevant.firstOrNull()?.name,
-                supportingRecords = support,
-                confidence = if (relevant.size >= 2) Confidence.HIGH else Confidence.MODERATE,
-                createdAt = relevant.maxOf { it.updatedAt },
-            )
+            buildSpaceProblemFinding(spaceById, spaceId, spaceProblems)
         }
+    }
+
+    private fun buildSpaceProblemFinding(
+        spaceById: Map<String, GrowingSpace>,
+        spaceId: String,
+        spaceProblems: List<Problem>,
+    ): PersonalFinding? {
+        val space = spaceById[spaceId] ?: return null
+        val openSevere =
+            spaceProblems.filter {
+                it.status != ProblemStatus.RESOLVED &&
+                    (it.severity == ProblemSeverity.CRITICAL || it.severity == ProblemSeverity.MAJOR)
+            }
+        val recurrent =
+            spaceProblems.groupBy { it.problemType }.values.firstOrNull { it.size >= 2 }
+        if (openSevere.isEmpty() && recurrent == null) return null
+
+        val relevant = (openSevere + recurrent.orEmpty()).distinctBy { it.id }.sortedByDescending { it.updatedAt }
+        val support =
+            relevant.take(MAX_SUPPORT_REFS).map { p ->
+                PersonalFindingSupport(
+                    sourceType = RecommendationEvidenceSourceType.PROBLEM,
+                    sourceId = p.id,
+                    label = "${p.name} (${p.status.id})",
+                    timestampMillis = p.updatedAt,
+                    growingSpaceId = spaceId,
+                    plantInstanceId = p.plantInstanceId,
+                    problemId = p.id,
+                )
+            }
+        val (statement, localizedStatement) =
+            if (recurrent != null) {
+                val catName =
+                    recurrent
+                        .first()
+                        .problemType.id
+                        .replace('_', ' ')
+                "${space.name} has ${recurrent.size} recorded $catName issues." to
+                    LocalizedFindingText.SpaceRecurringProblem(space.name, recurrent.size, catName)
+            } else {
+                "${space.name} has ${openSevere.size} unresolved high-severity issue(s)." to
+                    LocalizedFindingText.SpaceSevereProblem(space.name, openSevere.size)
+            }
+        return PersonalFinding(
+            id = "finding_space_problem_$spaceId",
+            subjectType = PersonalFindingSubjectType.GROWING_SPACE,
+            subjectId = spaceId,
+            subjectLabel = space.name,
+            category = PersonalFindingCategory.SPACE_PATTERN,
+            statement = statement,
+            detailSummary = relevant.firstOrNull()?.name,
+            supportingRecords = support,
+            confidence = if (relevant.size >= 2) Confidence.HIGH else Confidence.MODERATE,
+            createdAt = relevant.maxOf { it.updatedAt },
+            localizedStatement = localizedStatement,
+        )
     }
 
     private fun deriveExperimentFindings(input: PersonalFindingsInput): List<PersonalFinding> =
@@ -467,16 +528,21 @@ object PersonalFindingsEngine {
                     sourceId = exp.id,
                     label = "Experiment: ${exp.name}",
                     timestampMillis = exp.updatedAt,
+                    localizedLabel = LocalizedFindingText.SupportExperiment(exp.name),
                 ),
             )
             links.take(MAX_SUPPORT_REFS - 1).forEach { link ->
+                val noteLabel = link.notes?.takeIf { it.isNotBlank() }
                 add(
                     PersonalFindingSupport(
                         sourceType = experimentLinkSourceType(link.linkedType),
                         sourceId = link.linkedId,
-                        label = link.notes?.takeIf { it.isNotBlank() } ?: "${link.linkedType.id} record",
+                        label = noteLabel ?: "${link.linkedType.id} record",
                         timestampMillis = exp.updatedAt,
                         planId = if (link.linkedType == ExperimentLinkType.PLAN) link.linkedId else null,
+                        localizedLabel =
+                            noteLabel?.let { LocalizedFindingText.Literal(it) }
+                                ?: LocalizedFindingText.SupportLinkedRecord(link.linkedType.id),
                     ),
                 )
             }
@@ -530,12 +596,14 @@ object PersonalFindingsEngine {
             sortedFocus
                 .mapNotNull { parseSpaceIdFromContext(it.third.context)?.let { id -> spaceById[id]?.name } }
                 .distinct()
-        val statement =
+        val (statement, localizedStatement) =
             if (overrides.isNotEmpty()) {
                 val reasonPart = latestReason?.let { " — \"$it\"" }.orEmpty()
-                "You overrode ${overrides.size} warning(s) for $plantName$reasonPart."
+                "You overrode ${overrides.size} warning(s) for $plantName$reasonPart." to
+                    LocalizedFindingText.DecisionOverride(overrides.size, plantName, latestReason)
             } else {
-                "You deferred or declined $plantName ${declined.size} time(s) in planning."
+                "You deferred or declined $plantName ${declined.size} time(s) in planning." to
+                    LocalizedFindingText.DecisionDeclined(plantName, declined.size)
             }
         val support =
             sortedFocus.take(MAX_SUPPORT_REFS).map { (_, dec, rec) ->
@@ -547,6 +615,7 @@ object PersonalFindingsEngine {
                     timestampMillis = dec.decidedAt,
                     growingSpaceId = parseSpaceIdFromContext(rec.context),
                     planId = planId,
+                    localizedLabel = LocalizedFindingText.SupportDecision(dec.decisionType.id, rec.status.id),
                 )
             }
         return PersonalFinding(
@@ -560,6 +629,8 @@ object PersonalFindingsEngine {
             supportingRecords = support,
             confidence = if (sortedFocus.size >= 2) Confidence.HIGH else Confidence.MODERATE,
             createdAt = sortedFocus.maxOf { it.second.decidedAt },
+            localizedStatement = localizedStatement,
+            localizedDetail = spaceNames.takeIf { it.isNotEmpty() }?.let { LocalizedFindingText.SpacesList(it) },
         )
     }
 

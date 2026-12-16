@@ -7,8 +7,11 @@ import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.DeleteCultivar
+import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
 import com.mytuin.gardenplanner.domain.usecases.plant.NumericRangeDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.PlantDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.PlantProblemLinkDraft
@@ -21,11 +24,14 @@ import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
+import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PollinationRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -270,7 +276,7 @@ class SaveCustomPlantAndCultivarTest {
             assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
             assertEquals(false, plantRepo.getPlant("plant_tomato")?.containerSuitable)
 
-            val clonedCultivar =
+            val editedCultivar =
                 saveCultivar(
                     CultivarDraft(
                         cultivarId = "cult_roma",
@@ -281,11 +287,174 @@ class SaveCustomPlantAndCultivarTest {
                     ),
                 ).getOrThrow()
 
-            assertNotEquals("cult_roma", clonedCultivar.id)
-            assertEquals("plant_tomato", clonedCultivar.plantId)
-            assertEquals(DataOrigin.USER_CREATED, clonedCultivar.dataOrigin)
-            assertEquals(70, writeRepo.getCultivarOverride(clonedCultivar.id)?.daysToMaturityTypical)
-            assertEquals("Roma", plantRepo.getAllCultivars().first { it.id == "cult_roma" }.name)
+            assertEquals("cult_roma", editedCultivar.id)
+            assertEquals("plant_tomato", editedCultivar.plantId)
+            assertEquals(DataOrigin.BUILT_IN, editedCultivar.dataOrigin)
+            assertEquals(70, writeRepo.getCultivarOverride("cult_roma")?.daysToMaturityTypical)
+            assertEquals("Roma Compact", plantRepo.getCultivar("cult_roma")?.name)
+        }
+
+    @Test
+    fun `editing built-in plant in place preserves untouched taxonomy and metadata`() =
+        runTest {
+            val builtInPlant =
+                Plant(
+                    id = "plant_tomato",
+                    canonicalName = "Tomato",
+                    scientificName = "Solanum lycopersicum",
+                    genus = "Solanum",
+                    species = "lycopersicum",
+                    family = "Solanaceae",
+                    lifecycle = PlantLifecycle.ANNUAL,
+                    description = "Classic summer crop",
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 0L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = LightRequirement.FULL_SUN,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = FrostSensitivity.SENSITIVE,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = MaturityClassification.MID_SEASON,
+                    maintenanceDemand = MaintenanceDemand.MODERATE,
+                    pollinationRequirement = PollinationRequirement.SELF_FERTILE,
+                    containerSuitable = false,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val plantRepo = FakePlantRepository(initialPlants = listOf(builtInPlant))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val clock = FakeClock(30_000L)
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    FakeIdGenerator(),
+                    clock,
+                    txRunner,
+                )
+
+            val saved =
+                savePlant(
+                    PlantDraft(
+                        plantId = "plant_tomato",
+                        canonicalName = "Heirloom Tomato",
+                        family = "Solanaceae",
+                        lifecycle = PlantLifecycle.ANNUAL,
+                        containerSuitable = true,
+                    ),
+                ).getOrThrow()
+
+            assertEquals("plant_tomato", saved.id)
+            assertEquals(DataOrigin.BUILT_IN, saved.dataOrigin)
+            assertEquals("Heirloom Tomato", saved.canonicalName)
+            assertEquals(true, saved.containerSuitable)
+            assertEquals(30_000L, saved.updatedAt)
+            assertEquals("Solanum", saved.genus)
+            assertEquals("lycopersicum", saved.species)
+            assertEquals(MaturityClassification.MID_SEASON, saved.maturity)
+            assertEquals(MaintenanceDemand.MODERATE, saved.maintenanceDemand)
+            assertEquals(PollinationRequirement.SELF_FERTILE, saved.pollinationRequirement)
+        }
+
+    @Test
+    fun `delete plant and cultivar soft-delete custom and built-in records idempotently`() =
+        runTest {
+            val builtInPlant =
+                Plant(
+                    id = "plant_tomato",
+                    canonicalName = "Tomato",
+                    scientificName = "Solanum lycopersicum",
+                    genus = "Solanum",
+                    species = "lycopersicum",
+                    family = "Solanaceae",
+                    lifecycle = PlantLifecycle.ANNUAL,
+                    description = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 0L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = LightRequirement.FULL_SUN,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = FrostSensitivity.SENSITIVE,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = true,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val customPlant = builtInPlant.copy(id = "plant_custom", canonicalName = "Borage", dataOrigin = DataOrigin.USER_CREATED)
+            val builtInCultivar =
+                Cultivar(
+                    id = "cult_roma",
+                    plantId = "plant_tomato",
+                    name = "Roma",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 0L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val customCultivar =
+                Cultivar(
+                    id = "cult_custom",
+                    plantId = "plant_custom",
+                    name = "White Borage",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 0L,
+                    dataOrigin = DataOrigin.USER_CREATED,
+                )
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(builtInPlant, customPlant),
+                    initialCultivars = listOf(builtInCultivar, customCultivar),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val clock = FakeClock(40_000L)
+            val deletePlant = DeletePlant(plantRepo, writeRepo, clock)
+            val deleteCultivar = DeleteCultivar(plantRepo, writeRepo, clock)
+
+            assertTrue(deleteCultivar("cult_roma").isSuccess)
+            assertTrue(deleteCultivar("cult_roma").isSuccess)
+            assertTrue(deleteCultivar("cult_custom").isSuccess)
+            val archivedRoma = plantRepo.getCultivar("cult_roma")!!
+            assertEquals(RecordStatus.ARCHIVED, archivedRoma.status)
+            assertEquals(40_000L, archivedRoma.updatedAt)
+            assertFalse(archivedRoma.isCatalogVisible())
+            assertEquals("Roma", archivedRoma.name)
+            assertFalse(plantRepo.getCultivar("cult_custom")!!.isCatalogVisible())
+
+            assertTrue(deletePlant("plant_tomato").isSuccess)
+            assertTrue(deletePlant("plant_tomato").isSuccess)
+            assertTrue(deletePlant("plant_custom").isSuccess)
+            val archivedTomato = plantRepo.getPlant("plant_tomato")!!
+            assertEquals(RecordStatus.ARCHIVED, archivedTomato.status)
+            assertEquals(40_000L, archivedTomato.updatedAt)
+            assertFalse(archivedTomato.isCatalogVisible())
+            assertEquals("Tomato", archivedTomato.canonicalName)
+            assertFalse(plantRepo.getPlant("plant_custom")!!.isCatalogVisible())
+            assertTrue(deletePlant("missing_plant").isFailure)
+            assertTrue(deleteCultivar("missing_cultivar").isFailure)
         }
 
     @Test

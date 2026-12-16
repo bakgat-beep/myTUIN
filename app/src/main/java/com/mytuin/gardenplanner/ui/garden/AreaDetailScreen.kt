@@ -102,8 +102,9 @@ fun AreaDetailScreen(
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
 
+    val actionErrorMsg = uiState.actionError?.let { stringResource(areaDetailErrorRes(it)) }
     LaunchedEffect(uiState.actionError) {
-        val err = uiState.actionError
+        val err = actionErrorMsg
         if (err != null) {
             snackbarHostState.showSnackbar(err)
             viewModel.clearActionError()
@@ -184,7 +185,7 @@ private fun AreaDetailDialogsOverlay(
             initialName = area.name,
             initialType = area.areaType,
             initialDescription = area.description.orEmpty(),
-            errorText = uiState.editError,
+            errorText = uiState.editError?.let { stringResource(areaDetailErrorRes(it)) },
             onSave = onSaveEdit,
             onDismiss = onCloseEdit,
         )
@@ -613,3 +614,11 @@ private fun formatAreaDimensions(
         }
     return listOfNotNull(dimsPart, areaPart).joinToString(" · ").ifBlank { null }
 }
+
+private fun areaDetailErrorRes(error: AreaDetailError): Int =
+    when (error) {
+        AreaDetailError.NAME_EMPTY -> R.string.area_name_empty_error
+        AreaDetailError.UPDATE_FAILED -> R.string.area_update_error
+        AreaDetailError.ARCHIVE_FAILED -> R.string.area_archive_error
+        AreaDetailError.RESTORE_FAILED -> R.string.area_restore_error
+    }

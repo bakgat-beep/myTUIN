@@ -5,6 +5,7 @@ import com.mytuin.gardenplanner.domain.model.garden.NewProblem
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.time.Clock
+import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import javax.inject.Inject
 
@@ -35,6 +36,7 @@ class CreateProblem
                     plantInstanceId = input.plantInstanceId,
                     notes = input.notes,
                     priority = input.priority,
+                    resolvedAt = if (input.status == ProblemStatus.RESOLVED) now else null,
                 )
             repository.insert(problem)
             return problem.id

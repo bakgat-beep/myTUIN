@@ -109,6 +109,31 @@ class PlantRepositoryImpl
                 .observeAll()
                 .map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeAllMultiValues(): Flow<List<PlantMultiValue>> =
+            plantMultiValueDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllNumericFacts(): Flow<List<PlantNumericFact>> =
+            plantNumericFactDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllTemporalFacts(): Flow<List<PlantTemporalFact>> =
+            plantTemporalFactDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllRelationships(): Flow<List<PlantRelationship>> =
+            plantRelationshipDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
+        override fun observeAllProblemRelationships(): Flow<List<PlantProblemRelationship>> =
+            plantProblemRelationshipDao
+                .observeAll()
+                .map { rows -> rows.map { it.toDomain() } }
+
         override suspend fun getAllCultivars(): List<Cultivar> = cultivarDao.getAll().map { it.toDomain() }
 
         override suspend fun getAllMultiValues(): List<PlantMultiValue> = plantMultiValueDao.getAll().map { it.toDomain() }

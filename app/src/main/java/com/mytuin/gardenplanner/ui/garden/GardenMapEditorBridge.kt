@@ -64,15 +64,19 @@ object GardenMapEditorBridge {
         }
     }
 
+    @Suppress("LongParameterList")
     fun installTouchHandler(
         mapView: MapView,
         map: MapLibreMap,
         controller: MapEditorController,
         bundle: EditorStateBundle,
         onSave: (MapShape, Geometry) -> Unit,
+        onEditRejected: (() -> Unit)? = null,
+        onSaveTransform: (MapShape, Geometry) -> Unit = onSave,
     ) {
         mapView.setOnTouchListener { _, event ->
-            if (bundle.drawStateSupplier().mode == MapEditMode.DRAW) {
+            val drawState = bundle.drawStateSupplier()
+            if (drawState.mode == MapEditMode.DRAW) {
                 return@setOnTouchListener false
             }
             if (bundle.customTapHandlerSupplier() != null) {
@@ -85,7 +89,8 @@ object GardenMapEditorBridge {
                 controller.isDragging -> {
                     val shape = selectionId?.let { id -> shapes.firstOrNull { it.id == id } }
                     if (shape != null) {
-                        handleActiveDrag(event, map, controller, shape, bundle.originSupplier(), onSave)
+                        val saveFn = if (drawState.mode == MapEditMode.MOVE) onSaveTransform else onSave
+                        handleActiveDrag(event, map, controller, shape, bundle.originSupplier(), saveFn, onEditRejected)
                     } else {
                         controller.cancel()
                         false
@@ -93,8 +98,9 @@ object GardenMapEditorBridge {
                 }
                 selectionId != null && event.action == MotionEvent.ACTION_DOWN -> {
                     val selected = shapes.firstOrNull { it.id == selectionId }
-                    if (selected != null) {
-                        handlePotentialDragStart(event, map, selectionId, controller, shapes, bundle.originSupplier())
+                    if (selected != null && canMoveShape(selected, drawState.mode, drawState.editGeometryEnabled)) {
+                        val allowVertexDrag = canEditGeometry(selected, drawState.mode, drawState.editGeometryEnabled)
+                        beginDragForSelection(selected, event, map, controller, bundle.originSupplier(), allowVertexDrag)
                     } else {
                         false
                     }
@@ -108,32 +114,90 @@ object GardenMapEditorBridge {
         map: MapLibreMap,
         bundle: EditorStateBundle,
         onGeometryReplace: (MapShape, Geometry) -> Unit,
+        onEditRejected: (() -> Unit)? = null,
     ) {
         map.addOnMapLongClickListener { latLng ->
-            if (bundle.drawStateSupplier().mode == MapEditMode.DRAW) return@addOnMapLongClickListener false
+            val drawState = bundle.drawStateSupplier()
+            if (drawState.mode == MapEditMode.DRAW) return@addOnMapLongClickListener false
             val selectedId = bundle.stateSupplier().selectedShapeId ?: return@addOnMapLongClickListener false
             val shape = bundle.shapesSupplier().firstOrNull { it.id == selectedId } ?: return@addOnMapLongClickListener false
-            val polygon = shape.geometry as? Geometry.Polygon ?: return@addOnMapLongClickListener false
+            if (!canEditGeometry(shape, drawState.mode, drawState.editGeometryEnabled)) {
+                return@addOnMapLongClickListener false
+            }
             val origin = bundle.originSupplier()
             val pixel = safeToScreenLocation(map, latLng) ?: return@addOnMapLongClickListener false
-            val deleteIndex = findVertexNearPixels(map, polygon, origin, pixel.x, pixel.y)
-            if (deleteIndex != null) {
-                val deleted = MapEditorGeometryOps.deleteVertex(polygon, deleteIndex)
-                if (deleted != null) {
-                    onGeometryReplace(shape, deleted)
-                }
-                return@addOnMapLongClickListener true
+            when (val geom = shape.geometry) {
+                is Geometry.Polygon -> handlePolygonLongPress(map, shape, geom, origin, pixel, onGeometryReplace, onEditRejected)
+                is Geometry.LineString -> handleLineLongPress(map, shape, geom, origin, pixel, onGeometryReplace, onEditRejected)
+                is Geometry.Point -> false
             }
-            val edgeIndex = findEdgeNearPixels(map, polygon, origin, pixel.x, pixel.y)
-            if (edgeIndex != null) {
-                val inserted = MapEditorGeometryOps.insertVertexAtEdgeMidpoint(polygon, edgeIndex)
-                if (inserted != null) {
-                    onGeometryReplace(shape, inserted)
-                }
-                return@addOnMapLongClickListener true
-            }
-            false
         }
+    }
+
+    @Suppress("LongParameterList")
+    private fun handlePolygonLongPress(
+        map: MapLibreMap,
+        shape: MapShape,
+        polygon: Geometry.Polygon,
+        origin: Wgs84,
+        pixel: android.graphics.PointF,
+        onGeometryReplace: (MapShape, Geometry) -> Unit,
+        onEditRejected: (() -> Unit)?,
+    ): Boolean {
+        val deleteIndex = findVertexNearPixels(map, polygon, origin, pixel.x, pixel.y)
+        if (deleteIndex != null) {
+            val deleted = MapEditorGeometryOps.deleteVertex(polygon, deleteIndex)
+            if (deleted != null) {
+                onGeometryReplace(shape, deleted)
+            } else {
+                onEditRejected?.invoke()
+            }
+            return true
+        }
+        val edgeIndex = findEdgeNearPixels(map, polygon, origin, pixel.x, pixel.y)
+        if (edgeIndex != null) {
+            val inserted = MapEditorGeometryOps.insertVertexAtEdgeMidpoint(polygon, edgeIndex)
+            if (inserted != null) {
+                onGeometryReplace(shape, inserted)
+            } else {
+                onEditRejected?.invoke()
+            }
+            return true
+        }
+        return false
+    }
+
+    @Suppress("LongParameterList")
+    private fun handleLineLongPress(
+        map: MapLibreMap,
+        shape: MapShape,
+        line: Geometry.LineString,
+        origin: Wgs84,
+        pixel: android.graphics.PointF,
+        onGeometryReplace: (MapShape, Geometry) -> Unit,
+        onEditRejected: (() -> Unit)?,
+    ): Boolean {
+        val deleteIndex = findLineVertexNearPixels(map, line, origin, pixel.x, pixel.y)
+        if (deleteIndex != null) {
+            val deleted = MapEditorGeometryOps.deleteLineStringVertex(line, deleteIndex)
+            if (deleted != null) {
+                onGeometryReplace(shape, deleted)
+            } else {
+                onEditRejected?.invoke()
+            }
+            return true
+        }
+        val segIndex = findLineSegmentNearPixels(map, line, origin, pixel.x, pixel.y)
+        if (segIndex != null) {
+            val inserted = MapEditorGeometryOps.insertLineStringVertexAtSegmentMidpoint(line, segIndex)
+            if (inserted != null) {
+                onGeometryReplace(shape, inserted)
+            } else {
+                onEditRejected?.invoke()
+            }
+            return true
+        }
+        return false
     }
 
     private const val TAP_BOX_HALF_PX = 20f
@@ -205,31 +269,29 @@ object GardenMapEditorBridge {
             y + TAP_BOX_HALF_PX,
         )
 
-    private fun handlePotentialDragStart(
-        event: MotionEvent,
-        map: MapLibreMap,
-        selectionId: String,
-        controller: MapEditorController,
-        shapes: List<MapShape>,
-        origin: Wgs84,
-    ): Boolean {
-        if (event.action != MotionEvent.ACTION_DOWN) return false
-        val selected = shapes.firstOrNull { it.id == selectionId } ?: return false
-        return beginDragForSelection(selected, event, map, controller, origin)
-    }
-
+    @Suppress("LongParameterList")
     private fun beginDragForSelection(
         selected: MapShape,
         event: MotionEvent,
         map: MapLibreMap,
         controller: MapEditorController,
         origin: Wgs84,
+        allowVertexDrag: Boolean,
     ): Boolean {
         val downPoint = safeFromScreenLocation(map, event.x, event.y) ?: return false
         val downMeters = MetresToWgs84.toCoordinate(origin, Wgs84(downPoint.latitude, downPoint.longitude))
         if (!downMeters.x.isFinite() || !downMeters.y.isFinite()) return false
 
-        val vertexIndex = findVertexNearPixels(map, selected.geometry as? Geometry.Polygon, origin, event.x, event.y)
+        val vertexIndex =
+            if (allowVertexDrag) {
+                when (val geom = selected.geometry) {
+                    is Geometry.Polygon -> findVertexNearPixels(map, geom, origin, event.x, event.y)
+                    is Geometry.LineString -> findLineVertexNearPixels(map, geom, origin, event.x, event.y)
+                    is Geometry.Point -> null
+                }
+            } else {
+                null
+            }
         val started =
             when {
                 vertexIndex != null -> {
@@ -282,6 +344,7 @@ object GardenMapEditorBridge {
         return hits.any { it.getStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID) == selected.id }
     }
 
+    @Suppress("LongParameterList")
     private fun handleActiveDrag(
         event: MotionEvent,
         map: MapLibreMap,
@@ -289,6 +352,7 @@ object GardenMapEditorBridge {
         selected: MapShape,
         origin: Wgs84,
         onSave: (MapShape, Geometry) -> Unit,
+        onEditRejected: (() -> Unit)?,
     ): Boolean =
         when (event.action) {
             MotionEvent.ACTION_MOVE -> {
@@ -298,7 +362,9 @@ object GardenMapEditorBridge {
             MotionEvent.ACTION_UP -> {
                 updateDragFromTouchEvent(event, map, origin, controller)
                 val committed = controller.endDrag()
-                if (committed != null && committed != selected.geometry) {
+                if (controller.consumeRejectedDrag()) {
+                    onEditRejected?.invoke()
+                } else if (committed != null && committed != selected.geometry) {
                     onSave(selected, committed)
                 }
                 true
@@ -353,12 +419,48 @@ object GardenMapEditorBridge {
         origin: Wgs84,
         downX: Float,
         downY: Float,
+    ): Int? = findSegmentNearPixels(map, polygon.ring, origin, downX, downY)
+
+    private fun findLineVertexNearPixels(
+        map: MapLibreMap,
+        line: Geometry.LineString,
+        origin: Wgs84,
+        downX: Float,
+        downY: Float,
+    ): Int? {
+        var bestIndex: Int? = null
+        var bestDistance = MapEditorLayers.VERTEX_HIT_RADIUS_PX
+        line.vertices.forEachIndexed { index, coord ->
+            val vertexPixel = screenPoint(map, coord, origin) ?: return@forEachIndexed
+            val dist = kotlin.math.hypot(vertexPixel.x - downX, vertexPixel.y - downY)
+            if (dist < bestDistance) {
+                bestDistance = dist
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+
+    private fun findLineSegmentNearPixels(
+        map: MapLibreMap,
+        line: Geometry.LineString,
+        origin: Wgs84,
+        downX: Float,
+        downY: Float,
+    ): Int? = findSegmentNearPixels(map, line.vertices, origin, downX, downY)
+
+    private fun findSegmentNearPixels(
+        map: MapLibreMap,
+        vertices: List<Coordinate>,
+        origin: Wgs84,
+        downX: Float,
+        downY: Float,
     ): Int? {
         var bestIndex: Int? = null
         var bestDistance = MapEditorLayers.EDGE_HIT_RADIUS_PX
-        for (i in 0 until polygon.ring.lastIndex) {
-            val a = screenPoint(map, polygon.ring[i], origin)
-            val b = screenPoint(map, polygon.ring[i + 1], origin)
+        for (i in 0 until vertices.lastIndex) {
+            val a = screenPoint(map, vertices[i], origin)
+            val b = screenPoint(map, vertices[i + 1], origin)
             if (a != null && b != null) {
                 val distance = distanceToSegment(downX, downY, a.x, a.y, b.x, b.y)
                 if (distance < bestDistance) {

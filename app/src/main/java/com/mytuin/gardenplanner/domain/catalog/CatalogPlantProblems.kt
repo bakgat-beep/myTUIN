@@ -305,5 +305,8 @@ object CatalogPlantProblems {
                 ),
         )
 
-    fun forPlant(plantId: String): List<CatalogPlantProblemGuide> = entries[plantId].orEmpty()
+    fun forPlant(plantId: String): List<CatalogPlantProblemGuide> =
+        entries[plantId] ?: CatalogExtendedPlantProblems.entries[plantId].orEmpty()
+
+    fun allEntries(): Map<String, List<CatalogPlantProblemGuide>> = CatalogExtendedPlantProblems.entries + entries
 }

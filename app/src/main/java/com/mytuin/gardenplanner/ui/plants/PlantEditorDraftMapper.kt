@@ -63,6 +63,8 @@ internal object PlantEditorDraftMapper {
             toxicity = state.toxicity,
             toxicParts = state.selectedToxicParts.toList(),
             growthHabits = state.selectedHabits.toList(),
+            roles = state.preservedRoles,
+            foodProductionCategories = state.preservedFoodProductionCategories,
             propagationMethods = state.selectedPropagationMethods.toList(),
             preservationMethods = state.selectedPreservationMethods.toList(),
             rotationGroupId = state.selectedRotationGroupId,
@@ -73,6 +75,7 @@ internal object PlantEditorDraftMapper {
             temperatureRangeC = metrics.tempRange,
             sowingWindow = metrics.sowWindow,
             harvestWindow = metrics.harvestWindow,
+            transplantingWindow = state.preservedTransplantingWindow,
             notes = buildNotesMap(state),
             relationships =
                 state.relationships.map {

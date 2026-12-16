@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.ui.plants
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -12,8 +13,10 @@ import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlants
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
 import com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
@@ -54,6 +57,7 @@ class PlantsViewModel
         private val plantRepository: PlantRepository,
         private val rotationGroupRepository: RotationGroupRepository,
         private val evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
+        private val saveCustomCultivar: SaveCustomCultivar,
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(PlantsUiState())
         val uiState: StateFlow<PlantsUiState> = _uiState.asStateFlow()
@@ -84,11 +88,12 @@ class PlantsViewModel
                     plantRepository.observeAllCultivars(),
                 ) { rawPlants, aliases, cultivars ->
                     val plants = rawPlants.filter { it.isCatalogVisible() }
+                    val visibleCultivars = cultivars.filter { it.isCatalogVisible() }
                     val multiValues = runCatching { plantRepository.getAllMultiValues() }.getOrDefault(emptyList())
                     CatalogSnapshot(
                         plants = plants,
                         aliasesByPlantId = aliases.groupBy(keySelector = { it.plantId }, valueTransform = { it.alias }),
-                        cultivars = cultivars,
+                        cultivars = visibleCultivars,
                         rotationIdsByPlantId =
                             multiValues
                                 .filterIsInstance<PlantMultiValue.Rotation>()
@@ -266,6 +271,35 @@ class PlantsViewModel
                     filteredMyPlants = filterMyPlants(state.myPlants, state.myPlantsQuery, filter),
                 )
             }
+        }
+
+        fun saveCultivar(
+            draft: CultivarDraft,
+            onSaved: (Cultivar) -> Unit = {},
+        ) {
+            viewModelScope.launch {
+                _uiState.update { it.copy(isSavingCultivar = true, cultivarSaveError = null, cultivarSaveErrorRes = null) }
+                saveCustomCultivar(draft).fold(
+                    onSuccess = { saved ->
+                        _uiState.update { it.copy(isSavingCultivar = false, cultivarSaveError = null, cultivarSaveErrorRes = null) }
+                        onSaved(saved)
+                    },
+                    onFailure = { error ->
+                        Log.w(TAG, "Failed to save cultivar from library", error)
+                        _uiState.update {
+                            it.copy(
+                                isSavingCultivar = false,
+                                cultivarSaveError = error.message,
+                                cultivarSaveErrorRes = if (error.message == null) R.string.plant_detail_error_save_cultivar else null,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        fun clearCultivarSaveError() {
+            _uiState.update { it.copy(cultivarSaveError = null, cultivarSaveErrorRes = null) }
         }
 
         private fun updateFilters(transform: (PlantFilterState) -> PlantFilterState) {

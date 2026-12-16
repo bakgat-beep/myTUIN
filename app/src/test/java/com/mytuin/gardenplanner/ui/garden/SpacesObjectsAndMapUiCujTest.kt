@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -30,6 +31,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.theme.MyTuinTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -362,6 +364,153 @@ class SpacesObjectsAndMapUiCujTest {
         assertEquals("gs_bed_1", historySpaceFilter)
         composeRule.onNodeWithTag("history_jump_now_button").assertIsDisplayed()
         composeRule.onNodeWithTag("history_toggle_plantings").performClick()
+    }
+
+    @Test
+    fun growingSpaceMapEditorPanel_gatesGeometryAndSupportsMoveRotation() {
+        var mode by mutableStateOf(MapEditMode.SELECT)
+        var editGeometry by mutableStateOf(false)
+        var lastRotation = 0.0
+        var doneClicked = false
+
+        composeRule.setContent {
+            MyTuinTheme {
+                MapEditorControlPanel(
+                    mode = mode,
+                    isSaving = false,
+                    canCloseRing = false,
+                    showGeometryEditToggle = true,
+                    editGeometryEnabled = editGeometry,
+                    callbacks =
+                        MapEditorCallbacks(
+                            onModeChange = { mode = it },
+                            onDelete = {},
+                            onUndo = {},
+                            onCloseRing = {},
+                            onClearVertices = {},
+                            onCancelDraw = {},
+                            onToggleEditGeometry = {
+                                editGeometry = it
+                                if (it && mode == MapEditMode.MOVE) mode = MapEditMode.SELECT
+                            },
+                            onRotateDegrees = { lastRotation = it },
+                            onDone = {
+                                doneClicked = true
+                                mode = MapEditMode.SELECT
+                                editGeometry = false
+                            },
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Locked by default: hint visible, Draw chip hidden
+        composeRule.onNodeWithTag("map_editor_geometry_locked_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("map_editor_mode_draw_chip").assertDoesNotExist()
+
+        // Turn on Edit geometry: Draw chip appears, hint disappears
+        composeRule.onNodeWithTag("map_editor_edit_geometry_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("map_editor_mode_draw_chip").assertIsDisplayed()
+
+        // Switch to Move mode: rotation controls visible and 48dp accessible
+        composeRule.onNodeWithTag("map_editor_mode_move_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("map_editor_rotate_right_90")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(-90.0, lastRotation, 1e-9)
+
+        composeRule
+            .onNodeWithTag("map_editor_rotate_left_15")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(15.0, lastRotation, 1e-9)
+
+        composeRule.onNodeWithTag("map_editor_done_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, doneClicked)
+        assertEquals(MapEditMode.SELECT, mode)
+    }
+
+    @Test
+    fun mapEditorControls_doNotOverlapLayersFab_onCompactScreen() {
+        assertEditorPanelDoesNotOverlapLayersFab()
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w800dp-h600dp")
+    fun mapEditorControls_doNotOverlapLayersFab_onWideScreen() {
+        assertEditorPanelDoesNotOverlapLayersFab()
+    }
+
+    private fun assertEditorPanelDoesNotOverlapLayersFab() {
+        val bed = sampleSpace(id = "gs_bed_1", name = "Tomato Bed", areaId = null)
+        val bedShape =
+            MapShape(
+                id = bed.id,
+                kind = MapShapeKind.GrowingSpace(type = bed.spaceType, name = bed.name),
+                geometry = bed.geometry!!,
+            )
+        val readyState =
+            GardenMapUiState.Ready(
+                gardenName = "Home Garden",
+                origin = Wgs84(-33.9, 18.4),
+                shapes = listOf(bedShape),
+                viewport = MapViewport.union(listOf(bedShape)),
+                gardenId = "g1",
+                growingSpaces = listOf(bed),
+            )
+        val emptyFilterCallbacks =
+            MapLayersCallbacks(
+                onShowAreasChange = {},
+                onShowGrowingSpacesChange = {},
+                onShowSpatialObjectsChange = {},
+                onShowPlantsChange = {},
+                onToggleGrowingSpaceType = {},
+                onToggleInfrastructureType = {},
+                onReset = {},
+            )
+        val screenCallbacks =
+            GardenMapScreenCallbacks(
+                onSelectShape = {},
+                onClearSelection = {},
+                onSaveGeometry = { _, _, _ -> },
+                onArchiveSelected = {},
+                onUndoSelected = {},
+                onNavigateToHistory = {},
+                filterCallbacks = emptyFilterCallbacks,
+            )
+
+        composeRule.setContent {
+            MyTuinTheme {
+                GardenMapScreen(
+                    uiState = readyState,
+                    filterState = MapFilterState(),
+                    editState =
+                        GardenMapEditUiState(
+                            selectedShapeId = bed.id,
+                            pendingEnterMoveSpaceId = bed.id,
+                        ),
+                    callbacks = screenCallbacks,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val fabBounds = composeRule.onNodeWithTag("map_layers_fab").getUnclippedBoundsInRoot()
+        val panelBounds = composeRule.onNodeWithTag("map_editor_control_panel").getUnclippedBoundsInRoot()
+        val overlaps =
+            fabBounds.left < panelBounds.right &&
+                fabBounds.right > panelBounds.left &&
+                fabBounds.top < panelBounds.bottom &&
+                fabBounds.bottom > panelBounds.top
+        assertFalse(
+            "Expected layers FAB ($fabBounds) not to overlap editor panel ($panelBounds)",
+            overlaps,
+        )
     }
 
     private fun sampleSpace(

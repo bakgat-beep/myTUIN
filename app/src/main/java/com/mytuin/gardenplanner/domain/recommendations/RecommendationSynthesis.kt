@@ -10,8 +10,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
-import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
-import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
@@ -24,8 +22,6 @@ import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
 @Suppress("TooManyFunctions")
 internal object RecommendationSynthesis {
     private const val WEIGHT_LOW = 0.5
-    private const val WEIGHT_MEDIUM = 1.0
-    private const val WEIGHT_HIGH = 1.5
     private const val INSUFFICIENT_UNKNOWN_THRESHOLD = 2
     private const val CRITICAL_UNKNOWN_COUNT = 3
     private const val MAX_PROBLEMS_EVALUATED = 2
@@ -55,6 +51,17 @@ internal object RecommendationSynthesis {
 
     private val HARD_DIMENSIONS =
         setOf(SuitabilityDimension.SPACE, SuitabilityDimension.LIGHT, SuitabilityDimension.WATER, SuitabilityDimension.PH)
+    private val CORE_DIMENSIONS =
+        setOf(
+            SuitabilityDimension.LIGHT,
+            SuitabilityDimension.WATER,
+            SuitabilityDimension.SOIL,
+            SuitabilityDimension.PH,
+            SuitabilityDimension.TEMPERATURE,
+            SuitabilityDimension.SPACE,
+        )
+    private val NATIVE_WORD_REGEX = Regex("""\bnative\b""", RegexOption.IGNORE_CASE)
+    private val NON_NATIVE_REGEX = Regex("""\bnon[\s-]+native\b""", RegexOption.IGNORE_CASE)
     private val NATIVE_ECOSYSTEM_ROLES =
         setOf(
             PlantRole.WILDLIFE_SUPPORT,
@@ -237,67 +244,6 @@ internal object RecommendationSynthesis {
             ruleId = RecommendationRuleRegistry.RULE_PERSONAL_HISTORY,
         )
 
-    fun evaluateGardenProblems(
-        context: GardenContextInput,
-        plant: Plant,
-        factors: MutableList<EvaluatedFactor>,
-        conditions: MutableList<ConditionRequirement>,
-    ) {
-        val candidateInstanceIds =
-            context.plantInstances
-                .filter { it.plantId == plant.id }
-                .map { it.id }
-                .toSet()
-        val openProblems =
-            context.problems
-                .filter { problem ->
-                    problem.status != ProblemStatus.RESOLVED &&
-                        problem.recordStatus != RecordStatus.ARCHIVED &&
-                        (
-                            problem.growingSpaceId == context.space.id ||
-                                problem.plantInstanceId in candidateInstanceIds ||
-                                (
-                                    problem.growingSpaceId == null &&
-                                        context.space.areaId != null &&
-                                        problem.areaId == context.space.areaId
-                                )
-                        )
-                }.sortedByDescending { it.updatedAt }
-                .take(MAX_PROBLEMS_EVALUATED)
-
-        openProblems.forEach { problem ->
-            val severe = problem.severity == ProblemSeverity.CRITICAL || problem.severity == ProblemSeverity.MAJOR
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.HISTORY,
-                    result = RecommendationFactorResult.MARGINAL,
-                    confidence = problem.confidence ?: Confidence.MODERATE,
-                    weight = if (severe) WEIGHT_HIGH else WEIGHT_MEDIUM,
-                    reasonType = RecommendationReasonType.ENVIRONMENTAL_CONSTRAINT,
-                    shortSummary = "Open issue: ${problem.name}",
-                    detailExplanation = problem.description ?: problem.notes ?: "Unresolved issue linked to ${context.space.name} or crop.",
-                    evidenceRefs =
-                        listOf(
-                            EvidenceRef(
-                                RecommendationEvidenceSourceType.PROBLEM,
-                                problem.id,
-                                RecommendationEvidenceRole.CONTRADICTS,
-                                "${problem.name} (${problem.status.id})",
-                            ),
-                        ),
-                    ruleId = RecommendationRuleRegistry.RULE_GARDEN_PROBLEMS,
-                ),
-            )
-            conditions.add(
-                ConditionRequirement(
-                    title = "Address open issue: ${problem.name}",
-                    detail = "Inspect and treat before planting.",
-                    mitigatesDimension = SuitabilityDimension.HISTORY,
-                ),
-            )
-        }
-    }
-
     fun synthesizeStatusAndConfidence(
         factors: List<EvaluatedFactor>,
         conditions: List<ConditionRequirement>,
@@ -383,9 +329,12 @@ internal object RecommendationSynthesis {
         val unknownCount = factors.count { it.result == RecommendationFactorResult.UNKNOWN }
         val positiveCount =
             factors.count { it.result == RecommendationFactorResult.EXCELLENT || it.result == RecommendationFactorResult.GOOD }
-        val hardUnresolvable = poorFactors.any { it.dimension in HARD_DIMENSIONS }
-        val mitigatedDimensions = conditions.mapNotNull { it.mitigatesDimension }.toSet()
-        val allPoorMitigated = poorFactors.isNotEmpty() && poorFactors.all { it.dimension in mitigatedDimensions }
+        val hardUnresolvable =
+            poorFactors.any { factor ->
+                factor.dimension in HARD_DIMENSIONS && !isFactorMitigated(factor, conditions)
+            }
+        val allPoorMitigated =
+            poorFactors.isNotEmpty() && poorFactors.all { factor -> isFactorMitigated(factor, conditions) }
         return when {
             hardUnresolvable -> RecommendationStatus.UNSUITABLE
             allPoorMitigated -> RecommendationStatus.CONDITIONAL
@@ -398,20 +347,49 @@ internal object RecommendationSynthesis {
         }
     }
 
+    private fun isFactorMitigated(
+        factor: EvaluatedFactor,
+        conditions: List<ConditionRequirement>,
+    ): Boolean =
+        conditions.any { cond ->
+            when {
+                cond.mitigatesEvidenceId != null ->
+                    factor.evidenceRefs.any { it.sourceId == cond.mitigatesEvidenceId }
+                cond.mitigatesRuleId != null ->
+                    cond.mitigatesRuleId == factor.ruleId
+                else ->
+                    cond.mitigatesDimension != null && cond.mitigatesDimension == factor.dimension
+            }
+        }
+
     private fun synthesizeConfidence(
         factors: List<EvaluatedFactor>,
         conflictNotes: List<String>,
     ): Confidence {
         val unknownCount = factors.count { it.result == RecommendationFactorResult.UNKNOWN }
         val veryLowCount = factors.count { it.confidence == Confidence.VERY_LOW }
+        val lowCount = factors.count(::isLowOrVeryLowConfidence)
+        val coreLowCount = factors.count { it.dimension in CORE_DIMENSIONS && isLowOrVeryLowConfidence(it) }
+        val isLow =
+            unknownCount >= CRITICAL_UNKNOWN_COUNT ||
+                coreLowCount >= CRITICAL_UNKNOWN_COUNT ||
+                conflictNotes.size >= 2 ||
+                (conflictNotes.isNotEmpty() && unknownCount >= 1)
+        val isModerate =
+            conflictNotes.isNotEmpty() ||
+                unknownCount >= 1 ||
+                veryLowCount >= 2 ||
+                lowCount >= 2 ||
+                coreLowCount >= 1
         return when {
-            unknownCount >= CRITICAL_UNKNOWN_COUNT -> Confidence.LOW
-            conflictNotes.size >= 2 -> Confidence.LOW
-            conflictNotes.isNotEmpty() && unknownCount >= 1 -> Confidence.LOW
-            conflictNotes.isNotEmpty() || unknownCount >= 1 || veryLowCount >= 2 -> Confidence.MODERATE
+            isLow -> Confidence.LOW
+            isModerate -> Confidence.MODERATE
             else -> Confidence.HIGH
         }
     }
+
+    private fun isLowOrVeryLowConfidence(factor: EvaluatedFactor): Boolean =
+        factor.confidence == Confidence.LOW || factor.confidence == Confidence.VERY_LOW
 
     fun evaluatePreferenceEffects(
         context: GardenContextInput,
@@ -425,11 +403,19 @@ internal object RecommendationSynthesis {
                 "Marked 'Avoid' in garden preferences (biological fit: ${RecommendationSiteEvaluators.label(biologicalStatus.id)}).",
             )
         }
+        val highPriorities = context.preferences.filter { it.priority == GardenPriority.HIGH || it.priority == GardenPriority.CRITICAL }
         if (plantPref?.kind == GardenPlantPreferenceKind.FAVOURITE) {
-            return PreferenceOutcome(PreferenceEffectType.BOOSTED_FAVOURITE, "Boosted as a Favourite plant in this garden.")
+            val penalised = highPriorities.filter { conflictsGardenPriority(it.key, bundle) }.map { it.key }
+            val note =
+                if (penalised.isNotEmpty()) {
+                    "Boosted as a Favourite plant in this garden; note tension with " +
+                        "${penalised.joinToString(", ") { RecommendationSiteEvaluators.label(it.id) }}."
+                } else {
+                    "Boosted as a Favourite plant in this garden."
+                }
+            return PreferenceOutcome(PreferenceEffectType.BOOSTED_FAVOURITE, note)
         }
 
-        val highPriorities = context.preferences.filter { it.priority == GardenPriority.HIGH || it.priority == GardenPriority.CRITICAL }
         val aligned = highPriorities.filter { matchesGardenPriority(it.key, context, bundle) }.map { it.key }
         val penalised = highPriorities.filter { conflictsGardenPriority(it.key, bundle) }.map { it.key }
 
@@ -468,12 +454,18 @@ internal object RecommendationSynthesis {
                 bundle.multiValues.any { it is PlantMultiValue.FoodProduction }
             GardenPreferenceKey.NATIVE_PLANT_PREFERENCE ->
                 bundle.multiValues.any { it is PlantMultiValue.Role && it.role in NATIVE_ECOSYSTEM_ROLES } ||
-                    bundle.plant.description?.contains("native", ignoreCase = true) == true
+                    isAffirmativeNativeDescription(bundle.plant.description)
             GardenPreferenceKey.EXPERIMENTATION_PREFERENCE ->
                 context.plantInstances.none { it.plantId == bundle.plant.id } ||
                     bundle.cultivars.count { it.status == RecordStatus.ACTIVE } > 1 ||
                     RecommendationExperimentAndCultivarEvaluator.isPlantInExperiments(context, bundle)
         }
+
+    private fun isAffirmativeNativeDescription(description: String?): Boolean {
+        if (description.isNullOrBlank()) return false
+        val stripped = NON_NATIVE_REGEX.replace(description, " ")
+        return NATIVE_WORD_REGEX.containsMatchIn(stripped)
+    }
 
     private fun conflictsGardenPriority(
         key: GardenPreferenceKey,
@@ -481,12 +473,12 @@ internal object RecommendationSynthesis {
     ): Boolean =
         when (key) {
             GardenPreferenceKey.WATER_CONSERVATION_PRIORITY -> {
-                val waterReq =
+                val waterReqs =
                     bundle.multiValues
                         .filterIsInstance<PlantMultiValue.WaterRequirementLevel>()
-                        .firstOrNull()
-                        ?.requirement
-                waterReq == WaterRequirement.HIGH || bundle.plant.droughtTolerance in LOW_DROUGHT_LEVELS
+                        .map { it.requirement }
+                waterReqs.any { it == WaterRequirement.HIGH || it == WaterRequirement.VERY_HIGH } ||
+                    bundle.plant.droughtTolerance in LOW_DROUGHT_LEVELS
             }
             GardenPreferenceKey.LOW_MAINTENANCE_PREFERENCE -> bundle.plant.maintenanceDemand == MaintenanceDemand.HIGH
             else -> false
@@ -556,8 +548,7 @@ internal object RecommendationSynthesis {
         if (prefOutcome.effect == PreferenceEffectType.SUPPRESSED_AVOID) {
             return "Avoided by preference (${RecommendationSiteEvaluators.label(status.id)} biologically)."
         }
-        val topIssue =
-            factors.firstOrNull { it.result == RecommendationFactorResult.POOR || it.result == RecommendationFactorResult.MARGINAL }
+        val topIssue = findTopIssue(factors)
         val topPos =
             factors.firstOrNull { it.result == RecommendationFactorResult.EXCELLENT || it.result == RecommendationFactorResult.GOOD }
         return when (status) {
@@ -569,6 +560,11 @@ internal object RecommendationSynthesis {
             RecommendationStatus.EXPIRED -> "Expired assessment."
         }
     }
+
+    private fun findTopIssue(factors: List<EvaluatedFactor>): EvaluatedFactor? =
+        factors
+            .filter { it.result == RecommendationFactorResult.POOR || it.result == RecommendationFactorResult.MARGINAL }
+            .minWithOrNull(compareBy({ if (it.result == RecommendationFactorResult.POOR) 0 else 1 }, { -it.weight }))
 
     fun evaluationComparator(): Comparator<PlantRecommendationEvaluation> =
         compareBy<PlantRecommendationEvaluation>(

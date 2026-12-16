@@ -76,4 +76,5 @@ data class ProblemEntity(
     val plant_instance_id: String? = null,
     val notes: String? = null,
     val priority: ProblemPriority? = null,
+    val resolved_at: Long? = null,
 )

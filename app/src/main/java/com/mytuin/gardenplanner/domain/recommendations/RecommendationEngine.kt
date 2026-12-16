@@ -19,6 +19,7 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.garden.SoilRecord
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
@@ -78,6 +79,9 @@ data class GardenContextInput(
     val numericFactsByPlantId: Map<String, List<PlantNumericFact>> = emptyMap(),
     val cultivarsById: Map<String, Cultivar> = emptyMap(),
     val cultivarOverridesById: Map<String, CultivarTraitOverride> = emptyMap(),
+    val relationshipsByPlantId: Map<String, List<PlantRelationship>> = emptyMap(),
+    val allSpacesInGarden: List<GrowingSpace> = emptyList(),
+    val temporalFactsByPlantId: Map<String, List<PlantTemporalFact>> = emptyMap(),
 )
 
 /**
@@ -99,17 +103,24 @@ class RecommendationEngine
                     measurements = context.measurements,
                     observations = context.observations,
                     soilRecords = context.soilRecords,
-                    hemisphere = context.garden.hemisphere,
+                    hemisphere = context.garden.effectiveHemisphere(),
                     nowMillis = context.nowMillis,
                     targetMonth = context.targetMonth,
                     activities = context.activities,
                     zoneId = context.garden.resolvedZoneId(),
                 )
-            val capacitySummary = computeBedCapacitySummary(context, candidates)
+            val (capacitySummary, effectiveInstances) = computeBedCapacityAndEffectiveInstances(context, candidates)
             val sorted =
                 candidates
-                    .map { evaluateCandidate(context, spaceCondition, it, capacitySummary = capacitySummary) }
-                    .sortedWith(RecommendationSynthesis.evaluationComparator())
+                    .map {
+                        evaluateCandidate(
+                            context = context,
+                            condition = spaceCondition,
+                            bundle = it,
+                            capacitySummary = capacitySummary,
+                            effectiveInstances = effectiveInstances,
+                        )
+                    }.sortedWith(RecommendationSynthesis.evaluationComparator())
             val suitableCount = sorted.count { it.status in READY_OR_VIABLE_STATUSES }
             val blockingReasons =
                 sorted
@@ -142,26 +153,27 @@ class RecommendationEngine
                     measurements = context.measurements,
                     observations = context.observations,
                     soilRecords = context.soilRecords,
-                    hemisphere = context.garden.hemisphere,
+                    hemisphere = context.garden.effectiveHemisphere(),
                     nowMillis = context.nowMillis,
                     targetMonth = context.targetMonth,
                     activities = context.activities,
                     zoneId = context.garden.resolvedZoneId(),
                 )
-            val capacitySummary = computeBedCapacitySummary(context, listOf(bundle))
+            val (capacitySummary, effectiveInstances) = computeBedCapacityAndEffectiveInstances(context, listOf(bundle))
             return evaluateCandidate(
                 context = context,
                 condition = spaceCondition,
                 bundle = bundle,
                 forcedCultivarId = cultivarId,
                 capacitySummary = capacitySummary,
+                effectiveInstances = effectiveInstances,
             )
         }
 
-        private fun computeBedCapacitySummary(
+        private fun computeBedCapacityAndEffectiveInstances(
             context: GardenContextInput,
             candidates: List<PlantKnowledgeBundle>,
-        ): BedCapacitySummary {
+        ): Pair<BedCapacitySummary, List<PlantInstance>> {
             val factsByPlant =
                 buildMap {
                     putAll(context.numericFactsByPlantId)
@@ -177,23 +189,38 @@ class RecommendationEngine
                     putAll(context.cultivarOverridesById)
                     candidates.forEach { b -> b.cultivarOverrides.forEach { (id, ov) -> putIfAbsent(id, ov) } }
                 }
-            return BedCapacityCalculator.summarizeBedCapacity(
-                space = context.space,
-                instances = context.plantInstances,
-                plantsById = context.allPlantsById,
-                numericFactsByPlantId = factsByPlant,
-                cultivarsById = cultivarsById,
-                cultivarOverridesById = overridesById,
-                fallbackSpacingCmByPlantId = context.spacingCmByPlantId,
-            )
+            val activeInstances =
+                RecommendationSuccessionAndTimingEvaluator.effectiveInstancesForOccupancy(
+                    context = context,
+                    numericFactsByPlantId = factsByPlant,
+                    temporalFactsByPlantId =
+                        buildMap {
+                            putAll(context.temporalFactsByPlantId)
+                            candidates.forEach { if (it.plant.id !in this) put(it.plant.id, it.temporalFacts) }
+                        },
+                    cultivarOverridesById = overridesById,
+                )
+            val summary =
+                BedCapacityCalculator.summarizeBedCapacity(
+                    space = context.space,
+                    instances = activeInstances,
+                    plantsById = context.allPlantsById,
+                    numericFactsByPlantId = factsByPlant,
+                    cultivarsById = cultivarsById,
+                    cultivarOverridesById = overridesById,
+                    fallbackSpacingCmByPlantId = context.spacingCmByPlantId,
+                )
+            return summary to activeInstances
         }
 
+        @Suppress("LongParameterList")
         private fun evaluateCandidate(
             context: GardenContextInput,
             condition: SpaceConditionSummary,
             bundle: PlantKnowledgeBundle,
             forcedCultivarId: String? = null,
             capacitySummary: BedCapacitySummary? = null,
+            effectiveInstances: List<PlantInstance> = context.plantInstances,
         ): PlantRecommendationEvaluation {
             val factors = mutableListOf<EvaluatedFactor>()
             val conditions = mutableListOf<ConditionRequirement>()
@@ -208,33 +235,31 @@ class RecommendationEngine
                     timingDistance = timingOutcome.timingDistance,
                     forcedCultivarId = forcedCultivarId,
                 )
+            val cropFit = resolveCandidateCropFit(bundle, cultivarOutcome.selected, capacitySummary)
 
-            factors.add(RecommendationSiteEvaluators.evaluateLightFactor(bundle.plant, condition, cultivarOutcome.resolvedTraits))
-            RecommendationSiteEvaluators.evaluateWaterAndDrainage(context, bundle, condition, factors, conditions)
-            RecommendationSoilEvaluators.evaluateSoilAndPh(context, bundle, condition, factors, conditions)
-            RecommendationPlanningEvaluators.evaluateTemperatureFactor(
+            evaluateSiteSuitability(
+                context = context,
                 bundle = bundle,
                 condition = condition,
                 resolvedTraits = cultivarOutcome.resolvedTraits,
-                factors = factors,
-                conditions = conditions,
-            )
-            RecommendationSpaceConstraintEvaluators.evaluateSpaceAndSupport(
-                context = context,
-                bundle = bundle,
-                resolvedTraits = cultivarOutcome.resolvedTraits,
-                factors = factors,
-                conditions = conditions,
                 capacitySummary = capacitySummary,
+                effectiveInstances = effectiveInstances,
+                factors = factors,
+                conditions = conditions,
             )
-            RecommendationPlanningEvaluators.evaluateRotationAndRelationships(context, bundle, factors)
-            val historyOutcome =
-                RecommendationSynthesis.evaluatePersonalHistory(context, bundle.plant, cultivarOutcome.selected?.id, factors)
-            RecommendationSynthesis.evaluateGardenProblems(context, bundle.plant, factors, conditions)
-            val stageOutcome =
-                RecommendationGrowthStageEvaluator.evaluate(context, bundle, condition, factors, conditions)
-            val experimentNotes = evaluateExperimentsIfEnabled(context, bundle, factors)
-            val cropFit = resolveCandidateCropFit(bundle, cultivarOutcome.selected, capacitySummary)
+            val (historyOutcome, stageOutcome, experimentNotes) =
+                evaluateSpaceDynamics(
+                    context = context,
+                    bundle = bundle,
+                    condition = condition,
+                    selectedCultivarId = cultivarOutcome.selected?.id,
+                    resolvedTraits = cultivarOutcome.resolvedTraits,
+                    capacitySummary = capacitySummary,
+                    effectiveInstances = effectiveInstances,
+                    candidateFootprintSqM = cropFit?.candidateAreaSqM,
+                    factors = factors,
+                    conditions = conditions,
+                )
 
             return buildEvaluationResult(
                 context = context,
@@ -249,6 +274,110 @@ class RecommendationEngine
                 experimentNotes = experimentNotes,
                 cropFitEstimate = cropFit,
             )
+        }
+
+        @Suppress("LongParameterList")
+        private fun evaluateSiteSuitability(
+            context: GardenContextInput,
+            bundle: PlantKnowledgeBundle,
+            condition: SpaceConditionSummary,
+            resolvedTraits: com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits?,
+            capacitySummary: BedCapacitySummary?,
+            effectiveInstances: List<PlantInstance>,
+            factors: MutableList<EvaluatedFactor>,
+            conditions: MutableList<ConditionRequirement>,
+        ) {
+            factors.add(RecommendationSiteEvaluators.evaluateLightFactor(bundle.plant, condition, resolvedTraits))
+            RecommendationSiteEvaluators.evaluateWaterAndDrainage(context, bundle, condition, factors, conditions)
+            RecommendationSoilEvaluators.evaluateSoilAndPh(context, bundle, condition, factors, conditions)
+            RecommendationPlanningEvaluators.evaluateTemperatureFactor(bundle, condition, resolvedTraits, factors, conditions)
+            RecommendationSpaceConstraintEvaluators.evaluateSpaceAndSupport(
+                context = context,
+                bundle = bundle,
+                resolvedTraits = resolvedTraits,
+                factors = factors,
+                conditions = conditions,
+                capacitySummary = capacitySummary,
+                effectiveInstances = effectiveInstances,
+            )
+            RecommendationSuccessionAndTimingEvaluator.evaluateMaturityWindow(
+                context = context,
+                bundle = bundle,
+                condition = condition,
+                resolvedTraits = resolvedTraits,
+                factors = factors,
+                conditions = conditions,
+            )
+        }
+
+        private data class SpaceDynamicsOutcome(
+            val historyOutcome: RecommendationSynthesis.HistoryOutcome,
+            val stageOutcome: RecommendationGrowthStageEvaluator.GrowthStageOutcome,
+            val experimentNotes: String?,
+        )
+
+        @Suppress("LongParameterList")
+        private fun evaluateSpaceDynamics(
+            context: GardenContextInput,
+            bundle: PlantKnowledgeBundle,
+            condition: SpaceConditionSummary,
+            selectedCultivarId: String?,
+            resolvedTraits: com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits?,
+            capacitySummary: BedCapacitySummary?,
+            effectiveInstances: List<PlantInstance>,
+            candidateFootprintSqM: Double?,
+            factors: MutableList<EvaluatedFactor>,
+            conditions: MutableList<ConditionRequirement>,
+        ): SpaceDynamicsOutcome {
+            RecommendationPlanningEvaluators.evaluateRotationAndRelationships(
+                context = context,
+                bundle = bundle,
+                factors = factors,
+                effectiveInstances = effectiveInstances,
+            )
+            RecommendationSuccessionAndTimingEvaluator.evaluateSuccessionFit(
+                context = context,
+                bundle = bundle,
+                factors = factors,
+                resolvedTraits = resolvedTraits,
+            )
+            RecommendationAdjacencyEvaluator.evaluateNearbySpaces(
+                context = context,
+                bundle = bundle,
+                condition = condition,
+                factors = factors,
+                conditions = conditions,
+                effectiveInstances = effectiveInstances,
+            )
+            RecommendationStructureEvaluator.evaluateNearbyStructures(
+                context = context,
+                bundle = bundle,
+                condition = condition,
+                factors = factors,
+                conditions = conditions,
+            )
+            val historyOutcome = RecommendationSynthesis.evaluatePersonalHistory(context, bundle.plant, selectedCultivarId, factors)
+            RecommendationDiseaseEvaluator.evaluate(
+                context = context,
+                bundle = bundle,
+                condition = condition,
+                capacitySummary = capacitySummary,
+                factors = factors,
+                conditions = conditions,
+                candidateFootprintSqM = candidateFootprintSqM,
+            )
+            val stageOutcome =
+                RecommendationGrowthStageEvaluator.evaluate(
+                    context = context,
+                    bundle = bundle,
+                    condition = condition,
+                    factors = factors,
+                    conditions = conditions,
+                    resolvedTraits = resolvedTraits,
+                    effectiveInstances = effectiveInstances,
+                )
+            val experimentNotes = evaluateExperimentsIfEnabled(context, bundle, factors)
+            return SpaceDynamicsOutcome(historyOutcome, stageOutcome, experimentNotes)
         }
 
         private fun resolveCandidateCropFit(
@@ -332,8 +461,11 @@ class RecommendationEngine
                         .map { it.shortSummary },
                 avoidConflictNotes =
                     factors
-                        .filter { it.dimension == SuitabilityDimension.RELATIONSHIPS && it.result != RecommendationFactorResult.GOOD }
-                        .map { it.shortSummary },
+                        .filter {
+                            it.dimension == SuitabilityDimension.RELATIONSHIPS &&
+                                it.result != RecommendationFactorResult.GOOD &&
+                                it.ruleId != RecommendationRuleRegistry.RULE_POLLINATION_PARTNER
+                        }.map { it.shortSummary },
                 seasonalWindowNote = timingOutcome.windowNote,
                 evidenceRefs = factors.flatMap { it.evidenceRefs }.distinctBy { "${it.sourceType.id}:${it.sourceId}" },
                 latestDecisionType = latestDecision?.decisionType,

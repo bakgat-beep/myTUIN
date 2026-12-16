@@ -16,8 +16,10 @@ import com.mytuin.gardenplanner.domain.model.garden.GeometryDimensionsCalculator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
+import com.mytuin.gardenplanner.domain.vocabulary.GeometryType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -50,7 +52,7 @@ class GrowingSpaceRepositoryImpl
 
         override suspend fun insert(growingSpace: GrowingSpace) {
             requireGardenExists(growingSpace.gardenId)
-            growingSpace.areaId?.let { requireAreaExists(it) }
+            growingSpace.areaId?.let { requireAreaInGarden(it, growingSpace.gardenId) }
             try {
                 growingSpaceDao.insert(growingSpace.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -67,6 +69,7 @@ class GrowingSpaceRepositoryImpl
             newGeometry: Geometry?,
             effectiveAt: Long,
             reason: String?,
+            preserveDimensions: Boolean,
         ) {
             db.withTransaction {
                 val current =
@@ -95,27 +98,37 @@ class GrowingSpaceRepositoryImpl
                     ),
                 )
 
-                val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
-                val newLength = dims?.lengthMetres ?: current.length
-                val newWidth = dims?.widthMetres ?: current.width
-                val newArea = dims?.areaSquareMetres ?: current.area
-                val newVolume =
-                    if (newGeometry is Geometry.Polygon && newArea != null && current.height != null) {
-                        newArea * current.height
-                    } else {
-                        current.volume
-                    }
+                val encodedGeometry = newGeometry?.let { GeometryGeoJson.encode(it) }
+                if (preserveDimensions) {
+                    growingSpaceDao.updateGeometry(
+                        id = id,
+                        geometryType = newGeometry?.geometryType,
+                        geometryData = encodedGeometry,
+                        updatedAt = effectiveAt,
+                    )
+                } else {
+                    val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
+                    val wasPolygon = current.geometry_type == GeometryType.POLYGON
+                    val updated =
+                        computeUpdatedDimensions(
+                            current = current,
+                            newGeometry = newGeometry,
+                            dims = dims,
+                            wasPolygon = wasPolygon,
+                        )
 
-                growingSpaceDao.updateGeometryAndDimensions(
-                    id = id,
-                    geometryType = newGeometry?.geometryType,
-                    geometryData = newGeometry?.let { GeometryGeoJson.encode(it) },
-                    length = newLength,
-                    width = newWidth,
-                    area = newArea,
-                    volume = newVolume,
-                    updatedAt = effectiveAt,
-                )
+                    growingSpaceDao.updateGeometryAndDimensions(
+                        id = id,
+                        geometryType = newGeometry?.geometryType,
+                        geometryData = encodedGeometry,
+                        length = updated.length,
+                        width = updated.width,
+                        diameter = updated.diameter,
+                        area = updated.area,
+                        volume = updated.volume,
+                        updatedAt = effectiveAt,
+                    )
+                }
             }
         }
 
@@ -125,6 +138,7 @@ class GrowingSpaceRepositoryImpl
             updatedAt: Long,
             lengthMetres: Double?,
             widthMetres: Double?,
+            diameterMetres: Double?,
             areaSquareMetres: Double?,
             volumeCubicMetres: Double?,
             preserveDimensions: Boolean,
@@ -144,6 +158,7 @@ class GrowingSpaceRepositoryImpl
                         geometryData = geometry?.let { GeometryGeoJson.encode(it) },
                         length = lengthMetres,
                         width = widthMetres,
+                        diameter = diameterMetres,
                         area = areaSquareMetres,
                         volume = volumeCubicMetres,
                         updatedAt = updatedAt,
@@ -159,7 +174,10 @@ class GrowingSpaceRepositoryImpl
             fields: GrowingSpaceFields,
             updatedAt: Long,
         ) {
-            fields.areaId?.let { requireAreaExists(it) }
+            val existing =
+                growingSpaceDao.getById(id)
+                    ?: throw NotFoundError("GrowingSpace", id)
+            fields.areaId?.let { requireAreaInGarden(it, existing.garden_id) }
             val rows =
                 growingSpaceDao.updateFields(
                     id = id,
@@ -209,11 +227,90 @@ class GrowingSpaceRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
+        }
+
+        private fun computeUpdatedDimensions(
+            current: com.mytuin.gardenplanner.data.entities.GrowingSpaceEntity,
+            newGeometry: Geometry?,
+            dims: com.mytuin.gardenplanner.domain.model.garden.ComputedDimensions?,
+            wasPolygon: Boolean,
+        ): UpdatedDimensions =
+            when (newGeometry) {
+                null -> UpdatedDimensions(current.length, current.width, current.diameter, current.area, current.volume)
+                is Geometry.Polygon -> computePolygonUpdatedDimensions(current, newGeometry, dims)
+                is Geometry.LineString ->
+                    nonPolygonDimensions(current, dims?.lengthMetres ?: current.length, diameter = null, wasPolygon = wasPolygon)
+                is Geometry.Point ->
+                    nonPolygonDimensions(
+                        current = current,
+                        length = if (wasPolygon) null else current.length,
+                        diameter = current.diameter,
+                        wasPolygon = wasPolygon,
+                    )
+            }
+
+        private fun computePolygonUpdatedDimensions(
+            current: com.mytuin.gardenplanner.data.entities.GrowingSpaceEntity,
+            newGeometry: Geometry.Polygon,
+            dims: com.mytuin.gardenplanner.domain.model.garden.ComputedDimensions?,
+        ): UpdatedDimensions {
+            val newArea = dims?.areaSquareMetres ?: current.area
+            val height = current.height
+            val previousDerivedVolume = if (current.area != null && height != null) current.area * height else null
+            val volumeWasDerived =
+                current.volume == null ||
+                    (previousDerivedVolume != null && abs(current.volume - previousDerivedVolume) <= VOLUME_MATCH_EPSILON)
+            val newVolume =
+                if (volumeWasDerived && newArea != null && height != null) newArea * height else current.volume
+            val newDiameter = GeometryDimensionsCalculator.approximateDiameterMetres(newGeometry.ring)
+            return UpdatedDimensions(
+                length = dims?.lengthMetres ?: current.length,
+                width = dims?.widthMetres ?: current.width,
+                diameter = newDiameter,
+                area = newArea,
+                volume = newVolume,
+            )
+        }
+
+        private fun nonPolygonDimensions(
+            current: com.mytuin.gardenplanner.data.entities.GrowingSpaceEntity,
+            length: Double?,
+            diameter: Double?,
+            wasPolygon: Boolean,
+        ): UpdatedDimensions =
+            UpdatedDimensions(
+                length = length,
+                width = if (wasPolygon) null else current.width,
+                diameter = diameter,
+                area = if (wasPolygon) null else current.area,
+                volume = if (wasPolygon) null else current.volume,
+            )
+
+        private data class UpdatedDimensions(
+            val length: Double?,
+            val width: Double?,
+            val diameter: Double?,
+            val area: Double?,
+            val volume: Double?,
+        )
+
+        private companion object {
+            const val VOLUME_MATCH_EPSILON = 1e-4
         }
     }

@@ -35,6 +35,8 @@ class FakePlantKnowledgeWriteRepository(
             list.filter { it.cultivarId in cultivarIds }
         }
 
+    override fun observeAllCultivarOverrides(): Flow<List<CultivarTraitOverride>> = overrides
+
     override suspend fun getCultivarOverride(cultivarId: String): CultivarTraitOverride? =
         overrides.value.firstOrNull { it.cultivarId == cultivarId }
 

@@ -22,6 +22,9 @@ class SpatialObjectHistoryRepositoryImpl
         override suspend fun getHistoryForObject(spatialObjectId: String): List<SpatialObjectHistory> =
             spatialObjectHistoryDao.getForObject(spatialObjectId).map { it.toDomain() }
 
+        override suspend fun getHistoryForGarden(gardenId: String): List<SpatialObjectHistory> =
+            spatialObjectHistoryDao.getForGarden(gardenId).map { it.toDomain() }
+
         override suspend fun getHistoryAsOf(
             spatialObjectId: String,
             atMillis: Long,

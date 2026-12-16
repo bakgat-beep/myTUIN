@@ -29,6 +29,8 @@ interface PlantKnowledgeWriteRepository {
 
     fun observeCultivarOverridesForPlant(plantId: String): Flow<List<CultivarTraitOverride>>
 
+    fun observeAllCultivarOverrides(): Flow<List<CultivarTraitOverride>>
+
     suspend fun getCultivarOverride(cultivarId: String): CultivarTraitOverride?
 
     suspend fun getAllCultivarOverrides(): List<CultivarTraitOverride>

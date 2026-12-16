@@ -138,6 +138,19 @@ class GardenMapViewModelTest {
         experimentRepo: com.mytuin.gardenplanner.domain.repository.ExperimentRepository =
             com.mytuin.gardenplanner.testdoubles
                 .FakeExperimentRepository(),
+        plantKnowledgeWriteRepo: com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakePlantKnowledgeWriteRepository(
+                    plantRepo as? com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+                        ?: com.mytuin.gardenplanner.testdoubles
+                            .FakePlantRepository(),
+                ),
+        plantInstanceHistoryRepo: com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakePlantInstanceHistoryRepository(),
+        rotationGroupRepo: com.mytuin.gardenplanner.domain.repository.RotationGroupRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeRotationGroupRepository(),
     ): GardenMapViewModel =
         GardenMapViewModel(
             observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
@@ -163,6 +176,55 @@ class GardenMapViewModelTest {
             activityRepository = activityRepo,
             problemRepository = problemRepo,
             experimentRepository = experimentRepo,
+            plantKnowledgeWriteRepository = plantKnowledgeWriteRepo,
+            plantInstanceHistoryRepository = plantInstanceHistoryRepo,
+            rotationGroupRepository = rotationGroupRepo,
+            evaluateSpaceRecommendations =
+                com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations(
+                    gardenRepository = gardenRepo,
+                    areaRepository = areaRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = plantKnowledgeWriteRepo,
+                    plantInstanceRepository = plantInstanceRepo,
+                    plantInstanceHistoryRepository = plantInstanceHistoryRepo,
+                    measurementRepository = measurementRepo,
+                    observationRepository = observationRepo,
+                    soilRecordRepository = soilRecordRepo,
+                    harvestRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeHarvestRepository(),
+                    harvestLossRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeHarvestLossRepository(),
+                    problemRepository = problemRepo,
+                    spatialObjectRepository = objectRepo,
+                    gardenPreferenceRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeGardenPreferenceRepository(),
+                    rotationGroupRepository = rotationGroupRepo,
+                    activityRepository = activityRepo,
+                    experimentRepository = experimentRepo,
+                    recommendationRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeRecommendationRepository(),
+                    userDecisionRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeUserDecisionRepository(),
+                    displayPreferencesRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeDisplayPreferencesRepository(),
+                    engine =
+                        com.mytuin.gardenplanner.domain.recommendations
+                            .RecommendationEngine(
+                                soilProfileEstimator =
+                                    com.mytuin.gardenplanner.domain.recommendations
+                                        .SoilProfileEstimator(),
+                            ),
+                    clock =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeClock(1_000_000L),
+                ),
             soilProfileEstimator =
                 com.mytuin.gardenplanner.domain.recommendations
                     .SoilProfileEstimator(),

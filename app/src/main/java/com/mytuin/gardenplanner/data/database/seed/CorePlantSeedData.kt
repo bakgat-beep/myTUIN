@@ -278,7 +278,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'tolerant', drought_tolerance = 'moderate', waterlogging_tolerance = 'low',
                 support_requirement = 'recommended', maintenance_demand = 'moderate', pollination_requirement = 'self_fertile',
                 container_suitable = 1, fertility_requirement = 'high', growth_rate = 'fast', maturity = 'mid_season'
-            WHERE id = 'plant_tomato' AND temperature_class IS NULL
+            WHERE id = 'plant_tomato' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -286,7 +286,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'moderate', drought_tolerance = 'moderate', waterlogging_tolerance = 'very_low',
                 support_requirement = 'none', maintenance_demand = 'low', pollination_requirement = 'cross_pollination_required',
                 container_suitable = 1, fertility_requirement = 'moderate', growth_rate = 'moderate', maturity = 'mid_season'
-            WHERE id = 'plant_carrot' AND temperature_class IS NULL
+            WHERE id = 'plant_carrot' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -294,7 +294,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'sensitive', drought_tolerance = 'low', waterlogging_tolerance = 'moderate',
                 support_requirement = 'none', maintenance_demand = 'low', pollination_requirement = 'self_fertile',
                 container_suitable = 1, fertility_requirement = 'moderate', growth_rate = 'fast', maturity = 'early'
-            WHERE id = 'plant_lettuce' AND temperature_class IS NULL
+            WHERE id = 'plant_lettuce' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -302,7 +302,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'tolerant', drought_tolerance = 'moderate', waterlogging_tolerance = 'low',
                 support_requirement = 'optional', maintenance_demand = 'moderate', pollination_requirement = 'self_fertile',
                 container_suitable = 1, fertility_requirement = 'high', growth_rate = 'moderate', maturity = 'late'
-            WHERE id = 'plant_bell_pepper' AND temperature_class IS NULL
+            WHERE id = 'plant_bell_pepper' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -310,7 +310,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'tolerant', drought_tolerance = 'moderate', waterlogging_tolerance = 'low',
                 support_requirement = 'none', maintenance_demand = 'low', pollination_requirement = 'partially_self_fertile',
                 container_suitable = 1, fertility_requirement = 'moderate', growth_rate = 'fast', maturity = 'early'
-            WHERE id = 'plant_basil' AND temperature_class IS NULL
+            WHERE id = 'plant_basil' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -318,7 +318,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'moderate', drought_tolerance = 'moderate', waterlogging_tolerance = 'low',
                 support_requirement = 'none', maintenance_demand = 'moderate', pollination_requirement = 'partially_self_fertile',
                 container_suitable = 1, fertility_requirement = 'moderate', growth_rate = 'moderate', maturity = 'mid_season'
-            WHERE id = 'plant_strawberry' AND temperature_class IS NULL
+            WHERE id = 'plant_strawberry' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -326,7 +326,7 @@ internal object CorePlantSeedData {
                 heat_tolerance = 'very_sensitive', drought_tolerance = 'low', waterlogging_tolerance = 'moderate',
                 support_requirement = 'none', maintenance_demand = 'low', pollination_requirement = 'cross_pollination_required',
                 container_suitable = 1, fertility_requirement = 'high', growth_rate = 'fast', maturity = 'early'
-            WHERE id = 'plant_spinach' AND temperature_class IS NULL
+            WHERE id = 'plant_spinach' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
             """
             UPDATE plant SET
@@ -335,7 +335,7 @@ internal object CorePlantSeedData {
                 support_requirement = 'recommended', maintenance_demand = 'moderate',
                 pollination_requirement = 'cross_pollination_required',
                 container_suitable = 1, fertility_requirement = 'high', growth_rate = 'fast', maturity = 'mid_season'
-            WHERE id = 'plant_cucumber' AND temperature_class IS NULL
+            WHERE id = 'plant_cucumber' AND temperature_class IS NULL AND status = 'active' AND updated_at = 0
             """.trimIndent(),
         )
 

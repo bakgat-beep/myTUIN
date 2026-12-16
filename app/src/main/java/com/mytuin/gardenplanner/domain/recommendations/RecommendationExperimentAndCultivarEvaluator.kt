@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.domain.recommendations
 
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.plant.CultivarTraitResolver
@@ -11,6 +12,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
@@ -18,6 +21,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
+import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
 
 internal data class CultivarMatchOutcome(
     val selected: Cultivar?,
@@ -35,6 +39,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
     private const val STRUCTURED_BONUS = 2
     private const val EARLY_DAYS_THRESHOLD = 65
     private const val COMPACT_WIDTH_CM = 45.0
+    private const val TIGHT_RUNWAY_BUFFER_DAYS = 14
     private const val INDETERMINATE_CONTAINER_PENALTY = 1
     private const val EARLY_BONUS = 2
     private const val MAX_EXPERIMENT_SUMMARY_LENGTH = 100
@@ -51,6 +56,34 @@ internal object RecommendationExperimentAndCultivarEvaluator {
     private val FROST_HARDY_LEVELS = setOf(FrostSensitivity.TOLERANT, FrostSensitivity.VERY_TOLERANT)
     private val NEGATIVE_KEYWORDS = setOf("failed", "blight", "rot", "bolted", "poor", "stunted", "wilt", "died", "damaged")
     private val POSITIVE_KEYWORDS = setOf("thrived", "strong", "high yield", "successful", "improved", "healthy", "sweet")
+    private val RESISTANCE_STOPWORDS =
+        setOf(
+            "from",
+            "with",
+            "very",
+            "good",
+            "high",
+            "mild",
+            "some",
+            "most",
+            "well",
+            "this",
+            "that",
+            "late",
+            "early",
+            "resistant",
+            "resistance",
+            "tolerant",
+            "tolerance",
+            "disease",
+            "diseases",
+            "notes",
+            "note",
+            "against",
+            "variety",
+            "strong",
+        )
+    private val WORD_SPLIT_REGEX = Regex("[^a-z0-9]+")
 
     fun selectCultivar(
         context: GardenContextInput,
@@ -79,7 +112,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         val scored =
             active.map { cultivar ->
                 val resolved = resolveTraits(cultivar, bundle, cultivarOverrides[cultivar.id])
-                scoreCultivar(cultivar, resolved, context, condition, timingDistance)
+                scoreCultivar(cultivar, bundle, resolved, context, condition, timingDistance)
             }
         val best = scored.maxByOrNull { it.score } ?: return CultivarMatchOutcome(null, active, null, false, null)
         val reasonNote = buildMatchNote(best.cultivar, best.reasons)
@@ -123,24 +156,57 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             resolved.containerSuitable.isOverridden ||
             resolved.diseaseResistanceNotes != null
 
+    @Suppress("LongParameterList")
     private fun scoreCultivar(
         cultivar: Cultivar,
+        bundle: PlantKnowledgeBundle,
         resolved: ResolvedCultivarTraits,
         context: GardenContextInput,
         condition: SpaceConditionSummary,
         timingDistance: Int?,
     ): ScoredCultivar {
         val reasons = mutableListOf<String>()
-        var score = scoreStructuredTraits(resolved, context, condition, timingDistance, reasons)
-        score += scoreKeywordFallbacks(cultivar, resolved, context, condition, timingDistance, reasons)
+        val isTightRunway = isTightSeasonRunway(bundle, resolved, context, timingDistance)
+        var score = scoreStructuredTraits(bundle, resolved, context, condition, isTightRunway, reasons)
+        score += scoreKeywordFallbacks(cultivar, resolved, context, condition, isTightRunway, reasons)
         return ScoredCultivar(cultivar, resolved, score, reasons)
     }
 
+    private fun isTightSeasonRunway(
+        bundle: PlantKnowledgeBundle,
+        resolved: ResolvedCultivarTraits,
+        context: GardenContextInput,
+        timingDistance: Int?,
+    ): Boolean {
+        if ((timingDistance ?: 0) >= 1) return true
+        val isAnnualLike =
+            bundle.plant.lifecycle != PlantLifecycle.PERENNIAL &&
+                bundle.plant.lifecycle != PlantLifecycle.BIENNIAL
+        val isWarm =
+            bundle.plant.temperatureClass == TemperatureClass.WARM_SEASON ||
+                (resolved.frostSensitivity.value ?: bundle.plant.frostSensitivity) in
+                setOf(FrostSensitivity.SENSITIVE, FrostSensitivity.VERY_SENSITIVE)
+        if (!isAnnualLike || !isWarm) return false
+        val startDate = RecommendationSuccessionAndTimingEvaluator.resolveEvaluationStartDate(context)
+        val remainingDays =
+            RecommendationSuccessionAndTimingEvaluator.remainingSafeSeasonDays(
+                startDate = startDate,
+                hemisphere = context.garden.effectiveHemisphere(),
+                isWarm = true,
+            )
+        val speciesDtm = RecommendationSuccessionAndTimingEvaluator.resolveCandidateMaturityDays(bundle, null)
+        val cultivarDtm = RecommendationSuccessionAndTimingEvaluator.resolveCandidateMaturityDays(bundle, resolved)
+        val checkDtm = maxOf(speciesDtm ?: 0, cultivarDtm ?: 0)
+        return remainingDays != null && checkDtm > 0 && checkDtm > remainingDays - TIGHT_RUNWAY_BUFFER_DAYS
+    }
+
+    @Suppress("LongParameterList")
     private fun scoreStructuredTraits(
+        bundle: PlantKnowledgeBundle,
         resolved: ResolvedCultivarTraits,
         context: GardenContextInput,
         condition: SpaceConditionSummary,
-        timingDistance: Int?,
+        isTightTiming: Boolean,
         reasons: MutableList<String>,
     ): Int {
         var score = 0
@@ -148,7 +214,6 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             score += scoreCompactFit(resolved, context.space.name, reasons)
         }
         val dtm = resolved.daysToMaturity.value?.typical ?: resolved.daysToMaturity.value?.max
-        val isTightTiming = (timingDistance ?: 0) >= 1
         if (isTightTiming && dtm != null && dtm <= EARLY_DAYS_THRESHOLD) {
             score += STRUCTURED_BONUS
             reasons.add("fast $dtm-day maturity fits tight window")
@@ -162,7 +227,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             score += STRUCTURED_BONUS
             reasons.add("matches bed light")
         }
-        score += scoreDiseaseResistance(resolved.diseaseResistanceNotes, context, reasons)
+        score += scoreDiseaseResistance(bundle, resolved.diseaseResistanceNotes, context, reasons)
         return score
     }
 
@@ -211,18 +276,41 @@ internal object RecommendationExperimentAndCultivarEvaluator {
     }
 
     private fun scoreDiseaseResistance(
+        bundle: PlantKnowledgeBundle,
         resistanceNotes: String?,
         context: GardenContextInput,
         reasons: MutableList<String>,
     ): Int {
-        val note = resistanceNotes?.lowercase() ?: return 0
-        val gardenIssues =
-            context.problems.map { "${it.name} ${it.description.orEmpty()}".lowercase() } +
-                context.harvestLosses.mapNotNull { it.notes?.lowercase() }
-        val matched =
-            gardenIssues.any { issue ->
-                note.split(',', ';', ' ').any { token -> token.length >= MIN_DISEASE_TOKEN_LENGTH && token in issue }
+        val plantInstanceIds =
+            context.plantInstances
+                .filter { it.plantId == bundle.plant.id }
+                .map { it.id }
+                .toSet()
+        val scopedProblems = collectScopedProblems(context, plantInstanceIds)
+        val explicitResistantMatch =
+            bundle.problemRelationships.any { rel ->
+                rel.relationshipType == PlantProblemRelationshipType.RESISTANT_TO &&
+                    scopedProblems.any { it.id == rel.problemId }
             }
+        if (explicitResistantMatch) {
+            reasons.add("recorded disease resistance matches garden issues")
+            return COMPACT_BONUS
+        }
+        val note = resistanceNotes?.lowercase() ?: return 0
+        val noteTokens =
+            note
+                .split(WORD_SPLIT_REGEX)
+                .filter { it.length >= MIN_DISEASE_TOKEN_LENGTH && it !in RESISTANCE_STOPWORDS }
+                .toSet()
+        if (noteTokens.isEmpty()) return 0
+        val scopedLosses =
+            context.harvestLosses.filter { loss -> loss.plantInstanceId in plantInstanceIds }
+        val gardenIssueTokens =
+            (
+                scopedProblems.map { "${it.name} ${it.description.orEmpty()}".lowercase() } +
+                    scopedLosses.mapNotNull { it.notes?.lowercase() }
+            ).flatMap { it.split(WORD_SPLIT_REGEX) }.toSet()
+        val matched = noteTokens.any { it in gardenIssueTokens }
         return if (matched) {
             reasons.add("disease resistance matches past garden issues ($resistanceNotes)")
             COMPACT_BONUS
@@ -231,12 +319,26 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         }
     }
 
+    private fun collectScopedProblems(
+        context: GardenContextInput,
+        plantInstanceIds: Set<String>,
+    ) = context.problems.filter { problem ->
+        problem.recordStatus != RecordStatus.ARCHIVED &&
+            (
+                problem.growingSpaceId == context.space.id ||
+                    (problem.growingSpaceId == null && problem.plantInstanceId in plantInstanceIds) ||
+                    (problem.growingSpaceId == null && problem.areaId != null && problem.areaId == context.space.areaId) ||
+                    (problem.growingSpaceId == null && problem.areaId == null && problem.plantInstanceId == null)
+            )
+    }
+
+    @Suppress("LongParameterList")
     private fun scoreKeywordFallbacks(
         cultivar: Cultivar,
         resolved: ResolvedCultivarTraits,
         context: GardenContextInput,
         condition: SpaceConditionSummary,
-        timingDistance: Int?,
+        isTightWindow: Boolean,
         reasons: MutableList<String>,
     ): Int {
         val text = "${cultivar.name} ${cultivar.description.orEmpty()} ${cultivar.notes.orEmpty()}".lowercase()
@@ -251,7 +353,6 @@ internal object RecommendationExperimentAndCultivarEvaluator {
                 }
             }
         }
-        val isTightWindow = timingDistance != null && timingDistance >= 1
         if (isTightWindow && !resolved.daysToMaturity.isOverridden && EARLY_KEYWORDS.any { it in text }) {
             score += EARLY_BONUS
             reasons.add("fast/early maturity fits timing")
@@ -310,7 +411,9 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         val (_, observed, conclusion) = parseNotes(exp.notes)
         val findingText = conclusion.ifBlank { observed }.ifBlank { exp.question }
         val lowered = findingText.lowercase()
-        val hasNeg = NEGATIVE_KEYWORDS.any { it in lowered } && POSITIVE_KEYWORDS.none { it in lowered }
+        val hasNeg =
+            NEGATIVE_KEYWORDS.any { SoilProfileInference.matchesAffirmativePhrase(lowered, it) } &&
+                POSITIVE_KEYWORDS.none { SoilProfileInference.matchesAffirmativePhrase(lowered, it) }
         val result = if (hasNeg) RecommendationFactorResult.MARGINAL else RecommendationFactorResult.GOOD
         factors.add(
             EvaluatedFactor(
@@ -362,7 +465,9 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             (listOf(bundle.plant.canonicalName) + bundle.cultivars.map { it.name })
                 .map { it.lowercase() }
         val haystack = "${exp.name} ${exp.question} ${exp.hypothesis.orEmpty()} ${exp.notes.orEmpty()}".lowercase()
-        return needleTerms.any { term -> term.isNotBlank() && term in haystack }
+        return needleTerms.any { term ->
+            term.isNotBlank() && Regex("""\b${Regex.escape(term)}\b""").containsMatchIn(haystack)
+        }
     }
 
     private fun linkMatchesContext(

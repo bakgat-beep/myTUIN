@@ -13,8 +13,10 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.GardenRepository
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
@@ -28,6 +30,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,6 +54,7 @@ class AreaDetailViewModel
         observeArea: ObserveArea,
         observeGrowingSpacesInGarden: ObserveGrowingSpacesInGarden,
         observeSpatialObjectsInGarden: ObserveSpatialObjectsInGarden,
+        private val gardenRepository: GardenRepository,
         activityRepository: ActivityRepository,
         observationRepository: ObservationRepository,
         measurementRepository: MeasurementRepository,
@@ -118,6 +122,7 @@ class AreaDetailViewModel
                         if (area == null) {
                             _uiState.update { it.copy(area = null, isLoading = false, loadError = true) }
                         } else {
+                            val zoneId = gardenRepository.getGarden(area.gardenId).resolvedZoneId()
                             val computed = area.geometry?.let(MapEditorGeometryOps::dimensionsOf)
                             val box = area.geometry?.let(MapEditorGeometryOps::boundingBoxOf)
                             val timeline =
@@ -126,6 +131,7 @@ class AreaDetailViewModel
                                     observations = inputs.observations,
                                     measurements = inputs.measurements,
                                     unitSystem = inputs.unitSystem,
+                                    zoneId = zoneId,
                                 )
                             _uiState.update { state ->
                                 state.copy(
@@ -161,7 +167,7 @@ class AreaDetailViewModel
         ) {
             val trimmed = name.trim()
             if (trimmed.isEmpty()) {
-                _uiState.update { it.copy(editError = "Area name cannot be empty") }
+                _uiState.update { it.copy(editError = AreaDetailError.NAME_EMPTY) }
                 return
             }
             viewModelScope.launch {
@@ -175,10 +181,10 @@ class AreaDetailViewModel
                     _uiState.update { it.copy(showEditDialog = false, editError = null) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update area $areaId", e)
-                    _uiState.update { it.copy(editError = e.message ?: "Unable to update area") }
+                    _uiState.update { it.copy(editError = AreaDetailError.UPDATE_FAILED) }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update area $areaId", e)
-                    _uiState.update { it.copy(editError = e.message ?: "Unable to update area") }
+                    _uiState.update { it.copy(editError = AreaDetailError.UPDATE_FAILED) }
                 }
             }
         }
@@ -189,7 +195,7 @@ class AreaDetailViewModel
                     archiveArea(areaId)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive area $areaId", e)
-                    _uiState.update { it.copy(actionError = e.message ?: "Unable to archive area") }
+                    _uiState.update { it.copy(actionError = AreaDetailError.ARCHIVE_FAILED) }
                 }
             }
         }
@@ -200,7 +206,7 @@ class AreaDetailViewModel
                     restoreArea(areaId)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to restore area $areaId", e)
-                    _uiState.update { it.copy(actionError = e.message ?: "Unable to restore area") }
+                    _uiState.update { it.copy(actionError = AreaDetailError.RESTORE_FAILED) }
                 }
             }
         }
@@ -214,6 +220,7 @@ class AreaDetailViewModel
             observations: List<Observation>,
             measurements: List<Measurement>,
             unitSystem: UnitSystem,
+            zoneId: ZoneId,
         ): List<AreaTimelineEntry> {
             val activityEntries =
                 activities.map { activity ->
@@ -221,7 +228,7 @@ class AreaDetailViewModel
                         id = "act_${activity.id}",
                         kind = AreaTimelineKind.ActivityEntry(activity.activityType, activity.detail),
                         timestampMillis = activity.occurredAt,
-                        dateLabel = formatDate(activity.occurredAt),
+                        dateLabel = formatDate(activity.occurredAt, zoneId),
                         summary = activity.notes.orEmpty(),
                     )
                 }
@@ -231,13 +238,13 @@ class AreaDetailViewModel
                         id = "obs_${obs.id}",
                         kind = AreaTimelineKind.ObservationEntry(obs.observationType),
                         timestampMillis = obs.observedAt,
-                        dateLabel = formatDate(obs.observedAt),
+                        dateLabel = formatDate(obs.observedAt, zoneId),
                         summary = obs.notes.orEmpty(),
                     )
                 }
             val measurementEntries =
                 measurements.map { meas ->
-                    val millis = meas.measuredAt.toEpochMillisFallback(meas.createdAt)
+                    val millis = meas.measuredAt.toEpochMillisFallback(meas.createdAt, zoneId)
                     val formatted = UnitConverter.formatMeasurement(meas.value, meas.unit, unitSystem)
                     AreaTimelineEntry(
                         id = "meas_${meas.id}",
@@ -252,16 +259,22 @@ class AreaDetailViewModel
                 .take(MAX_TIMELINE_ITEMS)
         }
 
-        private fun formatDate(millis: Long): String =
+        private fun formatDate(
+            millis: Long,
+            zoneId: ZoneId,
+        ): String =
             Instant
                 .ofEpochMilli(millis)
-                .atZone(ZoneOffset.UTC)
+                .atZone(zoneId)
                 .toLocalDate()
                 .toString()
 
-        private fun com.mytuin.gardenplanner.domain.model.garden.KnownDate.toEpochMillisFallback(createdAt: Long): Long =
+        private fun com.mytuin.gardenplanner.domain.model.garden.KnownDate.toEpochMillisFallback(
+            createdAt: Long,
+            zoneId: ZoneId = ZoneOffset.UTC,
+        ): Long =
             date
-                ?.atStartOfDay(ZoneOffset.UTC)
+                ?.atStartOfDay(zoneId)
                 ?.toInstant()
                 ?.toEpochMilli()
                 ?: createdAt

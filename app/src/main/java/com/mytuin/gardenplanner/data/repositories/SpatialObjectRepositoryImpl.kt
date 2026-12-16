@@ -62,7 +62,7 @@ class SpatialObjectRepositoryImpl
 
         override suspend fun insert(spatialObject: SpatialObject) {
             requireGardenExists(spatialObject.gardenId)
-            spatialObject.areaId?.let { requireAreaExists(it) }
+            spatialObject.areaId?.let { requireAreaInGarden(it, spatialObject.gardenId) }
             try {
                 spatialObjectDao.insert(spatialObject.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -152,7 +152,10 @@ class SpatialObjectRepositoryImpl
             fields: SpatialObjectFields,
             updatedAt: Long,
         ) {
-            fields.areaId?.let { requireAreaExists(it) }
+            val existing =
+                spatialObjectDao.getById(id)
+                    ?: throw NotFoundError("SpatialObject", id)
+            fields.areaId?.let { requireAreaInGarden(it, existing.garden_id) }
             val rows =
                 spatialObjectDao.updateFields(
                     id = id,
@@ -176,11 +179,21 @@ class SpatialObjectRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
         }
     }

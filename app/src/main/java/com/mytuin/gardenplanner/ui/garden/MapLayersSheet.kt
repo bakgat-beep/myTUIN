@@ -14,11 +14,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -43,6 +48,7 @@ fun MapLayersSheet(
     modifier: Modifier = Modifier,
     areas: List<Area> = emptyList(),
     filterOptions: MapFilterOptions = MapFilterOptions(),
+    suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
@@ -64,6 +70,13 @@ fun MapLayersSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
             ThematicOverlaySection(filterState = filterState, callbacks = callbacks)
+            if (filterState.activeOverlay == MapThematicOverlay.SUITABILITY) {
+                SuitabilityCropPickerSection(
+                    options = suitabilityPlantOptions,
+                    selectedPlantId = filterState.selectedSuitabilityPlantId,
+                    onSelectPlant = callbacks.onSelectSuitabilityPlant,
+                )
+            }
             if (areas.isNotEmpty()) {
                 AreasFilterSection(
                     areas = areas,
@@ -100,6 +113,7 @@ data class MapLayersCallbacks(
     val onShowActivePlantsChange: (Boolean) -> Unit = {},
     val onShowHistoricalPlantsChange: (Boolean) -> Unit = {},
     val onSelectOverlay: (MapThematicOverlay) -> Unit = {},
+    val onSelectSuitabilityPlant: (String?) -> Unit = {},
     val onSelectAreaFilter: (String?) -> Unit = {},
     val onSelectPlantFilter: (String?) -> Unit = {},
     val onSelectPlantFamilyFilter: (String?) -> Unit = {},
@@ -280,7 +294,60 @@ internal fun overlayLabelRes(overlay: MapThematicOverlay): Int =
         MapThematicOverlay.ROTATION -> R.string.map_overlay_rotation
         MapThematicOverlay.PROBLEMS -> R.string.map_overlay_problems
         MapThematicOverlay.EXPERIMENTS -> R.string.map_overlay_experiments
+        MapThematicOverlay.CAPACITY -> R.string.map_overlay_capacity
+        MapThematicOverlay.SUITABILITY -> R.string.map_overlay_suitability
     }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SuitabilityCropPickerSection(
+    options: List<MapFilterOption>,
+    selectedPlantId: String?,
+    onSelectPlant: (String?) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filteredOptions =
+        remember(options, query) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) options else options.filter { it.label.contains(trimmed, ignoreCase = true) }
+        }
+    Text(
+        text = stringResource(R.string.map_suitability_picker_header),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    if (selectedPlantId == null) {
+        Text(
+            text = stringResource(R.string.map_suitability_picker_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (options.size > SUITABILITY_SEARCH_THRESHOLD) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            label = { Text(stringResource(R.string.map_suitability_picker_search)) },
+            modifier = Modifier.fillMaxWidth().testTag("map_suitability_search_field"),
+        )
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        filteredOptions.forEach { option ->
+            val isSelected = selectedPlantId == option.id
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectPlant(if (isSelected) null else option.id) },
+                label = { Text(option.label) },
+                modifier = Modifier.testTag("map_suitability_plant_${option.id}"),
+            )
+        }
+    }
+}
+
+private const val SUITABILITY_SEARCH_THRESHOLD = 8
 
 @Composable
 private fun LayersSection(

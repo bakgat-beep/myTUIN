@@ -166,6 +166,7 @@ object BedCapacityCalculator {
             isEstimatedSpacing = spec.isEstimatedFallback,
             occupiedSqM = occupiedSqM,
             percentOfBed = bedArea?.let { (occupiedSqM / it) * PERCENT_SCALE },
+            resolutionSource = spec.resolutionSource,
         )
     }
 
@@ -199,8 +200,9 @@ object BedCapacityCalculator {
                 cultivar = cultivar,
                 cultivarOverride = override,
             )
-        return if (base.isEstimatedFallback && fallbackSpacingCm != null && fallbackSpacingCm > 0.0) {
-            base.copy(spacingCm = fallbackSpacingCm, isEstimatedFallback = false)
+        val validFallback = fallbackSpacingCm?.takeIf { it.isFinite() && it > 0.0 }
+        return if (base.isEstimatedFallback && validFallback != null) {
+            base.copy(spacingCm = validFallback, isEstimatedFallback = true)
         } else {
             base
         }

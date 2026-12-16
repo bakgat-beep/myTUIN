@@ -8,14 +8,21 @@ import kotlinx.coroutines.flow.map
 
 class FakePlantInstanceHistoryRepository : PlantInstanceHistoryRepository {
     private val store = MutableStateFlow<List<PlantInstanceHistory>>(emptyList())
+    private var gardenIdByPlantId: Map<String, String> = emptyMap()
+    var getHistoryForCalls: Int = 0
+        private set
+    var getHistoryForGardenCalls: Int = 0
+        private set
 
     override fun observeHistoryFor(plantInstanceId: String): Flow<List<PlantInstanceHistory>> =
         store.map { rows ->
             rows.filter { it.plantInstanceId == plantInstanceId }.sortedByDescending { it.validFrom }
         }
 
-    override suspend fun getHistoryFor(plantInstanceId: String): List<PlantInstanceHistory> =
-        store.value.filter { it.plantInstanceId == plantInstanceId }
+    override suspend fun getHistoryFor(plantInstanceId: String): List<PlantInstanceHistory> {
+        getHistoryForCalls += 1
+        return store.value.filter { it.plantInstanceId == plantInstanceId }
+    }
 
     override suspend fun getHistoryAsOf(
         plantInstanceId: String,
@@ -34,12 +41,25 @@ class FakePlantInstanceHistoryRepository : PlantInstanceHistoryRepository {
             .filter { it.growingSpaceId == growingSpaceId }
             .sortedByDescending { it.validFrom }
 
+    override suspend fun getHistoryForGarden(gardenId: String): List<PlantInstanceHistory> {
+        getHistoryForGardenCalls += 1
+        return store.value
+            .filter { row ->
+                val ownerGarden = gardenIdByPlantId[row.plantInstanceId]
+                ownerGarden == null || ownerGarden == gardenId
+            }.sortedByDescending { it.validFrom }
+    }
+
     override suspend fun insert(history: PlantInstanceHistory) {
         store.value = store.value + history
     }
 
     fun seed(rows: List<PlantInstanceHistory>) {
         store.value = rows
+    }
+
+    fun assignGardens(mapping: Map<String, String>) {
+        gardenIdByPlantId = mapping
     }
 
     fun snapshot(): List<PlantInstanceHistory> = store.value

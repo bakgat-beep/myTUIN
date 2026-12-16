@@ -2,6 +2,8 @@ package com.mytuin.gardenplanner.domain.recommendations
 
 import com.mytuin.gardenplanner.domain.garden.BedCapacityCalculator
 import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
@@ -22,7 +24,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import com.mytuin.gardenplanner.domain.vocabulary.SupportRequirement
 
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 internal object RecommendationSpaceConstraintEvaluators {
     private const val WEIGHT_LOW = 0.5
     private const val WEIGHT_MEDIUM = 1.0
@@ -34,7 +36,10 @@ internal object RecommendationSpaceConstraintEvaluators {
     private const val DEFAULT_PLANT_FOOTPRINT_SQ_M = 0.09
     private const val NEAR_FULL_CAPACITY_RATIO = 0.85
     private const val OVER_CAPACITY_RATIO = 1.05
+    private const val SEVERE_OVER_CAPACITY_RATIO = 1.5
     private const val ROOT_DEPTH_SEVERE_DEFICIT_CM = 10.0
+    private const val MAX_TRELLIS_DISTANCE_M = 3.0
+    private const val MAX_POLLINATION_CLOSE_DISTANCE_M = 25.0
     private const val PERENNIAL_ROTATION_HISTORY_LIMIT = 2
 
     private val PROTECTED_SPACE_TYPES = setOf(GrowingSpaceType.GREENHOUSE, GrowingSpaceType.POLYTUNNEL)
@@ -55,6 +60,7 @@ internal object RecommendationSpaceConstraintEvaluators {
             PlantInstanceLifecycle.FAILED,
         )
 
+    @Suppress("LongParameterList")
     fun evaluateSpaceAndSupport(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
@@ -62,11 +68,12 @@ internal object RecommendationSpaceConstraintEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
         capacitySummary: BedCapacitySummary? = null,
+        effectiveInstances: List<PlantInstance> = context.plantInstances,
     ) {
         evaluateGrowingMethod(context, bundle, factors)
-        evaluateContainerAndSpacing(context, bundle, resolvedTraits, factors, conditions, capacitySummary)
+        evaluateContainerAndSpacing(context, bundle, resolvedTraits, factors, conditions, capacitySummary, effectiveInstances)
         evaluateSupportStructure(context, bundle, factors, conditions)
-        evaluatePollinationAndPerennial(context, bundle, factors, conditions)
+        evaluatePollinationAndPerennial(context, bundle, effectiveInstances, factors, conditions)
     }
 
     private fun evaluateGrowingMethod(
@@ -138,6 +145,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         )
     }
 
+    @Suppress("LongParameterList")
     private fun evaluateContainerAndSpacing(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
@@ -145,6 +153,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
         capacitySummary: BedCapacitySummary?,
+        effectiveInstances: List<PlantInstance>,
     ) {
         val isContainer = RecommendationSiteEvaluators.isContainerSpace(context.space.spaceType)
         val containerSuitable = resolvedTraits?.containerSuitable?.value ?: bundle.plant.containerSuitable
@@ -167,7 +176,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         }
         evaluateRootDepth(context, bundle, isContainer, factors, conditions)
         evaluateContainerVolume(context, bundle, isContainer, factors, capacitySummary)
-        evaluateSpacingAndOccupancy(context, bundle, resolvedTraits, factors, conditions, capacitySummary)
+        evaluateSpacingAndOccupancy(context, bundle, resolvedTraits, factors, conditions, capacitySummary, effectiveInstances)
     }
 
     private fun evaluateRootDepth(
@@ -177,6 +186,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
     ) {
+        if (!isContainer && context.space.spaceType != GrowingSpaceType.RAISED_BED) return
         val heightMetres = context.space.heightMetres?.takeIf { it > 0.0 } ?: return
         val rootFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.ROOT_DEPTH }
         val reqRootCm = rootFact?.let { toCentimetres(it.typicalValue ?: it.minValue, it.unit) } ?: return
@@ -201,6 +211,7 @@ internal object RecommendationSpaceConstraintEvaluators {
                 title = "Use deeper soil",
                 detail = "Ensure at least ${reqRootCm.toInt()}cm rooting depth.",
                 mitigatesDimension = SuitabilityDimension.SPACE,
+                mitigatesRuleId = RecommendationRuleRegistry.RULE_CONTAINER_FIT,
             ),
         )
     }
@@ -234,6 +245,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         }
     }
 
+    @Suppress("LongParameterList")
     private fun evaluateSpacingAndOccupancy(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
@@ -241,6 +253,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
         capacitySummary: BedCapacitySummary?,
+        effectiveInstances: List<PlantInstance>,
     ) {
         val spacingCm = resolveSpacingCm(bundle, resolvedTraits)
         val spacingOverridden =
@@ -249,7 +262,7 @@ internal object RecommendationSpaceConstraintEvaluators {
         if (spacingCm != null) {
             addSpacingFactor(context, spacingCm, spacingOverridden, dims.minHorizontalCm, factors)
         }
-        evaluateBedOccupancy(context, bundle, resolvedTraits, spacingCm, factors, conditions, capacitySummary)
+        evaluateBedOccupancy(context, bundle, resolvedTraits, spacingCm, factors, conditions, capacitySummary, effectiveInstances)
     }
 
     private fun resolveSpacingCm(
@@ -305,11 +318,12 @@ internal object RecommendationSpaceConstraintEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
         capacitySummary: BedCapacitySummary?,
+        effectiveInstances: List<PlantInstance>,
     ) {
         val dims = capacitySummary?.dimensions ?: BedCapacityCalculator.resolveDimensions(context.space)
         val totalArea = dims.areaSquareMetres?.takeIf { it > 0.0 } ?: return
         val relevantInSpace =
-            context.plantInstances.filter {
+            effectiveInstances.filter {
                 it.growingSpaceId == context.space.id && it.status == RecordStatus.ACTIVE && it.lifecycle !in PAST_LIFECYCLES
             }
         if (relevantInSpace.isEmpty()) return
@@ -361,12 +375,13 @@ internal object RecommendationSpaceConstraintEvaluators {
         conditions: MutableList<ConditionRequirement>,
     ) {
         if (projectedRatio > OVER_CAPACITY_RATIO) {
+            val isSeverelyFull = projectedRatio >= SEVERE_OVER_CAPACITY_RATIO
             factors.add(
                 EvaluatedFactor(
                     dimension = SuitabilityDimension.SPACE,
-                    result = RecommendationFactorResult.MARGINAL,
+                    result = if (isSeverelyFull) RecommendationFactorResult.POOR else RecommendationFactorResult.MARGINAL,
                     confidence = Confidence.MODERATE,
-                    weight = WEIGHT_MEDIUM,
+                    weight = if (isSeverelyFull) WEIGHT_CRITICAL else WEIGHT_MEDIUM,
                     reasonType = RecommendationReasonType.SPACE_CONSTRAINT,
                     shortSummary = "Bed is ~$usedPct% occupied; tight for additional planting",
                     detailExplanation = "$activeCount active or planned planting(s) occupy most of $spaceName.",
@@ -378,6 +393,7 @@ internal object RecommendationSpaceConstraintEvaluators {
                     title = "Check bed space",
                     detail = "Harvest or thin existing crops to free room before planting.",
                     mitigatesDimension = SuitabilityDimension.SPACE,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_SPACE_OCCUPANCY,
                 ),
             )
         } else if (projectedRatio > NEAR_FULL_CAPACITY_RATIO) {
@@ -414,11 +430,18 @@ internal object RecommendationSpaceConstraintEvaluators {
             bundle.plant.supportRequirement == SupportRequirement.REQUIRED ||
                 bundle.plant.supportRequirement == SupportRequirement.RECOMMENDED
         if (!needsSupport) return
+        val spaceGeom = context.space.geometry
         val trellis =
             context.spatialObjects.firstOrNull { obj ->
+                val matchesLocation =
+                    if (spaceGeom != null) {
+                        SpatialAdjacencyCalculator.minDistanceMetres(spaceGeom, obj.geometry) <= MAX_TRELLIS_DISTANCE_M
+                    } else {
+                        context.space.areaId != null && obj.areaId == context.space.areaId
+                    }
                 obj.status == RecordStatus.ACTIVE &&
                     obj.objectType in setOf(InfrastructureType.TRELLIS, InfrastructureType.SUPPORT_STRUCTURE) &&
-                    (obj.areaId == null || obj.areaId == context.space.areaId)
+                    matchesLocation
             }
         if (trellis != null) {
             factors.add(
@@ -429,11 +452,11 @@ internal object RecommendationSpaceConstraintEvaluators {
                     weight = WEIGHT_LOW,
                     reasonType = RecommendationReasonType.INFRASTRUCTURE_AVAILABLE,
                     shortSummary = "Garden trellis/support recorded",
-                    detailExplanation = "Plant benefits from staking/trellising and support exists in garden.",
+                    detailExplanation = "Plant benefits from staking/trellising and support exists nearby.",
                     evidenceRefs =
                         listOf(
                             EvidenceRef(
-                                RecommendationEvidenceSourceType.GROWING_SPACE,
+                                RecommendationEvidenceSourceType.SPATIAL_OBJECT,
                                 trellis.id,
                                 RecommendationEvidenceRole.SUPPORTS,
                                 trellis.name ?: "Trellis or support structure",
@@ -448,6 +471,7 @@ internal object RecommendationSpaceConstraintEvaluators {
                     title = "Provide support",
                     detail = "Install a stake, cage, or trellis as ${bundle.plant.canonicalName} grows.",
                     mitigatesDimension = SuitabilityDimension.INFRASTRUCTURE,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_SUPPORT_INFRASTRUCTURE,
                 ),
             )
         }
@@ -456,53 +480,41 @@ internal object RecommendationSpaceConstraintEvaluators {
     private fun evaluatePollinationAndPerennial(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
+        effectiveInstances: List<PlantInstance>,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
     ) {
-        evaluatePollinationRequirement(context, bundle, factors, conditions)
+        evaluatePollinationRequirement(context, bundle, effectiveInstances, factors, conditions)
         evaluatePerennialMaturity(context, bundle, factors)
     }
 
     private fun evaluatePollinationRequirement(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
+        effectiveInstances: List<PlantInstance>,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
     ) {
         if (bundle.plant.pollinationRequirement != PollinationRequirement.CROSS_POLLINATION_REQUIRED) return
-        val partnerIds =
+        val forwardPartners =
             bundle.relationships
                 .filter { it.relationshipType == PlantRelationshipType.POLLINATION_PARTNER }
                 .map { it.relatedPlantId }
-                .toSet()
+        val reversePartners =
+            context.relationshipsByPlantId
+                .filterValues { rels ->
+                    rels.any { it.relatedPlantId == bundle.plant.id && it.relationshipType == PlantRelationshipType.POLLINATION_PARTNER }
+                }.keys
+        val partnerIds = (forwardPartners + reversePartners).toSet()
+        val activeInstances =
+            effectiveInstances
+                .filter { it.status == RecordStatus.ACTIVE && it.lifecycle !in PAST_LIFECYCLES }
+                .sortedByDescending { it.growingSpaceId == context.space.id }
+        val explicitPartner = activeInstances.firstOrNull { it.plantId in partnerIds }
         val partnerInstance =
-            context.plantInstances.firstOrNull { inst ->
-                inst.status == RecordStatus.ACTIVE &&
-                    inst.lifecycle !in PAST_LIFECYCLES &&
-                    (inst.plantId == bundle.plant.id || inst.plantId in partnerIds)
-            }
+            explicitPartner ?: findSameSpeciesPollinationPartner(context, bundle, activeInstances)
         if (partnerInstance != null) {
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.RELATIONSHIPS,
-                    result = RecommendationFactorResult.GOOD,
-                    confidence = Confidence.MODERATE,
-                    weight = WEIGHT_LOW,
-                    reasonType = RecommendationReasonType.RELATIONSHIP_SUPPORT,
-                    shortSummary = "Cross-pollination partner present in garden",
-                    detailExplanation = "Another compatible pollinator/cultivar is active in the garden.",
-                    evidenceRefs =
-                        listOf(
-                            EvidenceRef(
-                                RecommendationEvidenceSourceType.PLANT_INSTANCE,
-                                partnerInstance.id,
-                                RecommendationEvidenceRole.SUPPORTS,
-                                "Compatible pollination partner active",
-                            ),
-                        ),
-                    ruleId = RecommendationRuleRegistry.RULE_POLLINATION_PARTNER,
-                ),
-            )
+            factors.add(buildPollinationPresentFactor(context, bundle, partnerInstance))
         } else {
             factors.add(
                 EvaluatedFactor(
@@ -521,8 +533,37 @@ internal object RecommendationSpaceConstraintEvaluators {
                     title = "Pair pollination partner",
                     detail = "Plant a compatible second variety alongside ${bundle.plant.canonicalName}.",
                     mitigatesDimension = SuitabilityDimension.RELATIONSHIPS,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_POLLINATION_PARTNER,
                 ),
             )
+        }
+    }
+
+    private fun findSameSpeciesPollinationPartner(
+        context: GardenContextInput,
+        bundle: PlantKnowledgeBundle,
+        activeInstances: List<PlantInstance>,
+    ): PlantInstance? {
+        val sameSpecies = activeInstances.filter { it.plantId == bundle.plant.id }
+        if (sameSpecies.isEmpty()) return null
+        val distinctCultivars = sameSpecies.mapNotNull { it.cultivarId }.distinct()
+        val hasDistinctSameSpeciesCultivar = distinctCultivars.size >= 2
+        val totalSameSpeciesQty = sameSpecies.sumOf { (it.quantity ?: 1).coerceAtLeast(1) }
+        val hasSeedOrUnassignedGroup = sameSpecies.any { it.cultivarId == null } && totalSameSpeciesQty >= 2
+        if (!hasDistinctSameSpeciesCultivar && !hasSeedOrUnassignedGroup) return null
+        val candidates =
+            if (hasDistinctSameSpeciesCultivar) {
+                val anchorCultivarId = sameSpecies.firstOrNull { it.cultivarId != null }?.cultivarId
+                sameSpecies.filter { it.cultivarId != null && it.cultivarId != anchorCultivarId }
+            } else {
+                sameSpecies.filter { it.cultivarId == null }
+            }
+        return candidates.minByOrNull { inst ->
+            if (inst.growingSpaceId == context.space.id) {
+                0.0
+            } else {
+                resolvePollinationDistanceM(context, inst) ?: Double.MAX_VALUE
+            }
         }
     }
 
@@ -560,6 +601,111 @@ internal object RecommendationSpaceConstraintEvaluators {
             QuantityUnit.MILLIMETRES -> value / MM_PER_CM
             QuantityUnit.INCHES -> value * CM_PER_INCH
             else -> value
+        }
+    }
+
+    private fun buildPollinationPresentFactor(
+        context: GardenContextInput,
+        bundle: PlantKnowledgeBundle,
+        partnerInstance: PlantInstance,
+    ): EvaluatedFactor {
+        val sameSpace = partnerInstance.growingSpaceId == context.space.id
+        val distanceM = if (sameSpace) null else resolvePollinationDistanceM(context, partnerInstance)
+        val isTooFar = distanceM != null && distanceM > MAX_POLLINATION_CLOSE_DISTANCE_M
+        val distanceText = distanceM?.let { String.format(java.util.Locale.US, "~%.1f m away", it) }
+        val bloomNote = resolveBloomOverlapNote(bundle, context, partnerInstance.plantId)
+        val (shortSummary, locationText) = pollinationCopy(sameSpace, isTooFar, distanceText)
+        val role = if (isTooFar) RecommendationEvidenceRole.WEAKLY_CONTRADICTS else RecommendationEvidenceRole.SUPPORTS
+        val evidenceSummary = distanceText?.let { "Compatible pollination partner $it" } ?: "Compatible pollination partner active"
+        return EvaluatedFactor(
+            dimension = SuitabilityDimension.RELATIONSHIPS,
+            result = if (isTooFar) RecommendationFactorResult.MARGINAL else RecommendationFactorResult.GOOD,
+            confidence = if (sameSpace || distanceM != null) Confidence.MODERATE else Confidence.LOW,
+            weight = WEIGHT_LOW,
+            reasonType = RecommendationReasonType.RELATIONSHIP_SUPPORT,
+            shortSummary = shortSummary,
+            detailExplanation = if (bloomNote != null) "$locationText $bloomNote" else locationText,
+            evidenceRefs =
+                listOf(
+                    EvidenceRef(
+                        RecommendationEvidenceSourceType.PLANT_INSTANCE,
+                        partnerInstance.id,
+                        role,
+                        evidenceSummary,
+                    ),
+                ),
+            ruleId = RecommendationRuleRegistry.RULE_POLLINATION_PARTNER,
+        )
+    }
+
+    private fun resolvePollinationDistanceM(
+        context: GardenContextInput,
+        partnerInstance: PlantInstance,
+    ): Double? {
+        val targetGeom = context.space.geometry ?: return null
+        val partnerGeom =
+            partnerInstance.geometry
+                ?: context.allSpacesInGarden.firstOrNull { it.id == partnerInstance.growingSpaceId }?.geometry
+                ?: return null
+        return SpatialAdjacencyCalculator.minDistanceMetres(targetGeom, partnerGeom)
+    }
+
+    private fun pollinationCopy(
+        sameSpace: Boolean,
+        isTooFar: Boolean,
+        distanceText: String?,
+    ): Pair<String, String> =
+        when {
+            sameSpace ->
+                "Cross-pollination partner in this bed" to
+                    "Compatible pollination partner is active in this space."
+            isTooFar ->
+                "Pollination partner may be too far ($distanceText)" to
+                    "Compatible pollination partner is $distanceText; distance may reduce cross-pollination."
+            distanceText != null ->
+                "Cross-pollination partner in garden" to
+                    "Compatible pollination partner is active $distanceText."
+            else ->
+                "Cross-pollination partner in garden" to
+                    "Compatible pollination partner is active elsewhere in the garden; check pollinator distance."
+        }
+
+    private fun resolveBloomOverlapNote(
+        bundle: PlantKnowledgeBundle,
+        context: GardenContextInput,
+        partnerPlantId: String,
+    ): String? {
+        val candFlower =
+            bundle.temporalFacts.firstOrNull {
+                it.factKind == com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind.FLOWERING_PERIOD
+            }
+        val partnerFlower =
+            context.temporalFactsByPlantId[partnerPlantId]
+                ?.firstOrNull {
+                    it.factKind == com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind.FLOWERING_PERIOD
+                }
+        val a =
+            candFlower?.let {
+                com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                    .adaptWindow(it, context.garden.effectiveHemisphere())
+            }
+        val b =
+            partnerFlower?.let {
+                com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                    .adaptWindow(it, context.garden.effectiveHemisphere())
+            }
+        val hasBounds = a?.startMonth != null && a.endMonth != null && b?.startMonth != null && b.endMonth != null
+        return if (!hasBounds) {
+            null
+        } else {
+            val overlaps =
+                (1..12).any { m ->
+                    com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                        .isMonthInWindow(m, a.startMonth!!, a.endMonth!!) &&
+                        com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                            .isMonthInWindow(m, b.startMonth!!, b.endMonth!!)
+                }
+            if (overlaps) "Flowering windows overlap." else "Check bloom overlap (flowering windows may not coincide)."
         }
     }
 

@@ -477,6 +477,7 @@ class RecommendationEngineTest {
                         widthMetres = 0.4,
                         heightMetres = 0.25,
                         areaSquareMetres = 0.16,
+                        geometry = Geometry.Point(Coordinate(0.5, 0.0)),
                     ),
                 nowMillis = springMillis,
                 measurements =

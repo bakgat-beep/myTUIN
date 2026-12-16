@@ -37,6 +37,7 @@ import com.mytuin.gardenplanner.domain.recommendations.RecommendationEngine
 import com.mytuin.gardenplanner.domain.recommendations.SpaceConditionSummary
 import com.mytuin.gardenplanner.domain.recommendations.SpaceEvaluationReport
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
+import com.mytuin.gardenplanner.domain.repository.AreaRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
 import com.mytuin.gardenplanner.domain.repository.GardenPreferenceRepository
@@ -83,6 +84,7 @@ class EvaluateSpaceRecommendations
     @Inject
     constructor(
         private val gardenRepository: GardenRepository,
+        private val areaRepository: AreaRepository,
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val plantRepository: PlantRepository,
         private val plantKnowledgeWriteRepository: PlantKnowledgeWriteRepository,
@@ -108,6 +110,9 @@ class EvaluateSpaceRecommendations
         fun observeSpaceEvaluationTriggers(gardenId: String): Flow<Long> {
             val seq = AtomicLong(0L)
             return combine(
+                gardenRepository.observeGarden(gardenId),
+                areaRepository.observeAreasInGarden(gardenId),
+                growingSpaceRepository.observeGrowingSpacesInGarden(gardenId),
                 measurementRepository.observeMeasurementsInGarden(gardenId),
                 observationRepository.observeObservationsInGarden(gardenId),
                 soilRecordRepository.observeSoilRecordsInGarden(gardenId),
@@ -118,12 +123,19 @@ class EvaluateSpaceRecommendations
                 problemRepository.observeProblemsInGarden(gardenId, includeArchived = false),
                 spatialObjectRepository.observeSpatialObjectsInGarden(gardenId),
                 experimentRepository.observeExperimentsInGarden(gardenId),
+                experimentRepository.observeLinksInGarden(gardenId),
                 userDecisionRepository.observeUserDecisionsInGarden(gardenId),
                 gardenPreferenceRepository.observePreferences(gardenId),
                 gardenPreferenceRepository.observePlantPreferences(gardenId, GardenPlantPreferenceKind.FAVOURITE),
                 gardenPreferenceRepository.observePlantPreferences(gardenId, GardenPlantPreferenceKind.AVOID),
                 plantRepository.observePlants(),
                 plantRepository.observeAllCultivars(),
+                plantRepository.observeAllMultiValues(),
+                plantRepository.observeAllNumericFacts(),
+                plantRepository.observeAllTemporalFacts(),
+                plantRepository.observeAllRelationships(),
+                plantRepository.observeAllProblemRelationships(),
+                plantKnowledgeWriteRepository.observeAllCultivarOverrides(),
                 rotationGroupRepository.observeAvailableGroupsForGarden(gardenId),
                 displayPreferencesRepository.preferences,
             ) { _ ->
@@ -142,6 +154,11 @@ class EvaluateSpaceRecommendations
             val bundles = buildBundles(batch)
             val shared = fetchSharedGardenContext(gardenId)
             val historyInSpace = plantInstanceHistoryRepository.getHistoryForSpace(space.id)
+            val allSpaces =
+                growingSpaceRepository
+                    .observeGrowingSpacesInGarden(gardenId)
+                    .first()
+                    .filter { it.status == RecordStatus.ACTIVE }
             val context =
                 shared.toInput(
                     garden = garden,
@@ -150,6 +167,7 @@ class EvaluateSpaceRecommendations
                     historyInSpace = historyInSpace,
                     batch = batch,
                     targetMonth = targetMonth,
+                    allSpacesInGarden = allSpaces,
                 )
             return engine.evaluateSpace(context, bundles)
         }
@@ -167,6 +185,11 @@ class EvaluateSpaceRecommendations
             val targetBundle = buildBundles(batch).firstOrNull { it.plant.id == plantId } ?: return null
             val shared = fetchSharedGardenContext(gardenId)
             val historyInSpace = plantInstanceHistoryRepository.getHistoryForSpace(space.id)
+            val allSpaces =
+                growingSpaceRepository
+                    .observeGrowingSpacesInGarden(gardenId)
+                    .first()
+                    .filter { it.status == RecordStatus.ACTIVE }
             val context =
                 shared.toInput(
                     garden = garden,
@@ -175,6 +198,7 @@ class EvaluateSpaceRecommendations
                     historyInSpace = historyInSpace,
                     batch = batch,
                     targetMonth = targetMonth,
+                    allSpacesInGarden = allSpaces,
                 )
             return engine.evaluateForCultivar(context, targetBundle, cultivarId)
         }
@@ -210,6 +234,7 @@ class EvaluateSpaceRecommendations
                                     historyInSpace = history,
                                     batch = batch,
                                     targetMonth = targetMonth,
+                                    allSpacesInGarden = activeSpaces,
                                 )
                             val report = engine.evaluateSpace(context, listOf(targetBundle))
                             val evaluation = report.evaluations.single()
@@ -238,7 +263,13 @@ class EvaluateSpaceRecommendations
                         rotationGroupRepository.observeAvailableGroupsForGarden(gardenId).first().associateBy { it.id }
                     }
                 val multiDeferred = async { plantRepository.getAllMultiValues().groupBy { it.plantId } }
-                val cultivarsDeferred = async { plantRepository.getAllCultivars().groupBy { it.plantId } }
+                val cultivarsDeferred =
+                    async {
+                        plantRepository
+                            .getAllCultivars()
+                            .filter { it.isCatalogVisible() }
+                            .groupBy { it.plantId }
+                    }
                 val overridesDeferred = async { plantKnowledgeWriteRepository.getAllCultivarOverrides().associateBy { it.cultivarId } }
                 val numericDeferred = async { plantRepository.getAllNumericFacts().groupBy { it.plantId } }
                 val temporalDeferred = async { plantRepository.getAllTemporalFacts().groupBy { it.plantId } }
@@ -396,6 +427,7 @@ class EvaluateSpaceRecommendations
                 historyInSpace: List<PlantInstanceHistory>,
                 batch: PlantKnowledgeBatch,
                 targetMonth: Int?,
+                allSpacesInGarden: List<GrowingSpace> = emptyList(),
             ): GardenContextInput {
                 val spaceContextTag = "growing_space:${space.id}"
                 val spaceRecs =
@@ -446,6 +478,9 @@ class EvaluateSpaceRecommendations
                     numericFactsByPlantId = batch.numericFactsByPlant,
                     cultivarsById = batch.cultivarsById,
                     cultivarOverridesById = batch.cultivarOverridesById,
+                    relationshipsByPlantId = batch.relationshipsByPlant,
+                    allSpacesInGarden = allSpacesInGarden,
+                    temporalFactsByPlantId = batch.temporalFactsByPlant,
                 )
             }
         }

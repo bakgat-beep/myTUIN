@@ -177,8 +177,9 @@ private val GrowingSpaceFormStateSaver =
 fun rememberGrowingSpaceFormState(
     seed: GrowingSpaceFormSeed,
     initialAttempted: Boolean = false,
+    @Suppress("UNUSED_PARAMETER")
     unitSystem: UnitSystem = UnitSystem.DEFAULT,
 ): GrowingSpaceFormState =
-    rememberSaveable(unitSystem, saver = GrowingSpaceFormStateSaver) {
+    rememberSaveable(saver = GrowingSpaceFormStateSaver) {
         GrowingSpaceFormState(seed = seed, initialAttempted = initialAttempted)
     }

@@ -5,10 +5,15 @@ import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.evaluateLocationCompleteness
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
+import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.SpatialObjectHistoryRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -48,6 +53,7 @@ class GardenMapHistoryViewModel
         private val observeSpatialObjectsInGarden: ObserveSpatialObjectsInGarden,
         private val observePlantInstancesInGarden: ObservePlantInstancesInGarden,
         private val observePlants: ObservePlants,
+        private val plantRepository: PlantRepository,
         private val growingSpaceHistoryRepository: GrowingSpaceHistoryRepository,
         private val spatialObjectHistoryRepository: SpatialObjectHistoryRepository,
         private val plantInstanceHistoryRepository: PlantInstanceHistoryRepository,
@@ -110,85 +116,119 @@ class GardenMapHistoryViewModel
             selectedSpaceFilter.value = spaceId
         }
 
-        private fun gardenFlow(garden: Garden): Flow<GardenMapHistoryUiState> =
-            combine(
+        private fun gardenFlow(garden: Garden): Flow<GardenMapHistoryUiState> {
+            val catalogFlow =
+                combine(
+                    observePlants(),
+                    plantRepository.observeAllCultivars(),
+                ) { plants, cultivars -> plants to cultivars }
+            return combine(
                 observeGrowingSpacesInGarden(garden.id, includeArchived = true),
                 observeSpatialObjectsInGarden(garden.id, includeArchived = true),
                 observePlantInstancesInGarden(garden.id, includeArchived = true),
-                observePlants(),
+                catalogFlow,
                 nowRefreshTrigger,
-            ) { spaces, objects, plantInstances, plants, _ ->
-                val plantMap = plants.associateBy { it.id }
-                val spaceMap = spaces.associateBy { it.id }
-
-                val spaceSnapshots =
-                    spaces.map { space ->
-                        GrowingSpaceHistorySnapshot(
-                            id = space.id,
-                            type = space.spaceType,
-                            createdAt = space.createdAt,
-                            currentGeometry = space.geometry,
-                            history = growingSpaceHistoryRepository.getHistoryForSpace(space.id),
-                            name = space.name,
-                        )
-                    }
-                val objectSnapshots =
-                    objects.map { obj ->
-                        SpatialObjectHistorySnapshot(
-                            id = obj.id,
-                            type = obj.objectType,
-                            createdAt = obj.createdAt,
-                            currentGeometry = obj.geometry,
-                            history = spatialObjectHistoryRepository.getHistoryForObject(obj.id),
-                            name = obj.name ?: obj.objectType.id,
-                        )
-                    }
-                val zoneId = garden.resolvedZoneId()
-                val plantingSnapshots =
-                    plantInstances.map { instance ->
-                        buildPlantingSnapshot(instance, plantMap, spaceMap, zoneId)
-                    }
-
-                val now = clock.nowMillis()
-                val timeline = GardenHistoryTimeline.build(now, spaceSnapshots, objectSnapshots, plantingSnapshots, zoneId)
-                when {
-                    timeline == null -> GardenMapHistoryUiState.NoShapes
-                    !timeline.hasAnyHistory -> GardenMapHistoryUiState.NoHistory
-                    else ->
-                        GardenMapHistoryUiState.Ready(
-                            gardenName = garden.name,
-                            origin = originOf(garden),
-                            timeline = timeline,
-                            currentTime = timeline.maxTime,
-                            shapes = timeline.shapesAt(timeline.maxTime),
-                            viewport = timeline.viewport,
-                            plantingsAtTime = timeline.plantingsAt(timeline.maxTime),
-                            spaceFilterOptions = spaces.map { it.id to it.name }.sortedBy { it.second },
-                            zoneId = zoneId,
-                        )
-                }
+            ) { spaces, objects, plantInstances, catalog, _ ->
+                buildHistoryUiState(garden, spaces, objects, plantInstances, catalog.first, catalog.second)
             }
+        }
 
-        private suspend fun buildPlantingSnapshot(
+        private suspend fun buildHistoryUiState(
+            garden: Garden,
+            spaces: List<GrowingSpace>,
+            objects: List<SpatialObject>,
+            plantInstances: List<PlantInstance>,
+            plants: List<Plant>,
+            cultivars: List<Cultivar>,
+        ): GardenMapHistoryUiState {
+            val plantMap = plants.associateBy { it.id }
+            val cultivarMap = cultivars.associateBy { it.id }
+            val spaceMap = spaces.associateBy { it.id }
+            val spaceHistoryById = growingSpaceHistoryRepository.getHistoryForGarden(garden.id).groupBy { it.growingSpaceId }
+            val objectHistoryById = spatialObjectHistoryRepository.getHistoryForGarden(garden.id).groupBy { it.spatialObjectId }
+            val plantHistoryById = plantInstanceHistoryRepository.getHistoryForGarden(garden.id).groupBy { it.plantInstanceId }
+
+            val spaceSnapshots = spaces.map { it.toHistorySnapshot(spaceHistoryById[it.id].orEmpty()) }
+            val objectSnapshots = objects.map { it.toHistorySnapshot(objectHistoryById[it.id].orEmpty()) }
+            val zoneId = garden.resolvedZoneId()
+            val plantingSnapshots =
+                plantInstances.map { instance ->
+                    buildPlantingSnapshot(
+                        instance = instance,
+                        plantMap = plantMap,
+                        cultivarMap = cultivarMap,
+                        spaceMap = spaceMap,
+                        locationHistory = plantHistoryById[instance.id].orEmpty(),
+                        zoneId = zoneId,
+                    )
+                }
+
+            val timeline = GardenHistoryTimeline.build(clock.nowMillis(), spaceSnapshots, objectSnapshots, plantingSnapshots, zoneId)
+            return when {
+                timeline == null -> GardenMapHistoryUiState.NoShapes
+                !timeline.hasAnyHistory -> GardenMapHistoryUiState.NoHistory
+                else ->
+                    GardenMapHistoryUiState.Ready(
+                        gardenName = garden.name,
+                        origin = originOf(garden),
+                        timeline = timeline,
+                        currentTime = timeline.maxTime,
+                        shapes = timeline.shapesAt(timeline.maxTime),
+                        viewport = timeline.viewport,
+                        plantingsAtTime = timeline.plantingsAt(timeline.maxTime),
+                        spaceFilterOptions = spaces.map { it.id to it.name }.sortedBy { it.second },
+                        zoneId = zoneId,
+                    )
+            }
+        }
+
+        private fun GrowingSpace.toHistorySnapshot(history: List<com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceHistory>) =
+            GrowingSpaceHistorySnapshot(
+                id = id,
+                type = spaceType,
+                createdAt = createdAt,
+                currentGeometry = geometry,
+                history = history,
+                name = name,
+                isArchived = status == RecordStatus.ARCHIVED,
+                archivedAt = if (status == RecordStatus.ARCHIVED) updatedAt else null,
+            )
+
+        private fun SpatialObject.toHistorySnapshot(history: List<com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory>) =
+            SpatialObjectHistorySnapshot(
+                id = id,
+                type = objectType,
+                createdAt = createdAt,
+                currentGeometry = geometry,
+                history = history,
+                name = name ?: objectType.id,
+                isArchived = status == RecordStatus.ARCHIVED,
+                archivedAt = if (status == RecordStatus.ARCHIVED) updatedAt else null,
+            )
+
+        private fun buildPlantingSnapshot(
             instance: PlantInstance,
             plantMap: Map<String, Plant>,
+            cultivarMap: Map<String, Cultivar>,
             spaceMap: Map<String, GrowingSpace>,
+            locationHistory: List<PlantInstanceHistory>,
             zoneId: ZoneId,
         ): PlantingHistorySnapshot {
             val startMillis = resolvePlantingStartMillis(instance, zoneId)
             val effectiveEnd = resolvePlantingEndMillis(instance, zoneId, startMillis)
             val species = plantMap[instance.plantId]
+            val cultivar = instance.cultivarId?.let { cultivarMap[it] }
             return PlantingHistorySnapshot(
                 id = instance.id,
                 plantName = instance.name ?: species?.canonicalName ?: "Plant",
-                cultivarName = null,
+                cultivarName = cultivar?.name,
                 activeFromMillis = startMillis,
                 activeUntilMillis = effectiveEnd,
                 isPlanned = instance.lifecycle == PlantInstanceLifecycle.PLANNED,
                 currentSpaceId = instance.growingSpaceId,
                 currentSpaceName = instance.growingSpaceId?.let { spaceMap[it]?.name },
                 currentGeometry = instance.geometry,
-                locationHistory = plantInstanceHistoryRepository.getHistoryFor(instance.id),
+                locationHistory = locationHistory,
                 lifecycle = instance.lifecycle,
                 dateSummary = instance.plantedDate?.date?.toString() ?: instance.plannedDate?.date?.toString(),
                 plantId = instance.plantId,
@@ -245,18 +285,22 @@ class GardenMapHistoryViewModel
                 .toInstant()
                 .toEpochMilli() - 1L
 
-        private fun originOf(garden: Garden): Wgs84 =
-            Wgs84(
-                latitude = garden.latitude ?: FALLBACK_LATITUDE,
-                longitude = garden.longitude ?: FALLBACK_LONGITUDE,
-            )
+        private fun originOf(garden: Garden): Wgs84 {
+            val completeness = garden.evaluateLocationCompleteness()
+            val lat = garden.latitude
+            val lon = garden.longitude
+            return if (completeness.hasValidCoordinates && lat != null && lon != null) {
+                Wgs84(latitude = lat, longitude = lon)
+            } else {
+                Wgs84(latitude = MetresToWgs84.FALLBACK_ORIGIN_LAT, longitude = MetresToWgs84.FALLBACK_ORIGIN_LON)
+            }
+        }
 
         private companion object {
             const val STOP_TIMEOUT_MS = 5_000L
-            const val FALLBACK_LATITUDE = -43.5321
-            const val FALLBACK_LONGITUDE = 172.6362
             val PAST_LIFECYCLES =
                 setOf(
+                    PlantInstanceLifecycle.HARVESTED,
                     PlantInstanceLifecycle.REMOVED,
                     PlantInstanceLifecycle.FAILED,
                     PlantInstanceLifecycle.COMPLETED,

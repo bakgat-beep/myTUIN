@@ -75,6 +75,7 @@ interface GrowingSpaceDao {
             geometry_data = :geometryData,
             length = :length,
             width = :width,
+            diameter = :diameter,
             area = :area,
             volume = :volume,
             updated_at = :updatedAt
@@ -87,6 +88,7 @@ interface GrowingSpaceDao {
         geometryData: String?,
         length: Double?,
         width: Double?,
+        diameter: Double?,
         area: Double?,
         volume: Double?,
         updatedAt: Long,

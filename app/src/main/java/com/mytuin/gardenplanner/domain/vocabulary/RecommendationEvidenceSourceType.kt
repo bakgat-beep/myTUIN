@@ -21,6 +21,7 @@ enum class RecommendationEvidenceSourceType(
     GARDEN_PREFERENCE("garden_preference"),
     SOURCE("source"),
     EXPERIMENT("experiment"),
+    SPATIAL_OBJECT("spatial_object"),
     ;
 
     companion object {

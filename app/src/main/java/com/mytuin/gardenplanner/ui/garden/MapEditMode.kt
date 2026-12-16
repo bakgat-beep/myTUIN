@@ -3,19 +3,21 @@ package com.mytuin.gardenplanner.ui.garden
 /**
  * Interaction mode for the map editor (Step 9g).
  *
- * SELECT — tap a shape to select, drag the shape body to move,
- * drag a vertex to reshape, tap Delete / Undo on the control panel.
- * Also supports long-press to delete a vertex or insert one at an
- * edge midpoint.
+ * SELECT — tap a shape to select, inspect, Delete / Undo. For growing
+ * spaces/beds, geometry editing is locked until explicitly toggled on.
+ *
+ * MOVE — drag the whole shape rigidly and rotate it around its centroid
+ * without showing vertex handles or editing its geometry.
  *
  * DRAW — tap on the map to place vertices for a new outline of the
  * currently selected shape. Close ring to save (replaces geometry,
  * writes history), Clear to start over, Cancel to exit draw mode.
  *
- * DRAW requires a selection; the composable exits Draw mode
- * automatically when the selection clears.
+ * MOVE and DRAW require a selection; the composable resets to SELECT
+ * when the selection clears.
  */
 enum class MapEditMode {
     SELECT,
+    MOVE,
     DRAW,
 }

@@ -21,7 +21,10 @@ import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
+import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
+import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
 import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
@@ -67,7 +70,9 @@ class PlantEditorViewModel
         private val problemRepository: ProblemRepository,
         private val sourceRepository: SourceRepository,
         private val observeActiveGarden: ObserveActiveGarden,
+        private val observePlantInstancesInGarden: ObservePlantInstancesInGarden,
         private val saveCustomPlant: SaveCustomPlant,
+        private val deletePlant: DeletePlant,
         private val createSource: CreateSource,
     ) : ViewModel() {
         private val initialPlantId: String? =
@@ -109,9 +114,18 @@ class PlantEditorViewModel
                             .first()
                             .filter { it.status == RecordStatus.ACTIVE && it.id != initialPlantId }
                             .sortedBy { it.canonicalName.lowercase() }
+                    val activeInstanceCount =
+                        if (activeGarden != null && initialPlantId != null) {
+                            observePlantInstancesInGarden(activeGarden.id)
+                                .first()
+                                .count { it.plantId == initialPlantId && it.status == RecordStatus.ACTIVE }
+                        } else {
+                            0
+                        }
                     _uiState.update {
                         it.copy(
                             activeGardenId = activeGarden?.id,
+                            activeInstanceCount = activeInstanceCount,
                             availableRotationGroups = groups,
                             availableRelatedPlants = catalogPlants,
                         )
@@ -237,10 +251,11 @@ class PlantEditorViewModel
             val maxTemp = numericFacts[PlantNumericFactKind.MAXIMUM_TEMPERATURE]
             val sow = temporalFacts[PlantTemporalFactKind.SOWING_PERIOD]
             val harvest = temporalFacts[PlantTemporalFactKind.HARVEST_PERIOD]
+            val transplant = temporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD]
             return base.copy(
                 isLoading = false,
                 isBuiltInCopy = plant.dataOrigin == DataOrigin.BUILT_IN,
-                builtInSaveMode = BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+                builtInSaveMode = BuiltInSaveMode.EDIT_IN_PLACE,
                 isEditingExisting = true,
                 plantId = plant.id,
                 canonicalName = plant.canonicalName,
@@ -280,6 +295,10 @@ class PlantEditorViewModel
                 relationships = relationships,
                 problemLinks = problemLinks,
                 sourceAttributions = sources,
+                preservedRoles = multiValues.filterIsInstance<PlantMultiValue.Role>().map { it.role },
+                preservedFoodProductionCategories = multiValues.filterIsInstance<PlantMultiValue.FoodProduction>().map { it.category },
+                preservedTransplantingWindow =
+                    transplant?.let { TemporalWindowDraft(startMonth = it.startMonth, endMonth = it.endMonth) },
                 hasUnsavedChanges = false,
             )
         }
@@ -553,6 +572,31 @@ class PlantEditorViewModel
                         _uiState.update {
                             it.copy(isSaving = false, errorMessage = safeMessage)
                         }
+                    },
+                )
+            }
+        }
+
+        fun delete(onDeleted: () -> Unit) {
+            val state = _uiState.value
+            val targetId = state.plantId ?: return
+            if (state.isSaving || state.isDeleting) return
+            viewModelScope.launch {
+                _uiState.update { it.copy(isDeleting = true, errorMessage = null) }
+                deletePlant(targetId).fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(isDeleting = false, hasUnsavedChanges = false) }
+                        onDeleted()
+                    },
+                    onFailure = { error ->
+                        Log.w(TAG, "Failed to delete plant $targetId", error)
+                        val safeMessage =
+                            if (error is DomainError || error is IllegalArgumentException) {
+                                error.message ?: "Failed to delete plant."
+                            } else {
+                                "Failed to delete plant."
+                            }
+                        _uiState.update { it.copy(isDeleting = false, errorMessage = safeMessage) }
                     },
                 )
             }

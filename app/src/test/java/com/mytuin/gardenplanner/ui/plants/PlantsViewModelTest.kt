@@ -13,8 +13,10 @@ import com.mytuin.gardenplanner.domain.recommendations.RecommendationEngine
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
+import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlants
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
 import com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
@@ -39,6 +41,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestLossRepository
 import com.mytuin.gardenplanner.testdoubles.FakeHarvestRepository
+import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakeMeasurementRepository
 import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceHistoryRepository
@@ -50,6 +53,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
+import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -162,6 +166,7 @@ class PlantsViewModelTest {
         measurementRepo: FakeMeasurementRepository = FakeMeasurementRepository(),
     ) = EvaluateSpaceRecommendations(
         gardenRepository = gardenRepo,
+        areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
         growingSpaceRepository = spaceRepo,
         plantRepository = plantRepo,
         plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo as? FakePlantRepository ?: FakePlantRepository()),
@@ -246,6 +251,14 @@ class PlantsViewModelTest {
                     plantRepository = plantRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(gardenRepo, spaceRepo, plantRepo, piRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -310,6 +323,14 @@ class PlantsViewModelTest {
                     plantRepository = plantRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(gardenRepo = gardenRepo, plantRepo = plantRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -355,6 +376,14 @@ class PlantsViewModelTest {
                     plantRepository = plantRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(gardenRepo = gardenRepo, plantRepo = plantRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -407,6 +436,14 @@ class PlantsViewModelTest {
                     plantRepository = failingRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(plantRepo = failingRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            failingRepo,
+                            FakePlantKnowledgeWriteRepository(delegate),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -466,6 +503,14 @@ class PlantsViewModelTest {
                     plantRepository = plantRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(gardenRepo, spaceRepo, plantRepo, piRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -529,6 +574,14 @@ class PlantsViewModelTest {
                     plantRepository = plantRepo,
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     evaluateSpaceRecommendations = buildEvaluator(gardenRepo = gardenRepo, plantRepo = plantRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -604,6 +657,14 @@ class PlantsViewModelTest {
                             plantRepo = plantRepo,
                             measurementRepo = measRepo,
                         ),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -635,9 +696,85 @@ class PlantsViewModelTest {
             )
             testScheduler.advanceUntilIdle()
             assertEquals(
-                listOf("p_sun", "p_shade"),
+                listOf("p_sun"),
                 vm.uiState.value.filteredPlants
                     .map { it.id },
+            )
+        }
+
+    @Test
+    fun `archived plants and cultivars are hidden from library while my plants retains names and saveCultivar adds variety`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace()) }
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants =
+                        listOf(
+                            samplePlant("p_active", "Basil"),
+                            samplePlant("p_archived", "Old Lettuce").copy(status = RecordStatus.ARCHIVED),
+                        ),
+                    initialCultivars =
+                        listOf(
+                            Cultivar("c_active", "p_active", "Genovese", null, null, RecordStatus.ACTIVE, 1L, 0L),
+                            Cultivar("c_archived", "p_active", "Retired Leaf", null, null, RecordStatus.ARCHIVED, 1L, 5L),
+                        ),
+                )
+            val piRepo =
+                FakePlantInstanceRepository().apply {
+                    insert(sampleInstance("pi_arch", "p_archived", PlantInstanceLifecycle.PLANTED, "space_north"))
+                    insert(sampleInstance("pi_cv", "p_active", PlantInstanceLifecycle.PLANTED, "space_north", "c_archived"))
+                }
+            val vm =
+                PlantsViewModel(
+                    observePlants = ObservePlants(plantRepo),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    evaluateSpaceRecommendations = buildEvaluator(gardenRepo, spaceRepo, plantRepo, piRepo),
+                    saveCustomCultivar =
+                        SaveCustomCultivar(
+                            plantRepo,
+                            FakePlantKnowledgeWriteRepository(plantRepo),
+                            FakeIdGenerator(),
+                            FakeClock(1_000L),
+                            FakeTransactionRunner(),
+                        ),
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(
+                listOf("p_active"),
+                vm.uiState.value.allPlants
+                    .map { it.id },
+            )
+            vm.onSearchQueryChange("Retired")
+            assertEquals(
+                emptyList<String>(),
+                vm.uiState.value.groupedSearchResults
+                    ?.cultivars
+                    ?.map { it.cultivar.id },
+            )
+            vm.onSearchQueryChange("")
+
+            val myPlantsById =
+                vm.uiState.value.myPlants
+                    .associateBy { it.instance.id }
+            assertEquals("Old Lettuce", myPlantsById["pi_arch"]?.plantName)
+            assertEquals("Retired Leaf", myPlantsById["pi_cv"]?.cultivarName)
+
+            var createdCultivar: Cultivar? = null
+            vm.saveCultivar(CultivarDraft(plantId = "p_active", name = "Thai Basil")) { createdCultivar = it }
+            testScheduler.advanceUntilIdle()
+            assertEquals("Thai Basil", createdCultivar?.name)
+            vm.onSearchQueryChange("Thai")
+            assertEquals(
+                listOf("Thai Basil"),
+                vm.uiState.value.groupedSearchResults
+                    ?.cultivars
+                    ?.map { it.cultivar.name },
             )
         }
 }

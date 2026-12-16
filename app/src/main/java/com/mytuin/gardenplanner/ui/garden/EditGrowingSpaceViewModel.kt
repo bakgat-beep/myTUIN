@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveAreasInGarden
@@ -35,6 +36,7 @@ class EditGrowingSpaceViewModel
         private val updateGrowingSpaceFields: UpdateGrowingSpaceFields,
         private val updateGrowingSpaceGeometry: UpdateGrowingSpaceGeometry,
         displayPreferencesRepository: DisplayPreferencesRepository,
+        private val transactionRunner: TransactionRunner,
     ) : ViewModel() {
         private val growingSpaceId: String =
             checkNotNull(savedStateHandle[Routes.EDIT_GROWING_SPACE_ARG_ID]) {
@@ -78,22 +80,32 @@ class EditGrowingSpaceViewModel
             _uiState.update { it.copy(isSaving = true, saveError = false) }
             viewModelScope.launch {
                 try {
-                    updateGrowingSpaceFields(growingSpaceId, formData.fields)
-                    when (val edit = formData.geometryEdit) {
-                        is GeometryEdit.Unchanged -> Unit
-                        is GeometryEdit.Replace ->
-                            updateGrowingSpaceGeometry(
-                                growingSpaceId = growingSpaceId,
-                                newGeometry = edit.geometry,
-                                reason = "Edited via form",
-                            )
+                    transactionRunner.runInTransaction {
+                        updateGrowingSpaceFields(growingSpaceId, formData.fields)
+                        when (val edit = formData.geometryEdit) {
+                            is GeometryEdit.Unchanged -> Unit
+                            is GeometryEdit.Replace ->
+                                updateGrowingSpaceGeometry(
+                                    growingSpaceId = growingSpaceId,
+                                    newGeometry = edit.geometry,
+                                    reason = "Edited via form",
+                                )
+                        }
                     }
                     _uiState.update { it.copy(isSaving = false, savedEvent = true) }
                 } catch (e: DomainError) {
-                    Log.w(TAG, "Failed to save growing space", e)
-                    _uiState.update { it.copy(isSaving = false, saveError = true) }
+                    handleSaveError(e)
+                } catch (e: IllegalArgumentException) {
+                    handleSaveError(e)
+                } catch (e: IllegalStateException) {
+                    handleSaveError(e)
                 }
             }
+        }
+
+        private fun handleSaveError(error: Throwable) {
+            Log.w(TAG, "Failed to save growing space", error)
+            _uiState.update { it.copy(isSaving = false, saveError = true) }
         }
 
         fun onSavedHandled() {

@@ -52,6 +52,8 @@ data class ConditionRequirement(
     val title: String,
     val detail: String,
     val mitigatesDimension: SuitabilityDimension? = null,
+    val mitigatesRuleId: String? = null,
+    val mitigatesEvidenceId: String? = null,
 )
 
 data class PlantRecommendationEvaluation(

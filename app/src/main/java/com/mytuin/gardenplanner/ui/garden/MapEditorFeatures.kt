@@ -35,7 +35,21 @@ object MapEditorFeatures {
         polygon: Geometry.Polygon,
         origin: Wgs84,
     ): FeatureCollection {
-        val features = polygon.ring.map { vertex -> Feature.fromGeometry(vertexToPoint(vertex, origin)) }
+        val uniqueVertices =
+            if (polygon.ring.size > 1 && polygon.ring.first() == polygon.ring.last()) {
+                polygon.ring.dropLast(1)
+            } else {
+                polygon.ring
+            }
+        val features = uniqueVertices.map { vertex -> Feature.fromGeometry(vertexToPoint(vertex, origin)) }
+        return FeatureCollection.fromFeatures(features)
+    }
+
+    fun vertices(
+        line: Geometry.LineString,
+        origin: Wgs84,
+    ): FeatureCollection {
+        val features = line.vertices.map { vertex -> Feature.fromGeometry(vertexToPoint(vertex, origin)) }
         return FeatureCollection.fromFeatures(features)
     }
 

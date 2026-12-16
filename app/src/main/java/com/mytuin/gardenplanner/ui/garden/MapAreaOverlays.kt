@@ -175,6 +175,9 @@ internal fun QuickCreateAreaOnMapDialog(
     var description by remember { mutableStateOf("") }
     var widthText by remember { mutableStateOf(DEFAULT_AREA_WIDTH_M.toString()) }
     var lengthText by remember { mutableStateOf(DEFAULT_AREA_LENGTH_M.toString()) }
+    val parsedWidth = parseValidAreaDimension(widthText)
+    val parsedLength = parseValidAreaDimension(lengthText)
+    val hasDimError = parsedWidth == null || parsedLength == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -188,19 +191,22 @@ internal fun QuickCreateAreaOnMapDialog(
                 description = description,
                 onDescriptionChange = { description = it },
                 widthText = widthText,
+                widthError = parsedWidth == null,
                 onWidthChange = { widthText = it },
                 lengthText = lengthText,
+                lengthError = parsedLength == null,
                 onLengthChange = { lengthText = it },
+                showDimError = hasDimError,
             )
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val w = parseAreaDimension(widthText, DEFAULT_AREA_WIDTH_M)
-                    val l = parseAreaDimension(lengthText, DEFAULT_AREA_LENGTH_M)
-                    onConfirm(name.trim(), selectedType, description.trim().ifBlank { null }, w, l)
+                    if (parsedWidth != null && parsedLength != null && name.isNotBlank()) {
+                        onConfirm(name.trim(), selectedType, description.trim().ifBlank { null }, parsedWidth, parsedLength)
+                    }
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !hasDimError,
                 modifier = Modifier.testTag("map_quick_create_area_save"),
             ) {
                 Text(stringResource(R.string.form_action_save))
@@ -225,9 +231,12 @@ private fun QuickCreateAreaFormFields(
     description: String,
     onDescriptionChange: (String) -> Unit,
     widthText: String,
+    widthError: Boolean,
     onWidthChange: (String) -> Unit,
     lengthText: String,
+    lengthError: Boolean,
     onLengthChange: (String) -> Unit,
+    showDimError: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(
@@ -267,34 +276,67 @@ private fun QuickCreateAreaFormFields(
             onWidthChange(w)
             onLengthChange(l)
         })
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            OutlinedTextField(
-                value = widthText,
-                onValueChange = onWidthChange,
-                label = { Text(stringResource(R.string.map_quick_create_space_width_label)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = lengthText,
-                onValueChange = onLengthChange,
-                label = { Text(stringResource(R.string.map_quick_create_space_length_label)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f),
-            )
-        }
+        AreaDimensionFields(
+            widthText = widthText,
+            widthError = widthError,
+            onWidthChange = onWidthChange,
+            lengthText = lengthText,
+            lengthError = lengthError,
+            onLengthChange = onLengthChange,
+            showDimError = showDimError,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun AreaDimensionFields(
+    widthText: String,
+    widthError: Boolean,
+    onWidthChange: (String) -> Unit,
+    lengthText: String,
+    lengthError: Boolean,
+    onLengthChange: (String) -> Unit,
+    showDimError: Boolean,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        OutlinedTextField(
+            value = widthText,
+            onValueChange = onWidthChange,
+            label = { Text(stringResource(R.string.map_quick_create_space_width_label)) },
+            isError = widthError,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.weight(1f).testTag("map_quick_create_area_width"),
+        )
+        OutlinedTextField(
+            value = lengthText,
+            onValueChange = onLengthChange,
+            label = { Text(stringResource(R.string.map_quick_create_space_length_label)) },
+            isError = lengthError,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.weight(1f).testTag("map_quick_create_area_length"),
+        )
+    }
+    if (showDimError) {
+        Text(
+            text = stringResource(R.string.map_quick_create_area_dim_error),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("map_quick_create_area_dim_error"),
+        )
     }
 }
 
 @Composable
 private fun AreaPresetChips(onSelect: (width: String, length: String) -> Unit) {
+    val unitLabel = "m"
     val presets =
         listOf(
-            "3 × 3 m" to ("3.0" to "3.0"),
-            "4 × 3 m" to ("4.0" to "3.0"),
-            "6 × 4 m" to ("6.0" to "4.0"),
+            stringResource(R.string.map_quick_size_preset_format, "3", "3", unitLabel) to ("3.0" to "3.0"),
+            stringResource(R.string.map_quick_size_preset_format, "4", "3", unitLabel) to ("4.0" to "3.0"),
+            stringResource(R.string.map_quick_size_preset_format, "6", "4", unitLabel) to ("6.0" to "4.0"),
         )
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -309,7 +351,4 @@ private fun AreaPresetChips(onSelect: (width: String, length: String) -> Unit) {
     }
 }
 
-private fun parseAreaDimension(
-    raw: String,
-    defaultValue: Double,
-): Double = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it >= MIN_AREA_DIMENSION_M } ?: defaultValue
+private fun parseValidAreaDimension(raw: String): Double? = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it >= MIN_AREA_DIMENSION_M }

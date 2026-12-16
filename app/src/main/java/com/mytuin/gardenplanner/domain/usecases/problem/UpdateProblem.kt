@@ -42,12 +42,19 @@ class UpdateProblem
             val existing =
                 repository.getProblem(input.id)
                     ?: throw NotFoundError("Problem", input.id)
+            val now = clock.nowMillis()
+            val nextResolvedAt =
+                if (input.status == ProblemStatus.RESOLVED) {
+                    existing.resolvedAt ?: now
+                } else {
+                    null
+                }
             repository.update(
                 existing.copy(
                     name = trimmedName,
                     problemType = input.problemType,
                     status = input.status,
-                    updatedAt = clock.nowMillis(),
+                    updatedAt = now,
                     severity = input.severity,
                     confidence = input.confidence,
                     priority = input.priority,
@@ -55,6 +62,7 @@ class UpdateProblem
                     growingSpaceId = input.growingSpaceId,
                     plantInstanceId = input.plantInstanceId,
                     notes = input.notes?.trim()?.ifBlank { null },
+                    resolvedAt = nextResolvedAt,
                 ),
             )
         }

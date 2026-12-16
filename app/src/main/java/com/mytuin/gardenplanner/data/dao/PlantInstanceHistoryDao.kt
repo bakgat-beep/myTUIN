@@ -18,7 +18,7 @@ interface PlantInstanceHistoryDao {
         """
         SELECT * FROM plant_instance_history
         WHERE plant_instance_id = :plantInstanceId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         """,
     )
     fun observeForInstance(plantInstanceId: String): Flow<List<PlantInstanceHistoryEntity>>
@@ -27,7 +27,7 @@ interface PlantInstanceHistoryDao {
         """
         SELECT * FROM plant_instance_history
         WHERE plant_instance_id = :plantInstanceId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         """,
     )
     suspend fun getForInstance(plantInstanceId: String): List<PlantInstanceHistoryEntity>
@@ -36,7 +36,7 @@ interface PlantInstanceHistoryDao {
         """
         SELECT * FROM plant_instance_history
         WHERE plant_instance_id = :plantInstanceId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         LIMIT 1
         """,
     )
@@ -48,6 +48,7 @@ interface PlantInstanceHistoryDao {
         WHERE plant_instance_id = :plantInstanceId
           AND valid_from <= :atMillis
           AND valid_to > :atMillis
+        ORDER BY valid_to DESC, valid_from DESC, id DESC
         LIMIT 1
         """,
     )
@@ -60,8 +61,18 @@ interface PlantInstanceHistoryDao {
         """
         SELECT * FROM plant_instance_history
         WHERE growing_space_id = :growingSpaceId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         """,
     )
     suspend fun getForSpace(growingSpaceId: String): List<PlantInstanceHistoryEntity>
+
+    @Query(
+        """
+        SELECT h.* FROM plant_instance_history h
+        INNER JOIN plant_instance pi ON pi.id = h.plant_instance_id
+        WHERE pi.garden_id = :gardenId
+        ORDER BY h.valid_from DESC, h.valid_to DESC, h.id DESC
+        """,
+    )
+    suspend fun getForGarden(gardenId: String): List<PlantInstanceHistoryEntity>
 }

@@ -119,6 +119,7 @@ fun GrowingSpaceDetailScreen(
         editingLogRecord = editingLogRecord,
         snackbarHostState = snackbarHostState,
         onFinishedHandled = viewModel::onFinishedHandled,
+        onActionErrorHandled = viewModel::onActionErrorHandled,
         onNavigateBack = onNavigateBack,
         onDismissQuickLog = { activeQuickLogMode = null },
         onDismissEditLog = { editingLogRecord = null },
@@ -165,18 +166,32 @@ private fun GrowingSpaceDetailOverlays(
     editingLogRecord: EditableLogRecord?,
     snackbarHostState: SnackbarHostState,
     onFinishedHandled: () -> Unit,
+    onActionErrorHandled: () -> Unit,
     onNavigateBack: () -> Unit,
     onDismissQuickLog: () -> Unit,
     onDismissEditLog: () -> Unit,
     onLogEdited: () -> Unit,
 ) {
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
+    val archiveErrorMsg = stringResource(R.string.space_archive_error)
+    val restoreErrorMsg = stringResource(R.string.space_restore_error)
 
     LaunchedEffect(uiState.finishedEvent) {
         if (uiState.finishedEvent != null) {
             onFinishedHandled()
             onNavigateBack()
         }
+    }
+
+    LaunchedEffect(uiState.actionError) {
+        val error = uiState.actionError ?: return@LaunchedEffect
+        val message =
+            when (error) {
+                GrowingSpaceDetailUiState.ActionError.ARCHIVE_FAILED -> archiveErrorMsg
+                GrowingSpaceDetailUiState.ActionError.RESTORE_FAILED -> restoreErrorMsg
+            }
+        snackbarHostState.showSnackbar(message)
+        onActionErrorHandled()
     }
 
     QuickLogSnackbarEffect(

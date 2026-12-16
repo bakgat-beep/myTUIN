@@ -84,7 +84,8 @@ interface ProblemDao {
         """
         UPDATE problem
         SET status = :status,
-            updated_at = :updatedAt
+            updated_at = :updatedAt,
+            resolved_at = :resolvedAt
         WHERE id = :id
         """,
     )
@@ -92,6 +93,7 @@ interface ProblemDao {
         id: String,
         status: ProblemStatus,
         updatedAt: Long,
+        resolvedAt: Long?,
     ): Int
 
     @Query(

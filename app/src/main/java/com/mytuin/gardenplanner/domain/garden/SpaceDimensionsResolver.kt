@@ -9,15 +9,17 @@ import kotlin.math.PI
  * tracking so callers can distinguish explicit measurements from computed values.
  */
 internal object SpaceDimensionsResolver {
+    private fun Double?.positiveFinite(): Double? = this?.takeIf { it.isFinite() && it > 0.0 }
+
     fun resolveDimensions(space: GrowingSpace): SpaceDimensionsSummary {
         val geomDims = space.geometry?.let { GeometryDimensionsCalculator.computeDimensions(it) }
-        val lengthM = space.lengthMetres?.takeIf { it > 0.0 } ?: geomDims?.lengthMetres?.takeIf { it > 0.0 }
-        val widthM = space.widthMetres?.takeIf { it > 0.0 } ?: geomDims?.widthMetres?.takeIf { it > 0.0 }
-        val heightM = space.heightMetres?.takeIf { it > 0.0 }
-        val diameterM = space.diameterMetres?.takeIf { it > 0.0 }
+        val lengthM = space.lengthMetres.positiveFinite() ?: geomDims?.lengthMetres.positiveFinite()
+        val widthM = space.widthMetres.positiveFinite() ?: geomDims?.widthMetres.positiveFinite()
+        val heightM = space.heightMetres.positiveFinite()
+        val diameterM = space.diameterMetres.positiveFinite()
 
         val (areaSqM, areaSource) = resolveArea(space, lengthM, widthM, diameterM, geomDims?.areaSquareMetres)
-        val explicitVolume = space.volumeCubicMetres?.takeIf { it > 0.0 }
+        val explicitVolume = space.volumeCubicMetres.positiveFinite()
         val computedVolume =
             if (explicitVolume == null && areaSqM != null && heightM != null) {
                 areaSqM * heightM
@@ -43,9 +45,10 @@ internal object SpaceDimensionsResolver {
         diameterM: Double?,
         geomAreaSqM: Double?,
     ): Pair<Double?, DimensionSource> {
-        val explicitArea = space.areaSquareMetres?.takeIf { it > 0.0 }
-        val explicitLength = space.lengthMetres?.takeIf { it > 0.0 }
-        val explicitWidth = space.widthMetres?.takeIf { it > 0.0 }
+        val explicitArea = space.areaSquareMetres.positiveFinite()
+        val explicitLength = space.lengthMetres.positiveFinite()
+        val explicitWidth = space.widthMetres.positiveFinite()
+        val safeGeomArea = geomAreaSqM.positiveFinite()
         return when {
             explicitArea != null -> explicitArea to DimensionSource.EXPLICIT_AREA
             diameterM != null -> {
@@ -54,8 +57,8 @@ internal object SpaceDimensionsResolver {
             }
             explicitLength != null && explicitWidth != null ->
                 (explicitLength * explicitWidth) to DimensionSource.EXPLICIT_RECT
-            geomAreaSqM != null && geomAreaSqM > 0.0 ->
-                geomAreaSqM to DimensionSource.COMPUTED_GEOMETRY
+            safeGeomArea != null ->
+                safeGeomArea to DimensionSource.COMPUTED_GEOMETRY
             lengthM != null && widthM != null ->
                 (lengthM * widthM) to DimensionSource.COMPUTED_GEOMETRY
             else -> null to DimensionSource.UNKNOWN

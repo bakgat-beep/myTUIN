@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.garden
 
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.NewArea
@@ -25,14 +26,18 @@ class CreateArea
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: NewArea): String {
+            val trimmedName = input.name.trim()
+            if (trimmedName.isEmpty()) {
+                throw ValidationError(field = "name", reason = "Name must not be blank")
+            }
             val now = clock.nowMillis()
             val area =
                 Area(
                     id = idGenerator.newAreaId(),
                     gardenId = input.gardenId,
-                    name = input.name,
+                    name = trimmedName,
                     areaType = input.areaType,
-                    description = input.description,
+                    description = input.description?.trim()?.ifBlank { null },
                     geometry = input.geometry,
                     status = RecordStatus.ACTIVE,
                     createdAt = now,

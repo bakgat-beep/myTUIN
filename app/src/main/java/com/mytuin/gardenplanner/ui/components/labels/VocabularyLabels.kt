@@ -166,6 +166,7 @@ private val EVIDENCE_SOURCE_TYPE_LABELS: Map<RecommendationEvidenceSourceType, I
         RecommendationEvidenceSourceType.GARDEN_PREFERENCE to R.string.rec_source_garden_preference,
         RecommendationEvidenceSourceType.SOURCE to R.string.rec_source_source,
         RecommendationEvidenceSourceType.EXPERIMENT to R.string.rec_source_experiment,
+        RecommendationEvidenceSourceType.SPATIAL_OBJECT to R.string.rec_source_spatial_object,
     )
 
 private val SUITABILITY_DIMENSION_LABELS: Map<SuitabilityDimension, Int> =

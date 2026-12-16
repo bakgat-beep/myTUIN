@@ -24,4 +24,7 @@ interface PlantNumericFactDao {
 
     @Query("SELECT * FROM plant_numeric_fact")
     suspend fun getAll(): List<PlantNumericFactEntity>
+
+    @Query("SELECT * FROM plant_numeric_fact")
+    fun observeAll(): Flow<List<PlantNumericFactEntity>>
 }

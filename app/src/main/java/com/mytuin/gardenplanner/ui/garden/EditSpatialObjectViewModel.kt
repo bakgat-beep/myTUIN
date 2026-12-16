@@ -11,13 +11,17 @@ import com.mytuin.gardenplanner.domain.usecases.garden.UpdateSpatialObjectFields
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class EditSpatialObjectViewModel
     @Inject
@@ -39,8 +43,9 @@ class EditSpatialObjectViewModel
         val areas: StateFlow<List<Area>> = _areas.asStateFlow()
 
         init {
+            val spatialObjectFlow = observeSpatialObject(spatialObjectId)
             viewModelScope.launch {
-                observeSpatialObject(spatialObjectId)
+                spatialObjectFlow
                     .catch { e ->
                         Log.w(TAG, "Failed to observe spatial object $spatialObjectId", e)
                         _uiState.update { it.copy(isLoading = false, loadError = true) }
@@ -52,21 +57,22 @@ class EditSpatialObjectViewModel
                                 loadError = spatialObject == null,
                             )
                         }
-                        if (spatialObject != null) {
-                            observeAreas(spatialObject.gardenId, areaRepository)
-                        }
                     }
             }
-        }
-
-        private fun observeAreas(
-            gardenId: String,
-            areaRepository: AreaRepository,
-        ) {
             viewModelScope.launch {
-                areaRepository
-                    .observeAreasInGarden(gardenId)
-                    .catch { e -> Log.w(TAG, "Failed to observe areas for garden $gardenId", e) }
+                spatialObjectFlow
+                    .flatMapLatest { spatialObject ->
+                        if (spatialObject == null) {
+                            flowOf(emptyList())
+                        } else {
+                            areaRepository
+                                .observeAreasInGarden(spatialObject.gardenId)
+                                .catch { e ->
+                                    Log.w(TAG, "Failed to observe areas for garden ${spatialObject.gardenId}", e)
+                                    emit(emptyList())
+                                }
+                        }
+                    }.catch { e -> Log.w(TAG, "Failed to observe spatial object areas", e) }
                     .collect { list -> _areas.value = list }
             }
         }

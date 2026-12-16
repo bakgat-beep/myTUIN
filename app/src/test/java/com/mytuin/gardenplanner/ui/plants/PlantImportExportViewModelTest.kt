@@ -1,7 +1,9 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.files.FileAccess
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.transfer.ImportConflictChoice
 import com.mytuin.gardenplanner.domain.transfer.PlantCsvCodec
 import com.mytuin.gardenplanner.domain.transfer.PlantImportFormat
@@ -9,10 +11,14 @@ import com.mytuin.gardenplanner.domain.usecases.transfer.ExportPlantKnowledge
 import com.mytuin.gardenplanner.domain.usecases.transfer.ImportPlantKnowledge
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RotationGroupType
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -39,6 +45,9 @@ class PlantImportExportViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var plantRepo: FakePlantRepository
     private lateinit var writeRepo: FakePlantKnowledgeWriteRepository
+    private lateinit var rotationGroupRepo: FakeRotationGroupRepository
+    private lateinit var sourceRepo: FakeSourceRepository
+    private lateinit var problemRepo: FakeProblemRepository
     private lateinit var fileAccess: InMemoryFileAccess
     private lateinit var clock: FakeClock
     private lateinit var viewModel: PlantImportExportViewModel
@@ -51,6 +60,23 @@ class PlantImportExportViewModelTest {
                 initialPlants = listOf(samplePlant("plant_tomato", "Tomato", DataOrigin.BUILT_IN)),
             )
         writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+        rotationGroupRepo =
+            FakeRotationGroupRepository(
+                listOf(
+                    RotationGroup(
+                        id = "rotationgroup_brassicaceae",
+                        name = "Brassicas",
+                        groupType = RotationGroupType.SYSTEM,
+                        status = RecordStatus.ACTIVE,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                        gardenId = null,
+                        description = null,
+                    ),
+                ),
+            )
+        sourceRepo = FakeSourceRepository()
+        problemRepo = FakeProblemRepository()
         fileAccess = InMemoryFileAccess()
         clock = FakeClock(1_778_371_200_000L) // 2026-05-10T00:00:00Z
         viewModel =
@@ -62,12 +88,17 @@ class PlantImportExportViewModelTest {
                         idGenerator = FakeIdGenerator(),
                         clock = clock,
                         transactionRunner = FakeTransactionRunner(),
+                        rotationGroupRepository = rotationGroupRepo,
+                        sourceRepository = sourceRepo,
+                        problemRepository = problemRepo,
                     ),
                 exportPlantKnowledge =
                     ExportPlantKnowledge(
                         plantRepository = plantRepo,
                         writeRepository = writeRepo,
+                        sourceRepository = sourceRepo,
                     ),
+                rotationGroupRepository = rotationGroupRepo,
                 fileAccess = fileAccess,
                 clock = clock,
             )
@@ -79,21 +110,33 @@ class PlantImportExportViewModelTest {
     }
 
     @Test
-    fun suggestedFileNames_and_starterTemplate_export_both_formats() =
+    fun suggestedFileNames_starterTemplates_and_schemaGuide_export() =
         runTest(testDispatcher) {
             assertEquals("mytuin-custom-plants-2026-05-10.json", viewModel.suggestedExportFileName(PlantImportFormat.JSON_PACK))
             assertEquals("mytuin-custom-plants-2026-05-10.csv", viewModel.suggestedExportFileName(PlantImportFormat.CSV_SPREADSHEET))
             assertEquals("mytuin-plant-pack-template.json", viewModel.suggestedTemplateFileName(PlantImportFormat.JSON_PACK))
             assertEquals("mytuin-plants-template.csv", viewModel.suggestedTemplateFileName(PlantImportFormat.CSV_SPREADSHEET))
+            assertEquals("mytuin-plant-schema-guide.md", PlantImportExportViewModel.SCHEMA_GUIDE_FILE_NAME)
 
             viewModel.exportStarterTemplate("content://tpl/plants.csv", PlantImportFormat.CSV_SPREADSHEET)
             advanceUntilIdle()
-            assertEquals("Starter template saved.", viewModel.uiState.value.statusMessage)
+            assertEquals(
+                TransferMessage.Resource(R.string.plant_transfer_status_template_saved),
+                viewModel.uiState.value.statusMessage,
+            )
             assertEquals(PlantCsvCodec.starterTemplateCsv(), fileAccess.files["content://tpl/plants.csv"])
 
             viewModel.exportStarterTemplate("content://tpl/plants.json", PlantImportFormat.JSON_PACK)
             advanceUntilIdle()
             assertTrue(fileAccess.files.containsKey("content://tpl/plants.json"))
+
+            viewModel.exportSchemaGuide("content://tpl/guide.md")
+            advanceUntilIdle()
+            assertEquals(
+                TransferMessage.Resource(R.string.plant_transfer_status_guide_saved),
+                viewModel.uiState.value.statusMessage,
+            )
+            assertTrue(fileAccess.files.getValue("content://tpl/guide.md").contains("rotationgroup_brassicaceae"))
         }
 
     @Test
@@ -113,20 +156,16 @@ class PlantImportExportViewModelTest {
             advanceUntilIdle()
             assertNull(viewModel.uiState.value.preview)
             assertNotNull(viewModel.uiState.value.lastReport)
-            assertTrue(
-                viewModel.uiState.value.statusMessage
-                    ?.contains("Processed") == true,
-            )
+            val status = viewModel.uiState.value.statusMessage as TransferMessage.Resource
+            assertEquals(R.string.plant_transfer_status_processed_format, status.resId)
 
             val allPlants = plantRepo.observePlants().first()
             assertTrue(allPlants.size > 1)
 
             viewModel.exportCustomPlants("content://out/custom.json", PlantImportFormat.JSON_PACK)
             advanceUntilIdle()
-            assertTrue(
-                viewModel.uiState.value.statusMessage
-                    ?.contains("Exported") == true,
-            )
+            val exportStatus = viewModel.uiState.value.statusMessage as TransferMessage.Resource
+            assertEquals(R.string.plant_transfer_status_exported_format, exportStatus.resId)
             assertTrue(fileAccess.files.getValue("content://out/custom.json").contains("mytuin_plant_pack"))
         }
 
@@ -179,7 +218,7 @@ class PlantImportExportViewModelTest {
             fileAccess.failNextRead = true
             viewModel.inspectUri("content://in/missing.csv")
             advanceUntilIdle()
-            assertEquals("Simulated read failure", viewModel.uiState.value.errorMessage)
+            assertEquals(TransferMessage.Raw("Simulated read failure"), viewModel.uiState.value.errorMessage)
 
             viewModel.clearMessages()
             assertNull(viewModel.uiState.value.errorMessage)
@@ -188,7 +227,7 @@ class PlantImportExportViewModelTest {
             fileAccess.failNextWrite = true
             viewModel.exportCustomPlants("content://out/fail.csv", PlantImportFormat.CSV_SPREADSHEET)
             advanceUntilIdle()
-            assertEquals("Simulated write failure", viewModel.uiState.value.errorMessage)
+            assertEquals(TransferMessage.Raw("Simulated write failure"), viewModel.uiState.value.errorMessage)
         }
 
     @Test

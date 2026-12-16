@@ -82,9 +82,15 @@ data class GrowingSpaceDetailUiState(
     val totalTimelineEventsCount: Int = 0,
     val hasMoreTimelineEvents: Boolean = false,
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    val actionError: ActionError? = null,
 ) {
     enum class FinishedEvent {
         ARCHIVED,
         RESTORED,
+    }
+
+    enum class ActionError {
+        ARCHIVE_FAILED,
+        RESTORE_FAILED,
     }
 }

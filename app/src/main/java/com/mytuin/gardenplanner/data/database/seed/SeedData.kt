@@ -28,12 +28,15 @@ object SeedData {
             CatalogExpansionSeedData.multiValueInserts +
             CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
             CatalogExpansionSeedData.numericFactInserts +
+            CatalogEnrichmentSeedData.numericFactInserts +
             CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
             CatalogExpansionSeedData.temporalFactInserts +
+            CatalogEnrichmentSeedData.temporalFactInserts +
             ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
             CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
             CatalogExpansionSeedData.relationshipInserts +
             ProvenanceAndAliasSeedData.sourceInserts +
+            CatalogEnrichmentSeedData.relationshipInserts +
             ProvenanceAndAliasSeedData.plantSourceInserts +
             ProvenanceAndAliasSeedData.plantAliasInserts
 
@@ -50,12 +53,15 @@ object SeedData {
             CatalogExpansionSeedData.multiValueInserts +
             CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
             CatalogExpansionSeedData.numericFactInserts +
+            CatalogEnrichmentSeedData.numericFactInserts +
             CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
             CatalogExpansionSeedData.temporalFactInserts +
+            CatalogEnrichmentSeedData.temporalFactInserts +
             ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
             CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
             CatalogExpansionSeedData.relationshipInserts +
             ProvenanceAndAliasSeedData.sourceInserts +
+            CatalogEnrichmentSeedData.relationshipInserts +
             ProvenanceAndAliasSeedData.plantSourceInserts +
             ProvenanceAndAliasSeedData.plantAliasInserts +
             removeLegacyExamplePlants
@@ -87,7 +93,7 @@ object SeedData {
                 WHERE id IN (
                     'plant_tomato', 'plant_carrot', 'plant_lettuce', 'plant_bell_pepper', 'plant_basil',
                     'plant_strawberry', 'plant_spinach', 'plant_cucumber', 'plant_pea', 'plant_zucchini'
-                ) AND (temperature_class IS NULL OR data_origin IS NULL)
+                ) AND status = 'active' AND updated_at = 0 AND (temperature_class IS NULL OR data_origin IS NULL)
             )
             OR EXISTS (
                 SELECT 1 FROM plant
@@ -97,10 +103,44 @@ object SeedData {
             )
             OR NOT EXISTS (SELECT 1 FROM rotation_group WHERE id = 'rotationgroup_brassicaceae')
             OR NOT EXISTS (SELECT 1 FROM rotation_group WHERE id = 'rotationgroup_amaranthaceae')
-            OR NOT EXISTS (SELECT 1 FROM plant_note WHERE plant_id = 'plant_garlic' AND note_kind = 'harvest_indicators')
-            OR NOT EXISTS (
-                SELECT 1 FROM plant_relationship
-                WHERE plant_id = 'plant_radish' AND related_plant_id = 'plant_lettuce' AND relationship_type = 'succession'
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_garlic' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (SELECT 1 FROM plant_note WHERE plant_id = 'plant_garlic' AND note_kind = 'harvest_indicators')
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_radish' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_relationship
+                    WHERE plant_id = 'plant_radish' AND related_plant_id = 'plant_lettuce' AND relationship_type = 'succession'
+                )
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_tomato' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_numeric_fact
+                    WHERE plant_id = 'plant_tomato' AND fact_kind = 'germination_time'
+                )
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_lemon' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_numeric_fact
+                    WHERE plant_id = 'plant_lemon' AND fact_kind = 'mature_height'
+                )
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_tomato' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_temporal_fact
+                    WHERE plant_id = 'plant_tomato' AND fact_kind = 'flowering_period'
+                )
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_pea' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_relationship
+                    WHERE plant_id = 'plant_pea' AND related_plant_id = 'plant_kale' AND relationship_type = 'succession'
+                )
             )
             OR EXISTS (
                 SELECT 1 FROM plant
@@ -110,8 +150,14 @@ object SeedData {
                   AND NOT EXISTS (SELECT 1 FROM cultivar WHERE plant_id = plant.id)
                   AND NOT EXISTS (SELECT 1 FROM plant_relationship WHERE plant_id = plant.id OR related_plant_id = plant.id)
             )
-            OR NOT EXISTS (SELECT 1 FROM plant_multi_value WHERE plant_id = 'plant_tomato' AND kind = 'propagation_method')
-            OR NOT EXISTS (SELECT 1 FROM plant_multi_value WHERE plant_id = 'plant_tomato' AND kind = 'preservation_method')
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_tomato' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (SELECT 1 FROM plant_multi_value WHERE plant_id = 'plant_tomato' AND kind = 'propagation_method')
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_tomato' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (SELECT 1 FROM plant_multi_value WHERE plant_id = 'plant_tomato' AND kind = 'preservation_method')
+            )
         )
         """.trimIndent()
 }

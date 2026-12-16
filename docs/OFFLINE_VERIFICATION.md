@@ -25,14 +25,16 @@ something the other cannot.
 
 ### Phase 1 — Structural
 
-Neither `app/src/main/AndroidManifest.xml` nor the release build's
-merged manifest may declare the `INTERNET` permission (and no
-debug-only `app/src/debug/AndroidManifest.xml` override exists).
+Neither `app/src/main/AndroidManifest.xml` nor
+`app/src/debug/AndroidManifest.xml` may declare the `INTERNET`
+permission. The merged manifest is checked against the manifest merger
+blame report (`app/build/outputs/logs/manifest-merger-*-report.txt`):
+any unverified or unexpected dependency contributing `INTERNET` fails
+Phase 1, while the documented `org.maplibre.gl:android-sdk` transitive
+merge (§7) produces a warning instead of hiding the permission.
 
-This is the strongest guarantee available: an app without the
-`INTERNET` permission cannot open a network socket, regardless of what
-its code attempts. The check confirms that a future commit has not
-silently added the permission to the manifest or pulled it in via a
+This check confirms that a future commit has not silently added the
+permission to the app's own manifests or pulled it in via a new
 dependency's manifest merger.
 
 The Garden map (`GardenShapesCanvas.kt`, `GardenMapStyle.kt`) renders

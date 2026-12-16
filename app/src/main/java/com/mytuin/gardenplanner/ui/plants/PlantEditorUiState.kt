@@ -4,6 +4,8 @@ import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
+import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
@@ -12,6 +14,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -60,11 +63,13 @@ data class EditableSourceItem(
 data class PlantEditorUiState(
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
+    val isDeleting: Boolean = false,
     val isBuiltInCopy: Boolean = false,
-    val builtInSaveMode: BuiltInSaveMode = BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+    val builtInSaveMode: BuiltInSaveMode = BuiltInSaveMode.EDIT_IN_PLACE,
     val isEditingExisting: Boolean = false,
     val plantId: String? = null,
     val activeGardenId: String? = null,
+    val activeInstanceCount: Int = 0,
     val canonicalName: String = "",
     val scientificName: String = "",
     val family: String = "",
@@ -105,6 +110,9 @@ data class PlantEditorUiState(
     val relationships: List<EditableRelationshipItem> = emptyList(),
     val problemLinks: List<EditableProblemItem> = emptyList(),
     val sourceAttributions: List<EditableSourceItem> = emptyList(),
+    val preservedRoles: List<PlantRole> = emptyList(),
+    val preservedFoodProductionCategories: List<FoodProductionCategory> = emptyList(),
+    val preservedTransplantingWindow: TemporalWindowDraft? = null,
     val hasUnsavedChanges: Boolean = false,
     val errorMessage: String? = null,
 )

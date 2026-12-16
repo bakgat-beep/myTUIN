@@ -28,7 +28,10 @@ data class Wgs84(
 )
 
 object MetresToWgs84 {
+    const val FALLBACK_ORIGIN_LAT = -43.5321
+    const val FALLBACK_ORIGIN_LON = 172.6362
     private const val METRES_PER_DEGREE_LATITUDE = 111_320.0
+    private const val MIN_COS_LAT = 0.1
 
     fun toWgs84(
         origin: Wgs84,
@@ -52,5 +55,6 @@ object MetresToWgs84 {
         return Coordinate(x, y)
     }
 
-    private fun metresPerDegreeLongitude(latitude: Double): Double = METRES_PER_DEGREE_LATITUDE * cos(Math.toRadians(latitude))
+    private fun metresPerDegreeLongitude(latitude: Double): Double =
+        METRES_PER_DEGREE_LATITUDE * cos(Math.toRadians(latitude)).coerceAtLeast(MIN_COS_LAT)
 }

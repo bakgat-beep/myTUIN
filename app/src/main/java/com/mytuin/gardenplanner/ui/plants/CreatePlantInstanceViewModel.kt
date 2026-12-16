@@ -214,7 +214,7 @@ class CreatePlantInstanceViewModel
             cultivarLoadJob?.cancel()
             cultivarLoadJob =
                 viewModelScope.launch {
-                    val cultivars = observeCultivarsForPlant(plantId).firstOrNull().orEmpty()
+                    val cultivars = observeCultivarsForPlant(plantId).firstOrNull().orEmpty().filter { it.isCatalogVisible() }
                     val matchedId = preselectCultivarId?.takeIf { target -> cultivars.any { it.id == target } }
                     _uiState.update { state ->
                         if (state.selectedPlantId != plantId) {

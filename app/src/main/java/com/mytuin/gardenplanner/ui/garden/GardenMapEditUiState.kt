@@ -21,6 +21,16 @@ data class PendingPlantSpaceChoice(
     val plantShape: MapShape,
     val newGeometry: Geometry,
     val candidates: List<GrowingSpace>,
+    val spatialObjectId: String? = null,
+)
+
+data class DetachedPlantNotice(
+    val plantInstanceId: String,
+    val plantName: String?,
+    val previousGrowingSpaceId: String,
+    val previousSpatialObjectId: String?,
+    val previousGeometry: Geometry,
+    val nonce: Long,
 )
 
 data class GardenMapEditUiState(
@@ -28,5 +38,7 @@ data class GardenMapEditUiState(
     val isSaving: Boolean = false,
     val error: Boolean = false,
     val lastArchived: ArchivedMapShapeNotice? = null,
+    val lastDetachedPlant: DetachedPlantNotice? = null,
     val pendingPlantSpaceChoice: PendingPlantSpaceChoice? = null,
+    val pendingEnterMoveSpaceId: String? = null,
 )

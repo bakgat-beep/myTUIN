@@ -29,5 +29,7 @@ interface PlantInstanceHistoryRepository {
 
     suspend fun getHistoryForSpace(growingSpaceId: String): List<PlantInstanceHistory>
 
+    suspend fun getHistoryForGarden(gardenId: String): List<PlantInstanceHistory>
+
     suspend fun insert(history: PlantInstanceHistory)
 }

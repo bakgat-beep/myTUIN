@@ -321,6 +321,7 @@ internal object BackupRecordParsers {
                     ProblemPriority::fromId,
                     issues,
                 ),
+            resolvedAt = obj.fields["resolvedAt"].asLongOrNull(),
         )
     }
 

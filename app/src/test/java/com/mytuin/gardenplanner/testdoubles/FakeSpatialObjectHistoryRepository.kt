@@ -8,14 +8,30 @@ import kotlinx.coroutines.flow.map
 
 class FakeSpatialObjectHistoryRepository : SpatialObjectHistoryRepository {
     private val store = MutableStateFlow<List<SpatialObjectHistory>>(emptyList())
+    private var gardenIdByObjectId: Map<String, String> = emptyMap()
+    var getHistoryForObjectCalls: Int = 0
+        private set
+    var getHistoryForGardenCalls: Int = 0
+        private set
 
     override fun observeHistoryForObject(spatialObjectId: String): Flow<List<SpatialObjectHistory>> =
         store.map { rows ->
             rows.filter { it.spatialObjectId == spatialObjectId }.sortedByDescending { it.validFrom }
         }
 
-    override suspend fun getHistoryForObject(spatialObjectId: String): List<SpatialObjectHistory> =
-        store.value.filter { it.spatialObjectId == spatialObjectId }.sortedByDescending { it.validFrom }
+    override suspend fun getHistoryForObject(spatialObjectId: String): List<SpatialObjectHistory> {
+        getHistoryForObjectCalls += 1
+        return store.value.filter { it.spatialObjectId == spatialObjectId }.sortedByDescending { it.validFrom }
+    }
+
+    override suspend fun getHistoryForGarden(gardenId: String): List<SpatialObjectHistory> {
+        getHistoryForGardenCalls += 1
+        return store.value
+            .filter { row ->
+                val ownerGarden = gardenIdByObjectId[row.spatialObjectId]
+                ownerGarden == null || ownerGarden == gardenId
+            }.sortedByDescending { it.validFrom }
+    }
 
     override suspend fun getHistoryAsOf(
         spatialObjectId: String,
@@ -40,6 +56,10 @@ class FakeSpatialObjectHistoryRepository : SpatialObjectHistoryRepository {
     /** Visible-for-tests seeding hook. */
     fun seed(rows: List<SpatialObjectHistory>) {
         store.value = rows
+    }
+
+    fun assignGardens(mapping: Map<String, String>) {
+        gardenIdByObjectId = mapping
     }
 
     fun snapshot(): List<SpatialObjectHistory> = store.value

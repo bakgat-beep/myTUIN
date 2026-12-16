@@ -59,10 +59,10 @@ class UpdateGrowingSpaceFields
             value: Double?,
             field: String,
         ) {
-            if (value != null && value <= 0.0) {
+            if (value != null && (!value.isFinite() || value <= 0.0)) {
                 throw ValidationError(
                     field = field,
-                    reason = "Value must be greater than zero",
+                    reason = "Value must be a finite number greater than zero",
                 )
             }
         }

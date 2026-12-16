@@ -14,10 +14,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -148,6 +150,7 @@ private fun CultivarListRow(
     }
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CultivarDetailSheet(
@@ -156,6 +159,7 @@ fun CultivarDetailSheet(
     onDismiss: () -> Unit,
     onEditCultivar: () -> Unit,
     onAddCultivar: () -> Unit,
+    onDeleteCultivar: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -164,6 +168,7 @@ fun CultivarDetailSheet(
             unitSystem = unitSystem,
             onEditCultivar = onEditCultivar,
             onAddCultivar = onAddCultivar,
+            onDeleteCultivar = onDeleteCultivar,
         )
     }
 }
@@ -174,6 +179,7 @@ private fun CultivarDetailSheetBody(
     unitSystem: UnitSystem,
     onEditCultivar: () -> Unit,
     onAddCultivar: () -> Unit,
+    onDeleteCultivar: (() -> Unit)? = null,
 ) {
     val cultivar = resolved.cultivar
     Column(
@@ -193,7 +199,11 @@ private fun CultivarDetailSheetBody(
         CultivarResolvedTraitsList(resolved = resolved, parentName = resolved.parentPlant.canonicalName, unitSystem = unitSystem)
         resolved.diseaseResistanceNotes?.let { CultivarResistanceBanner(notes = it) }
         Spacer(Modifier.height(Spacing.xs))
-        CultivarSheetActions(onEditCultivar = onEditCultivar, onAddCultivar = onAddCultivar)
+        CultivarSheetActions(
+            onEditCultivar = onEditCultivar,
+            onAddCultivar = onAddCultivar,
+            onDeleteCultivar = onDeleteCultivar,
+        )
     }
 }
 
@@ -237,20 +247,33 @@ private fun CultivarResistanceBanner(notes: String) {
 private fun CultivarSheetActions(
     onEditCultivar: () -> Unit,
     onAddCultivar: () -> Unit,
+    onDeleteCultivar: (() -> Unit)? = null,
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        OutlinedButton(
-            onClick = onEditCultivar,
-            modifier = Modifier.weight(1f).testTag("cultivar_edit_button"),
-        ) {
-            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
-            Text(stringResource(R.string.plant_detail_edit_cultivar_action))
-        }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Button(
             onClick = onAddCultivar,
-            modifier = Modifier.weight(1f).testTag("cultivar_add_button"),
+            modifier = Modifier.fillMaxWidth().testTag("cultivar_add_button"),
         ) {
             Text(stringResource(R.string.cultivar_add_to_garden_action))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            OutlinedButton(
+                onClick = onEditCultivar,
+                modifier = Modifier.weight(1f).testTag("cultivar_edit_button"),
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+                Text(stringResource(R.string.plant_detail_edit_cultivar_action))
+            }
+            if (onDeleteCultivar != null) {
+                OutlinedButton(
+                    onClick = onDeleteCultivar,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f).testTag("cultivar_delete_button"),
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+                    Text(stringResource(R.string.cultivar_delete_action))
+                }
+            }
         }
     }
 }
@@ -374,6 +397,7 @@ fun CultivarEditorDialog(
     errorMessage: String?,
     onSave: (CultivarDraft) -> Unit,
     onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val existing = initial?.cultivar
     var form by remember(existing?.id) {
@@ -393,9 +417,9 @@ fun CultivarEditorDialog(
         },
         text = {
             CultivarEditorDialogBody(
-                isBuiltInCopy = existing?.dataOrigin == DataOrigin.BUILT_IN,
                 form = form,
                 errorMessage = resolvedError,
+                onDelete = if (existing != null) onDelete else null,
                 onFormChange = {
                     validationErrorRes = null
                     form = it
@@ -500,24 +524,15 @@ private data class CultivarEditorFormState(
 
 @Composable
 private fun CultivarEditorDialogBody(
-    isBuiltInCopy: Boolean,
     form: CultivarEditorFormState,
     errorMessage: String?,
+    onDelete: (() -> Unit)?,
     onFormChange: (CultivarEditorFormState) -> Unit,
 ) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        if (isBuiltInCopy) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
-                Text(
-                    text = stringResource(R.string.cultivar_editor_copy_notice),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(Spacing.s),
-                )
-            }
-        }
         CultivarEditorMetricFields(form = form, onFormChange = onFormChange)
         CultivarEditorTraitChips(form = form, onFormChange = onFormChange)
         OutlinedTextField(
@@ -534,6 +549,16 @@ private fun CultivarEditorDialogBody(
         )
         errorMessage?.let { err ->
             Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        if (onDelete != null) {
+            TextButton(
+                onClick = onDelete,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("cultivar_editor_delete_button"),
+            ) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+                Text(stringResource(R.string.cultivar_delete_action))
+            }
         }
     }
 }

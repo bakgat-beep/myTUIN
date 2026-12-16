@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
@@ -10,6 +11,7 @@ import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
@@ -38,8 +40,11 @@ internal object RecommendationPlanningEvaluators {
     private const val FAHRENHEIT_OFFSET = 32.0
     private const val FAHRENHEIT_SCALE = 5.0 / 9.0
     private const val RECENT_ROTATION_DAYS = 365.0
-    private const val MODERATE_ROTATION_DAYS = 365.0 * 3.0
+    private const val DEFAULT_ROTATION_YEARS = 3.0
+    private const val EXTENDED_ROTATION_YEARS = 4.0
     private const val DAYS_PER_YEAR = 365.25
+    private val EXTENDED_ROTATION_FAMILIES = setOf("brassicaceae", "cruciferae", "alliaceae", "amaryllidaceae")
+    private val EXTENDED_ROTATION_GROUPS = setOf("rotationgroup_brassicaceae", "rotationgroup_amaryllidaceae")
 
     private val FROST_TENDER_LEVELS = setOf(FrostSensitivity.VERY_SENSITIVE, FrostSensitivity.SENSITIVE)
     private val PROTECTED_SPACE_TYPES = setOf(GrowingSpaceType.GREENHOUSE, GrowingSpaceType.POLYTUNNEL)
@@ -82,7 +87,7 @@ internal object RecommendationPlanningEvaluators {
 
         val candidates =
             temporalFacts.mapNotNull { fact ->
-                val adapted = SeasonResolver.adaptWindow(fact, context.garden.hemisphere)
+                val adapted = SeasonResolver.adaptWindow(fact, context.garden.effectiveHemisphere())
                 val start = adapted.startMonth ?: return@mapNotNull null
                 val end = adapted.endMonth ?: return@mapNotNull null
                 val inWindow = SeasonResolver.isMonthInWindow(condition.evaluatedMonth, start, end)
@@ -90,7 +95,7 @@ internal object RecommendationPlanningEvaluators {
                 CandidateTimingWindow(fact.factKind, adapted, start, end, inWindow, distance)
             }
         if (candidates.isEmpty()) {
-            val fallbackNote = SeasonResolver.adaptWindow(temporalFacts.first(), context.garden.hemisphere).adaptationSummary
+            val fallbackNote = SeasonResolver.adaptWindow(temporalFacts.first(), context.garden.effectiveHemisphere()).adaptationSummary
             return TimingOutcome(fallbackNote, null)
         }
 
@@ -162,7 +167,9 @@ internal object RecommendationPlanningEvaluators {
         when {
             condition.frostRiskActive && isFrostTender ->
                 addFrostFactor(bundle, frostSensitivity, frostOverridden, condition, factors, conditions)
-            bundle.plant.temperatureClass == TemperatureClass.COOL_SEASON && condition.currentSeason == Season.SUMMER ->
+            bundle.plant.temperatureClass == TemperatureClass.COOL_SEASON &&
+                condition.currentSeason == Season.SUMMER &&
+                (bundle.plant.heatTolerance == null || bundle.plant.heatTolerance == HeatTolerance.UNKNOWN) ->
                 factors.add(
                     EvaluatedFactor(
                         dimension = SuitabilityDimension.TEMPERATURE,
@@ -223,6 +230,7 @@ internal object RecommendationPlanningEvaluators {
                 title = "Frost protection",
                 detail = "Start indoors, wait until after last frost, or add cloches.",
                 mitigatesDimension = SuitabilityDimension.FROST,
+                mitigatesRuleId = RecommendationRuleRegistry.RULE_FROST_RISK,
             ),
         )
     }
@@ -242,46 +250,73 @@ internal object RecommendationPlanningEvaluators {
         val minC = minFact?.let { toCelsius(it.minValue ?: it.typicalValue, it.unit) }
         val maxC = maxFact?.let { toCelsius(it.maxValue ?: it.typicalValue, it.unit) }
         if (minC != null && tempC < minC) {
-            val isSevere = (minC - tempC) > TEMP_MARGINAL_TOLERANCE_C && !isProtected
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.TEMPERATURE,
-                    result = if (isSevere) RecommendationFactorResult.POOR else RecommendationFactorResult.MARGINAL,
-                    confidence = condition.temperatureC.confidence,
-                    weight = if (isSevere) WEIGHT_HIGH else WEIGHT_MEDIUM,
-                    reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
-                    shortSummary = "Site ${tempC.toInt()}°C below ${minC.toInt()}°C minimum",
-                    detailExplanation = "${bundle.plant.canonicalName} tolerates down to ${minC.toInt()}°C; measured ${tempC.toInt()}°C.",
-                    evidenceRefs = condition.temperatureC.sourceEvidence,
-                    ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
-                ),
-            )
-            conditions.add(
-                ConditionRequirement(
-                    title = "Warmth protection",
-                    detail = "Use cold frame, fleece, or delay until soil warms.",
-                    mitigatesDimension = SuitabilityDimension.TEMPERATURE,
-                ),
-            )
+            addBelowMinTempFactor(bundle, condition, tempC, minC, isProtected, factors, conditions)
             return
         }
         if (maxC != null && tempC > maxC) {
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.TEMPERATURE,
-                    result = RecommendationFactorResult.MARGINAL,
-                    confidence = condition.temperatureC.confidence,
-                    weight = WEIGHT_MEDIUM,
-                    reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
-                    shortSummary = "Site ${tempC.toInt()}°C exceeds ${maxC.toInt()}°C ideal max",
-                    detailExplanation = "Warm conditions (${tempC.toInt()}°C) may stress ${bundle.plant.canonicalName}.",
-                    evidenceRefs = condition.temperatureC.sourceEvidence,
-                    ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
-                ),
-            )
+            addAboveMaxTempFactor(bundle, condition, tempC, maxC, isProtected, factors)
             return
         }
         evaluateGerminationWindow(tempC, germFact, condition, factors)
+    }
+
+    @Suppress("LongParameterList")
+    private fun addBelowMinTempFactor(
+        bundle: PlantKnowledgeBundle,
+        condition: SpaceConditionSummary,
+        tempC: Double,
+        minC: Double,
+        isProtected: Boolean,
+        factors: MutableList<EvaluatedFactor>,
+        conditions: MutableList<ConditionRequirement>,
+    ) {
+        val isSevere = (minC - tempC) > TEMP_MARGINAL_TOLERANCE_C && !isProtected
+        factors.add(
+            EvaluatedFactor(
+                dimension = SuitabilityDimension.TEMPERATURE,
+                result = if (isSevere) RecommendationFactorResult.POOR else RecommendationFactorResult.MARGINAL,
+                confidence = condition.temperatureC.confidence,
+                weight = if (isSevere) WEIGHT_HIGH else WEIGHT_MEDIUM,
+                reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
+                shortSummary = "Site ${tempC.toInt()}°C below ${minC.toInt()}°C minimum",
+                detailExplanation = "${bundle.plant.canonicalName} tolerates down to ${minC.toInt()}°C; measured ${tempC.toInt()}°C.",
+                evidenceRefs = condition.temperatureC.sourceEvidence,
+                ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
+            ),
+        )
+        conditions.add(
+            ConditionRequirement(
+                title = "Warmth protection",
+                detail = "Use cold frame, fleece, or delay until soil warms.",
+                mitigatesDimension = SuitabilityDimension.TEMPERATURE,
+                mitigatesRuleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
+            ),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun addAboveMaxTempFactor(
+        bundle: PlantKnowledgeBundle,
+        condition: SpaceConditionSummary,
+        tempC: Double,
+        maxC: Double,
+        isProtected: Boolean,
+        factors: MutableList<EvaluatedFactor>,
+    ) {
+        val isSevereHeat = (tempC - maxC) > TEMP_MARGINAL_TOLERANCE_C * 2 && !isProtected
+        factors.add(
+            EvaluatedFactor(
+                dimension = SuitabilityDimension.TEMPERATURE,
+                result = if (isSevereHeat) RecommendationFactorResult.POOR else RecommendationFactorResult.MARGINAL,
+                confidence = condition.temperatureC.confidence,
+                weight = if (isSevereHeat) WEIGHT_HIGH else WEIGHT_MEDIUM,
+                reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
+                shortSummary = "Site ${tempC.toInt()}°C exceeds ${maxC.toInt()}°C ideal max",
+                detailExplanation = "Warm conditions (${tempC.toInt()}°C) may stress ${bundle.plant.canonicalName}.",
+                evidenceRefs = condition.temperatureC.sourceEvidence,
+                ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
+            ),
+        )
     }
 
     private fun evaluateGerminationWindow(
@@ -308,20 +343,27 @@ internal object RecommendationPlanningEvaluators {
                         ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
                     ),
                 )
-            tempC < minG && (minG - tempC) <= TEMP_MARGINAL_TOLERANCE_C ->
+            tempC < minG -> {
+                val tooCold = (minG - tempC) > TEMP_MARGINAL_TOLERANCE_C
                 factors.add(
                     EvaluatedFactor(
                         dimension = SuitabilityDimension.TEMPERATURE,
                         result = RecommendationFactorResult.MARGINAL,
                         confidence = condition.temperatureC.confidence,
-                        weight = WEIGHT_LOW,
+                        weight = if (tooCold) WEIGHT_MEDIUM else WEIGHT_LOW,
                         reasonType = RecommendationReasonType.TEMPERATURE_CONSTRAINT,
-                        shortSummary = "Cool for direct germination (${tempC.toInt()}°C vs ${minG.toInt()}°C)",
-                        detailExplanation = "Germination is slower below ${minG.toInt()}°C; pre-sprout indoors or wait.",
+                        shortSummary =
+                            if (tooCold) {
+                                "Too cold for direct germination (${tempC.toInt()}°C vs ${minG.toInt()}°C)"
+                            } else {
+                                "Cool for direct germination (${tempC.toInt()}°C vs ${minG.toInt()}°C)"
+                            },
+                        detailExplanation = "Germination is unreliable below ${minG.toInt()}°C; pre-sprout indoors or wait.",
                         evidenceRefs = condition.temperatureC.sourceEvidence,
                         ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
                     ),
                 )
+            }
         }
     }
 
@@ -329,14 +371,16 @@ internal object RecommendationPlanningEvaluators {
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
         factors: MutableList<EvaluatedFactor>,
+        effectiveInstances: List<PlantInstance> = context.plantInstances,
     ) {
-        evaluateRotationHistory(context, bundle, factors)
-        evaluateNeighborRelationships(context, bundle, factors)
+        evaluateRotationHistory(context, bundle, effectiveInstances, factors)
+        evaluateNeighborRelationships(context, bundle, effectiveInstances, factors)
     }
 
     private fun evaluateRotationHistory(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
+        effectiveInstances: List<PlantInstance>,
         factors: MutableList<EvaluatedFactor>,
     ) {
         val candidateGroups =
@@ -344,44 +388,28 @@ internal object RecommendationPlanningEvaluators {
                 .filterIsInstance<PlantMultiValue.Rotation>()
                 .map { it.rotationGroupId }
                 .toSet()
+        val requiredRotationYears = resolveRotationWindowYears(bundle.plant.family, candidateGroups)
+        val requiredRotationDays = requiredRotationYears * DAYS_PER_YEAR
         val pastInstances = collectPastInstancesInSpace(context)
         val recentConflicts =
             pastInstances
                 .mapNotNull { past ->
                     if (!isSameRotationFamily(context, bundle, candidateGroups, past)) return@mapNotNull null
                     val ageDays = instanceAgeDays(past, context.nowMillis, context.garden.resolvedZoneId())
-                    if (ageDays > MODERATE_ROTATION_DAYS) null else past to ageDays
+                    if (ageDays > requiredRotationDays) null else past to ageDays
                 }.sortedBy { it.second }
+        val activeSameFamily =
+            effectiveInstances.any { inst ->
+                inst.growingSpaceId == context.space.id &&
+                    inst.status == RecordStatus.ACTIVE &&
+                    inst.lifecycle !in PAST_LIFECYCLES &&
+                    isSameRotationFamily(context, bundle, candidateGroups, inst)
+            }
 
         val worst = recentConflicts.firstOrNull()
         if (worst != null) {
-            val (conflict, ageDays) = worst
-            val pastName = context.allPlantsById[conflict.plantId]?.canonicalName ?: "related crop"
-            val isRecent = ageDays <= RECENT_ROTATION_DAYS
-            val yearsAgo = ageDays / DAYS_PER_YEAR
-            val recencyDesc = if (isRecent) "recently grown" else String.format(java.util.Locale.US, "%.1f yr ago", yearsAgo)
-            factors.add(
-                EvaluatedFactor(
-                    dimension = SuitabilityDimension.ROTATION,
-                    result = RecommendationFactorResult.MARGINAL,
-                    confidence = Confidence.MODERATE,
-                    weight = if (isRecent) WEIGHT_HIGH else WEIGHT_LOW,
-                    reasonType = RecommendationReasonType.ROTATION_RISK,
-                    shortSummary = "Same rotation family $recencyDesc ($pastName)",
-                    detailExplanation = "Growing $pastName in this space $recencyDesc increases soil disease/depletion risk.",
-                    evidenceRefs =
-                        listOf(
-                            EvidenceRef(
-                                RecommendationEvidenceSourceType.PLANT_INSTANCE,
-                                conflict.id,
-                                RecommendationEvidenceRole.CONTRADICTS,
-                                "Past $pastName in space",
-                            ),
-                        ),
-                    ruleId = RecommendationRuleRegistry.RULE_ROTATION_HISTORY,
-                ),
-            )
-        } else if (pastInstances.isNotEmpty() && candidateGroups.isNotEmpty()) {
+            factors.add(buildRotationConflictFactor(context, worst.first, worst.second, requiredRotationYears))
+        } else if (pastInstances.isNotEmpty() && candidateGroups.isNotEmpty() && !activeSameFamily) {
             factors.add(
                 EvaluatedFactor(
                     dimension = SuitabilityDimension.ROTATION,
@@ -397,11 +425,56 @@ internal object RecommendationPlanningEvaluators {
         }
     }
 
+    private fun buildRotationConflictFactor(
+        context: GardenContextInput,
+        conflict: PlantInstance,
+        ageDays: Double,
+        requiredRotationYears: Double,
+    ): EvaluatedFactor {
+        val pastName = context.allPlantsById[conflict.plantId]?.canonicalName ?: "related crop"
+        val isRecent = ageDays <= RECENT_ROTATION_DAYS
+        val yearsAgo = ageDays / DAYS_PER_YEAR
+        val recencyDesc = if (isRecent) "recently grown" else String.format(java.util.Locale.US, "%.1f yr ago", yearsAgo)
+        return EvaluatedFactor(
+            dimension = SuitabilityDimension.ROTATION,
+            result = RecommendationFactorResult.MARGINAL,
+            confidence = Confidence.MODERATE,
+            weight = if (isRecent) WEIGHT_HIGH else WEIGHT_LOW,
+            reasonType = RecommendationReasonType.ROTATION_RISK,
+            shortSummary = "Same rotation family $recencyDesc ($pastName)",
+            detailExplanation =
+                "Growing $pastName in this space $recencyDesc increases soil disease/depletion risk " +
+                    "(recommended break: ${requiredRotationYears.toInt()} years).",
+            evidenceRefs =
+                listOf(
+                    EvidenceRef(
+                        RecommendationEvidenceSourceType.PLANT_INSTANCE,
+                        conflict.id,
+                        RecommendationEvidenceRole.CONTRADICTS,
+                        "Past $pastName in space",
+                    ),
+                ),
+            ruleId = RecommendationRuleRegistry.RULE_ROTATION_HISTORY,
+        )
+    }
+
+    internal fun resolveRotationWindowYears(
+        family: String?,
+        rotationGroups: Set<String>,
+    ): Double {
+        val famLower = family?.lowercase()
+        val needsExtended =
+            (famLower != null && famLower in EXTENDED_ROTATION_FAMILIES) ||
+                rotationGroups.any { it.lowercase() in EXTENDED_ROTATION_GROUPS }
+        return if (needsExtended) EXTENDED_ROTATION_YEARS else DEFAULT_ROTATION_YEARS
+    }
+
     private fun collectPastInstancesInSpace(context: GardenContextInput): List<PlantInstance> {
         val inSpace = context.plantInstances.filter { it.growingSpaceId == context.space.id && it.lifecycle in PAST_LIFECYCLES }
         val historical =
             context.plantInstances.filter { inst ->
-                context.plantHistoryInSpace.any { it.plantInstanceId == inst.id && it.growingSpaceId == context.space.id }
+                (inst.lifecycle in PAST_LIFECYCLES || inst.growingSpaceId != context.space.id) &&
+                    context.plantHistoryInSpace.any { it.plantInstanceId == inst.id && it.growingSpaceId == context.space.id }
             }
         return (inSpace + historical).distinctBy { it.id }
     }
@@ -443,64 +516,106 @@ internal object RecommendationPlanningEvaluators {
     private fun evaluateNeighborRelationships(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
+        effectiveInstances: List<PlantInstance>,
         factors: MutableList<EvaluatedFactor>,
     ) {
-        val activeNeighbors =
-            context.plantInstances.filter {
-                it.growingSpaceId == context.space.id && it.status == RecordStatus.ACTIVE && it.lifecycle !in PAST_LIFECYCLES
-            }
-        activeNeighbors.forEach { neighbor ->
-            val rel = bundle.relationships.firstOrNull { it.relatedPlantId == neighbor.plantId } ?: return@forEach
-            val neighborName = context.allPlantsById[neighbor.plantId]?.canonicalName ?: "neighbor"
-            when (rel.relationshipType) {
-                PlantRelationshipType.COMPANION, PlantRelationshipType.POLLINATION_PARTNER, PlantRelationshipType.SUPPORTS ->
-                    factors.add(
-                        EvaluatedFactor(
-                            dimension = SuitabilityDimension.RELATIONSHIPS,
-                            result = RecommendationFactorResult.GOOD,
-                            confidence = rel.confidence ?: Confidence.MODERATE,
-                            weight = WEIGHT_LOW,
-                            reasonType = RecommendationReasonType.RELATIONSHIP_SUPPORT,
-                            shortSummary = "Companion with active $neighborName",
-                            detailExplanation = rel.reason ?: "Known beneficial companion for $neighborName.",
-                            evidenceRefs =
-                                listOf(
-                                    EvidenceRef(
-                                        RecommendationEvidenceSourceType.PLANT_INSTANCE,
-                                        neighbor.id,
-                                        RecommendationEvidenceRole.SUPPORTS,
-                                        "Active companion $neighborName in bed",
-                                    ),
-                                ),
-                            ruleId = RecommendationRuleRegistry.RULE_ACTIVE_NEIGHBOR,
-                        ),
-                    )
-                PlantRelationshipType.AVOID, PlantRelationshipType.COMPETITIVE ->
-                    factors.add(
-                        EvaluatedFactor(
-                            dimension = SuitabilityDimension.RELATIONSHIPS,
-                            result = RecommendationFactorResult.MARGINAL,
-                            confidence = rel.confidence ?: Confidence.MODERATE,
-                            weight = WEIGHT_MEDIUM,
-                            reasonType = RecommendationReasonType.ENVIRONMENTAL_CONSTRAINT,
-                            shortSummary = "Avoid planting near active $neighborName",
-                            detailExplanation = rel.reason ?: "Known negative interaction with $neighborName in this bed.",
-                            evidenceRefs =
-                                listOf(
-                                    EvidenceRef(
-                                        RecommendationEvidenceSourceType.PLANT_INSTANCE,
-                                        neighbor.id,
-                                        RecommendationEvidenceRole.WEAKLY_CONTRADICTS,
-                                        "Active $neighborName nearby",
-                                    ),
-                                ),
-                            ruleId = RecommendationRuleRegistry.RULE_ACTIVE_NEIGHBOR,
-                        ),
-                    )
-                else -> Unit
-            }
+        val activeByPlantId =
+            effectiveInstances
+                .filter {
+                    it.growingSpaceId == context.space.id &&
+                        it.status == RecordStatus.ACTIVE &&
+                        it.lifecycle !in PAST_LIFECYCLES
+                }.groupBy { it.plantId }
+
+        activeByPlantId.forEach { (neighborPlantId, instances) ->
+            if (neighborPlantId == bundle.plant.id) return@forEach
+            val rel = resolveBidirectionalRelationship(bundle, context, neighborPlantId) ?: return@forEach
+            val neighborName = context.allPlantsById[neighborPlantId]?.canonicalName ?: "neighbor"
+            val totalCount = instances.sumOf { (it.quantity ?: 1).coerceAtLeast(1) }
+            val countLabel = if (totalCount > 1) " ($totalCount)" else ""
+            val primary = instances.first()
+            buildNeighborFactor(rel, neighborName, countLabel, primary.id)?.let(factors::add)
         }
     }
+
+    internal fun resolveBidirectionalRelationship(
+        bundle: PlantKnowledgeBundle,
+        context: GardenContextInput,
+        otherPlantId: String,
+    ): com.mytuin.gardenplanner.domain.model.plant.PlantRelationship? {
+        val forward = bundle.relationships.filter { it.relatedPlantId == otherPlantId }
+        val reverse =
+            context.relationshipsByPlantId[otherPlantId]
+                .orEmpty()
+                .filter { it.relatedPlantId == bundle.plant.id }
+        val all = forward + reverse
+        if (all.isEmpty()) return null
+        return all.minByOrNull { relationshipPriority(it.relationshipType) }
+    }
+
+    private val RELATIONSHIP_PRIORITY =
+        listOf(
+            PlantRelationshipType.AVOID,
+            PlantRelationshipType.COMPETITIVE,
+            PlantRelationshipType.POLLINATION_PARTNER,
+            PlantRelationshipType.SUPPORTS,
+            PlantRelationshipType.COMPANION,
+        )
+
+    private fun relationshipPriority(type: PlantRelationshipType): Int {
+        val idx = RELATIONSHIP_PRIORITY.indexOf(type)
+        return if (idx >= 0) idx else RELATIONSHIP_PRIORITY.size
+    }
+
+    private fun buildNeighborFactor(
+        rel: com.mytuin.gardenplanner.domain.model.plant.PlantRelationship,
+        neighborName: String,
+        countLabel: String,
+        sourceInstanceId: String,
+    ): EvaluatedFactor? =
+        when (rel.relationshipType) {
+            PlantRelationshipType.COMPANION, PlantRelationshipType.POLLINATION_PARTNER, PlantRelationshipType.SUPPORTS ->
+                EvaluatedFactor(
+                    dimension = SuitabilityDimension.RELATIONSHIPS,
+                    result = RecommendationFactorResult.GOOD,
+                    confidence = rel.confidence ?: Confidence.MODERATE,
+                    weight = WEIGHT_LOW,
+                    reasonType = RecommendationReasonType.RELATIONSHIP_SUPPORT,
+                    shortSummary = "Companion with active $neighborName$countLabel",
+                    detailExplanation = rel.reason ?: "Known beneficial companion for $neighborName.",
+                    evidenceRefs =
+                        listOf(
+                            EvidenceRef(
+                                RecommendationEvidenceSourceType.PLANT_INSTANCE,
+                                sourceInstanceId,
+                                RecommendationEvidenceRole.SUPPORTS,
+                                "Active companion $neighborName$countLabel in bed",
+                            ),
+                        ),
+                    ruleId = RecommendationRuleRegistry.RULE_ACTIVE_NEIGHBOR,
+                )
+            PlantRelationshipType.AVOID, PlantRelationshipType.COMPETITIVE ->
+                EvaluatedFactor(
+                    dimension = SuitabilityDimension.RELATIONSHIPS,
+                    result = RecommendationFactorResult.MARGINAL,
+                    confidence = rel.confidence ?: Confidence.MODERATE,
+                    weight = if (rel.relationshipType == PlantRelationshipType.AVOID) WEIGHT_HIGH else WEIGHT_MEDIUM,
+                    reasonType = RecommendationReasonType.ENVIRONMENTAL_CONSTRAINT,
+                    shortSummary = "Avoid planting near active $neighborName$countLabel",
+                    detailExplanation = rel.reason ?: "Known negative interaction with $neighborName in this bed.",
+                    evidenceRefs =
+                        listOf(
+                            EvidenceRef(
+                                RecommendationEvidenceSourceType.PLANT_INSTANCE,
+                                sourceInstanceId,
+                                RecommendationEvidenceRole.WEAKLY_CONTRADICTS,
+                                "Active $neighborName$countLabel nearby",
+                            ),
+                        ),
+                    ruleId = RecommendationRuleRegistry.RULE_ACTIVE_NEIGHBOR,
+                )
+            else -> null
+        }
 
     private fun toCelsius(
         value: Double?,

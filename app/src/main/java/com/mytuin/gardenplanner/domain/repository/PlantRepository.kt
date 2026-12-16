@@ -55,6 +55,16 @@ interface PlantRepository {
 
     fun observeAllCultivars(): Flow<List<Cultivar>>
 
+    fun observeAllMultiValues(): Flow<List<PlantMultiValue>>
+
+    fun observeAllNumericFacts(): Flow<List<PlantNumericFact>>
+
+    fun observeAllTemporalFacts(): Flow<List<PlantTemporalFact>>
+
+    fun observeAllRelationships(): Flow<List<PlantRelationship>>
+
+    fun observeAllProblemRelationships(): Flow<List<PlantProblemRelationship>>
+
     suspend fun getAllCultivars(): List<Cultivar>
 
     suspend fun getAllMultiValues(): List<PlantMultiValue>

@@ -13,7 +13,9 @@ import javax.inject.Inject
  * supplies effectiveAt via Clock (A70=a) and a free-text reason
  * (A69=a).
  *
- * Only geometry is changed (A66=a). Dimensions arrive in a later step.
+ * When geometry changes, the repository also recalculates derived
+ * dimensions (preserving manually entered volume and specs when
+ * unplacing).
  */
 class UpdateGrowingSpaceGeometry
     @Inject
@@ -25,12 +27,14 @@ class UpdateGrowingSpaceGeometry
             growingSpaceId: String,
             newGeometry: Geometry?,
             reason: String? = null,
+            preserveDimensions: Boolean = false,
         ) {
             repository.updateGeometry(
                 id = growingSpaceId,
                 newGeometry = newGeometry,
                 effectiveAt = clock.nowMillis(),
                 reason = reason,
+                preserveDimensions = preserveDimensions,
             )
         }
     }

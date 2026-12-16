@@ -23,6 +23,7 @@ import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlants
+import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
 import com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations
 import com.mytuin.gardenplanner.domain.usecases.transfer.ExportPlantKnowledge
 import com.mytuin.gardenplanner.domain.usecases.transfer.ImportPlantKnowledge
@@ -52,6 +53,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
@@ -121,6 +123,7 @@ class PlantsPreferencesAndTransferCujTest {
         val evaluator =
             EvaluateSpaceRecommendations(
                 gardenRepository = gardenRepo,
+                areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
                 growingSpaceRepository = spaceRepo,
                 plantRepository = plantRepo,
                 plantKnowledgeWriteRepository = writeRepo,
@@ -152,7 +155,17 @@ class PlantsPreferencesAndTransferCujTest {
                 plantRepository = plantRepo,
                 rotationGroupRepository = rotationRepo,
                 evaluateSpaceRecommendations = evaluator,
+                saveCustomCultivar =
+                    SaveCustomCultivar(
+                        plantRepo,
+                        writeRepo,
+                        FakeIdGenerator(),
+                        clock,
+                        FakeTransactionRunner(),
+                    ),
             )
+        var addPlantClicked = false
+        var addCultivarClicked = false
 
         composeTestRule.setContent {
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
@@ -163,12 +176,18 @@ class PlantsPreferencesAndTransferCujTest {
                     onPlantClick = {},
                     onCultivarClick = { _, _ -> },
                     onPlantInstanceClick = {},
-                    onCreateCustomPlantClick = {},
+                    onCreateCustomPlantClick = { addPlantClicked = true },
+                    onAddCultivarClick = { addCultivarClicked = true },
                     onOpenAllFilters = {},
                 )
             }
         }
         composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("library_add_plant_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("library_add_cultivar_button").assertIsDisplayed().performClick()
+        assertEquals(true, addPlantClicked)
+        assertEquals(true, addCultivarClicked)
 
         composeTestRule.onNodeWithTag("filter_chip_vegetables").performClick()
         composeTestRule.waitForIdle()
@@ -305,6 +324,9 @@ class PlantsPreferencesAndTransferCujTest {
                     content: String,
                 ) = Unit
             }
+        val rotationGroupRepo = FakeRotationGroupRepository()
+        val sourceRepo = FakeSourceRepository()
+        val problemRepo = FakeProblemRepository()
         val transferViewModel =
             PlantImportExportViewModel(
                 importPlantKnowledge =
@@ -314,8 +336,12 @@ class PlantsPreferencesAndTransferCujTest {
                         idGenerator = FakeIdGenerator(),
                         clock = clock,
                         transactionRunner = FakeTransactionRunner(),
+                        rotationGroupRepository = rotationGroupRepo,
+                        sourceRepository = sourceRepo,
+                        problemRepository = problemRepo,
                     ),
-                exportPlantKnowledge = ExportPlantKnowledge(plantRepo, writeRepo),
+                exportPlantKnowledge = ExportPlantKnowledge(plantRepo, writeRepo, sourceRepo),
+                rotationGroupRepository = rotationGroupRepo,
                 fileAccess = fileAccess,
                 clock = clock,
             )
@@ -329,6 +355,7 @@ class PlantsPreferencesAndTransferCujTest {
                 onExportCsv = {},
                 onTemplateJson = {},
                 onTemplateCsv = {},
+                onSaveSchemaGuide = {},
             )
 
         composeTestRule.setContent {

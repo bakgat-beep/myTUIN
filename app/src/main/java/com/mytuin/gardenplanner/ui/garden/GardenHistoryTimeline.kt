@@ -44,6 +44,7 @@ class GardenHistoryTimeline private constructor(
         val spaceGeometryById = mutableMapOf<String, Geometry>()
         spaceSnapshots.forEach { snapshot ->
             if (t < snapshot.createdAt) return@forEach
+            if (snapshot.isArchived && snapshot.archivedAt != null && t >= snapshot.archivedAt) return@forEach
             val geometry = spaceGeometryAt(snapshot, t) ?: return@forEach
             spaceGeometryById[snapshot.id] = geometry
             result +=
@@ -55,6 +56,7 @@ class GardenHistoryTimeline private constructor(
         }
         objectSnapshots.forEach { snapshot ->
             if (t < snapshot.createdAt) return@forEach
+            if (snapshot.isArchived && snapshot.archivedAt != null && t >= snapshot.archivedAt) return@forEach
             val geometry = objectGeometryAt(snapshot, t)
             result +=
                 MapShape(
@@ -75,7 +77,10 @@ class GardenHistoryTimeline private constructor(
             .filter { p -> isPlantingActiveAt(p, t) }
             .map { p ->
                 val resolvedSpaceId = plantingSpaceIdAt(p, t)
-                val resolvedSpaceName = resolvedSpaceId?.let { spaceNamesById[it] } ?: p.currentSpaceName
+                val resolvedSpaceName =
+                    resolvedSpaceId?.let { id ->
+                        spaceNamesById[id] ?: if (id == p.currentSpaceId) p.currentSpaceName else null
+                    }
                 HistoricalPlantingEntry(
                     id = p.id,
                     plantName = p.plantName,
@@ -85,6 +90,7 @@ class GardenHistoryTimeline private constructor(
                     isPlanned = p.isPlanned,
                     lifecycle = p.lifecycle,
                     dateSummary = p.dateSummary,
+                    lifecycleIsCurrent = t < maxTime && p.lifecycle != null,
                 )
             }
 
@@ -147,7 +153,7 @@ class GardenHistoryTimeline private constructor(
         t: Long,
     ): Geometry? {
         val row = snapshot.history.firstOrNull { t >= it.validFrom && t < it.validTo }
-        return row?.geometry ?: snapshot.currentGeometry
+        return if (row != null) row.geometry else snapshot.currentGeometry
     }
 
     private fun objectGeometryAt(
@@ -205,7 +211,8 @@ class GardenHistoryTimeline private constructor(
             val startYear = Instant.ofEpochMilli(minTime).atZone(zoneId).year
             val endYear = Instant.ofEpochMilli(maxTime).atZone(zoneId).year
             if (endYear <= startYear) return emptyList()
-            return (startYear..endYear).map { year ->
+            val seenMillis = mutableSetOf<Long>()
+            return (startYear..endYear).mapNotNull { year ->
                 val midYearMillis =
                     Instant
                         .from(
@@ -213,34 +220,46 @@ class GardenHistoryTimeline private constructor(
                                 .of(year, YEAR_MIDPOINT_MONTH, YEAR_MIDPOINT_DAY)
                                 .atStartOfDay(zoneId),
                         ).toEpochMilli()
-                        .coerceIn(minTime, maxTime)
+                if (midYearMillis < minTime || midYearMillis > maxTime) return@mapNotNull null
+                if (!seenMillis.add(midYearMillis)) return@mapNotNull null
                 year to midYearMillis
             }
         }
+
+        private const val MAX_NUDGE_STEPS = 4
+        private const val NUDGE_DENOMINATOR = 5.0
 
         private fun markerInSpaceGeometry(
             geometry: Geometry,
             index: Int,
         ): Geometry.Point? {
-            val center =
-                when (geometry) {
-                    is Geometry.Point -> geometry.at
-                    is Geometry.Polygon -> {
-                        val pts = if (geometry.ring.size > 1) geometry.ring.dropLast(1) else geometry.ring
-                        if (pts.isEmpty()) return null
-                        Coordinate(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
-                    }
-                    is Geometry.LineString -> {
-                        val pts = geometry.vertices
-                        if (pts.isEmpty()) return null
-                        Coordinate(pts.sumOf { it.x } / pts.size, pts.sumOf { it.y } / pts.size)
-                    }
-                }
+            val center = MapEditorGeometryOps.centroidOf(geometry) ?: return null
             if (index == 0) return Geometry.Point(center)
             val angle = index * GOLDEN_ANGLE_RAD
             val radius = PIN_SPIRAL_STEP_METRES * kotlin.math.sqrt(index.toDouble())
-            return Geometry.Point(Coordinate(center.x + radius * cos(angle), center.y + radius * sin(angle)))
+            val candidate = Coordinate(center.x + radius * cos(angle), center.y + radius * sin(angle))
+            val point =
+                if (MapEditorGeometryOps.containsPoint(geometry, candidate)) {
+                    candidate
+                } else {
+                    nudgeInsideSpace(geometry, center, candidate) ?: center
+                }
+            return Geometry.Point(point)
         }
+
+        private fun nudgeInsideSpace(
+            geometry: Geometry,
+            center: Coordinate,
+            candidate: Coordinate,
+        ): Coordinate? =
+            (1..MAX_NUDGE_STEPS)
+                .map { step ->
+                    val factor = 1.0 - (step / NUDGE_DENOMINATOR)
+                    Coordinate(
+                        center.x + (candidate.x - center.x) * factor,
+                        center.y + (candidate.y - center.y) * factor,
+                    )
+                }.firstOrNull { MapEditorGeometryOps.containsPoint(geometry, it) }
 
         private fun buildAllShapesAcrossTime(
             spaces: List<GrowingSpaceHistorySnapshot>,
@@ -265,21 +284,22 @@ class GardenHistoryTimeline private constructor(
                 }
             }
             plantings.forEach { p ->
+                val kind =
+                    MapShapeKind.Plant(
+                        plantName = p.plantName,
+                        isPlanned = p.isPlanned,
+                        growingSpaceId = p.currentSpaceId,
+                        plantId = p.plantId,
+                        canonicalPlantName = p.canonicalPlantName,
+                        plantFamily = p.plantFamily,
+                    )
                 p.currentGeometry?.let {
-                    result +=
-                        MapShape(
-                            id = "hist_plant_${p.id}",
-                            kind =
-                                MapShapeKind.Plant(
-                                    plantName = p.plantName,
-                                    isPlanned = p.isPlanned,
-                                    growingSpaceId = p.currentSpaceId,
-                                    plantId = p.plantId,
-                                    canonicalPlantName = p.canonicalPlantName,
-                                    plantFamily = p.plantFamily,
-                                ),
-                            geometry = it,
-                        )
+                    result += MapShape(id = "hist_plant_${p.id}", kind = kind, geometry = it)
+                }
+                p.locationHistory.forEach { row ->
+                    row.geometry?.let {
+                        result += MapShape(id = "hist_plant_${p.id}", kind = kind, geometry = it)
+                    }
                 }
             }
             return result
@@ -294,6 +314,8 @@ data class GrowingSpaceHistorySnapshot(
     val currentGeometry: Geometry?,
     val history: List<GrowingSpaceHistory>,
     val name: String = "",
+    val isArchived: Boolean = false,
+    val archivedAt: Long? = null,
 )
 
 data class SpatialObjectHistorySnapshot(
@@ -303,6 +325,8 @@ data class SpatialObjectHistorySnapshot(
     val currentGeometry: Geometry,
     val history: List<SpatialObjectHistory>,
     val name: String = "",
+    val isArchived: Boolean = false,
+    val archivedAt: Long? = null,
 )
 
 data class PlantingHistorySnapshot(
@@ -332,4 +356,5 @@ data class HistoricalPlantingEntry(
     val isPlanned: Boolean,
     val lifecycle: PlantInstanceLifecycle?,
     val dateSummary: String?,
+    val lifecycleIsCurrent: Boolean = false,
 )

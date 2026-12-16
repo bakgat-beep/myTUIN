@@ -27,15 +27,18 @@ class UndoGrowingSpaceGeometry
                         .getHistoryForSpace(growingSpaceId)
                         .firstOrNull()
                         ?: return@runInTransaction false
+                val current = repository.getGrowingSpace(growingSpaceId)
+                val preserveManualDimensions = current != null && current.updatedAt > latest.recordedAt
                 repository.revertGeometryWithoutHistory(
                     id = growingSpaceId,
                     geometry = latest.geometry,
                     updatedAt = clock.nowMillis(),
                     lengthMetres = latest.lengthMetres,
                     widthMetres = latest.widthMetres,
+                    diameterMetres = latest.diameterMetres,
                     areaSquareMetres = latest.areaSquareMetres,
                     volumeCubicMetres = latest.volumeCubicMetres,
-                    preserveDimensions = false,
+                    preserveDimensions = preserveManualDimensions,
                 )
                 historyRepository.deleteById(latest.id)
                 true

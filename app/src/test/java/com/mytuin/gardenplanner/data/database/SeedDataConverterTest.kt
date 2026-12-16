@@ -190,4 +190,36 @@ class SeedDataConverterTest {
             assertTrue(healedPlants.any { it.id == "plant_spinach" })
             assertTrue(healedPlants.any { it.id == "plant_basil" })
         }
+
+    @Test
+    fun edited_and_archived_builtin_plants_are_not_overwritten_or_resurrected_on_reopen() =
+        runBlocking {
+            val initialDb = openSeededDatabase().also { db = it }
+            val raw = initialDb.openHelper.writableDatabase
+            raw.execSQL(
+                "UPDATE plant SET canonical_name = 'My Heirloom Tomato', " +
+                    "temperature_class = NULL, updated_at = 5000 " +
+                    "WHERE id = 'plant_tomato'",
+            )
+            raw.execSQL(
+                "UPDATE plant SET status = 'archived', updated_at = 6000 " +
+                    "WHERE id = 'plant_basil'",
+            )
+
+            raw.query(com.mytuin.gardenplanner.data.database.seed.SeedData.needsSeedMaintenanceQuery).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue("Expected needsSeedMaintenanceQuery to be 0", cursor.getInt(0) == 0)
+            }
+
+            initialDb.close()
+            db = null
+
+            val reopened = openSeededDatabase().also { db = it }
+            val plantRepo = createPlantRepository(reopened)
+            val tomato = plantRepo.getPlant("plant_tomato")!!
+            assertTrue(tomato.canonicalName == "My Heirloom Tomato")
+            assertTrue(tomato.temperatureClass == null)
+            val basil = plantRepo.getPlant("plant_basil")!!
+            assertTrue(basil.status == com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ARCHIVED)
+        }
 }

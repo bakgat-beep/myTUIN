@@ -26,6 +26,7 @@ object GardenMapFeatures {
     private const val COARSE_GRID_THRESHOLD = 60
     private const val COARSE_GRID_STEP = 5
     private const val FINE_GRID_STEP = 1
+    private const val MAX_GRID_LINES_PER_AXIS = 120
 
     fun grid(
         viewport: MapViewport,
@@ -35,12 +36,21 @@ object GardenMapFeatures {
         val maxX = kotlin.math.ceil(viewport.maxX + GRID_PADDING_METRES).toInt()
         val minY = kotlin.math.floor(viewport.minY - GRID_PADDING_METRES).toInt()
         val maxY = kotlin.math.ceil(viewport.maxY + GRID_PADDING_METRES).toInt()
-        val step =
-            if ((maxX - minX) > COARSE_GRID_THRESHOLD || (maxY - minY) > COARSE_GRID_THRESHOLD) {
+        val spanX = (maxX - minX).coerceAtLeast(1)
+        val spanY = (maxY - minY).coerceAtLeast(1)
+        val baseStep =
+            if (spanX > COARSE_GRID_THRESHOLD || spanY > COARSE_GRID_THRESHOLD) {
                 COARSE_GRID_STEP
             } else {
                 FINE_GRID_STEP
             }
+        val maxSpan = maxOf(spanX, spanY)
+        val minSafeStep =
+            kotlin.math
+                .ceil(maxSpan.toDouble() / MAX_GRID_LINES_PER_AXIS)
+                .toInt()
+                .coerceAtLeast(1)
+        val step = maxOf(baseStep, minSafeStep)
         val features = mutableListOf<Feature>()
         var x = minX
         while (x <= maxX) {

@@ -172,6 +172,7 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
+                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = writeRepo,
@@ -239,6 +240,7 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
+                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
                     growingSpaceRepository = FakeGrowingSpaceRepository(),
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
@@ -404,6 +406,7 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
+                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
@@ -564,6 +567,7 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
+                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),

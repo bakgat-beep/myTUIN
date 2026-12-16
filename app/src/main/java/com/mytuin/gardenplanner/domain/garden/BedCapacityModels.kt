@@ -98,6 +98,7 @@ data class OccupiedCropShare(
     val isEstimatedSpacing: Boolean,
     val occupiedSqM: Double,
     val percentOfBed: Double?,
+    val resolutionSource: SpacingResolutionSource = SpacingResolutionSource.TYPICAL_FACT,
 )
 
 data class BedCapacitySummary(

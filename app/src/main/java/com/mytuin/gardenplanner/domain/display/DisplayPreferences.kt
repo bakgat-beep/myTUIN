@@ -26,7 +26,7 @@ data class DisplayPreferences(
     val notifiedItemSignatures: Set<String> = emptySet(),
 ) {
     companion object {
-        const val DEFAULT_LANGUAGE_CODE: String = "en"
+        const val DEFAULT_LANGUAGE_CODE: String = ""
         const val DEFAULT_QUIET_START_HOUR: Int = 21
         const val DEFAULT_QUIET_END_HOUR: Int = 7
 

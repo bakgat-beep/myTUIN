@@ -30,6 +30,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
+import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeMeasurementRepository
 import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
@@ -91,6 +92,7 @@ class AreaDetailViewModelTest {
             observationRepository = observationRepo,
             measurementRepository = measurementRepo,
             displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+            gardenRepository = FakeGardenRepository(),
             updateArea = UpdateArea(areaRepo, clock),
             archiveArea = ArchiveArea(areaRepo, clock),
             restoreArea = RestoreArea(areaRepo, clock),

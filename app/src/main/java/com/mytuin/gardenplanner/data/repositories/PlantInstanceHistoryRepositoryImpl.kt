@@ -32,6 +32,9 @@ class PlantInstanceHistoryRepositoryImpl
         override suspend fun getHistoryForSpace(growingSpaceId: String): List<PlantInstanceHistory> =
             plantInstanceHistoryDao.getForSpace(growingSpaceId).map { it.toDomain() }
 
+        override suspend fun getHistoryForGarden(gardenId: String): List<PlantInstanceHistory> =
+            plantInstanceHistoryDao.getForGarden(gardenId).map { it.toDomain() }
+
         override suspend fun insert(history: PlantInstanceHistory) {
             try {
                 plantInstanceHistoryDao.insert(history.toEntity())

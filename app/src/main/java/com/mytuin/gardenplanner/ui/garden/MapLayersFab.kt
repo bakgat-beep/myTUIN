@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
@@ -37,7 +38,7 @@ fun MapLayersFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier) {
+    Box(modifier = modifier.testTag("map_layers_fab")) {
         FloatingActionButton(onClick = onClick) {
             Icon(
                 imageVector = Icons.Filled.Layers,

@@ -14,6 +14,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -113,6 +117,7 @@ fun BedLocationPickerCard(
 ) {
     val geometry = space.geometry ?: return
     val bounds = computePickerBounds(geometry) ?: return
+    var showOutsideHint by remember(space.id) { mutableStateOf(false) }
 
     Card(
         modifier = modifier.fillMaxWidth().testTag("bed_location_picker_card"),
@@ -123,25 +128,19 @@ fun BedLocationPickerCard(
             verticalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             Text(text = stringResource(R.string.create_plant_spot_header, space.name), style = MaterialTheme.typography.titleSmall)
-            val spotText =
-                if (coordX != null && coordY != null) {
-                    if (unitSystem == UnitSystem.METRIC) {
-                        stringResource(R.string.create_plant_spot_selected_format, coordX, coordY)
-                    } else {
-                        stringResource(
-                            R.string.create_plant_spot_selected_feet_format,
-                            UnitConverter.lengthToDisplay(coordX, unitSystem),
-                            UnitConverter.lengthToDisplay(coordY, unitSystem),
-                        )
-                    }
-                } else {
-                    stringResource(R.string.create_plant_spot_tap_hint)
-                }
             Text(
-                text = spotText,
+                text = formatPickerSpotText(coordX, coordY, unitSystem),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (showOutsideHint) {
+                Text(
+                    text = stringResource(R.string.bed_picker_outside_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("bed_location_picker_outside_hint"),
+                )
+            }
             BedLocationCanvas(
                 spaceId = space.id,
                 geometry = geometry,
@@ -149,7 +148,11 @@ fun BedLocationPickerCard(
                 existingPlantsInSpace = existingPlantsInSpace,
                 coordX = coordX,
                 coordY = coordY,
-                onCoordinateSelected = onCoordinateSelected,
+                onCoordinateSelected = { x, y ->
+                    showOutsideHint = false
+                    onCoordinateSelected(x, y)
+                },
+                onTapOutside = { showOutsideHint = true },
             )
             if (coordX != null && coordY != null) {
                 Row(
@@ -167,6 +170,24 @@ fun BedLocationPickerCard(
 }
 
 @Composable
+private fun formatPickerSpotText(
+    coordX: Double?,
+    coordY: Double?,
+    unitSystem: UnitSystem,
+): String =
+    when {
+        coordX == null || coordY == null -> stringResource(R.string.create_plant_spot_tap_hint)
+        unitSystem == UnitSystem.METRIC -> stringResource(R.string.create_plant_spot_selected_format, coordX, coordY)
+        else ->
+            stringResource(
+                R.string.create_plant_spot_selected_feet_format,
+                UnitConverter.lengthToDisplay(coordX, unitSystem),
+                UnitConverter.lengthToDisplay(coordY, unitSystem),
+            )
+    }
+
+@Suppress("LongParameterList")
+@Composable
 private fun BedLocationCanvas(
     spaceId: String,
     geometry: Geometry,
@@ -175,6 +196,7 @@ private fun BedLocationCanvas(
     coordX: Double?,
     coordY: Double?,
     onCoordinateSelected: (Double, Double) -> Unit,
+    onTapOutside: () -> Unit,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val pinRingColor = MaterialTheme.colorScheme.onPrimary
@@ -188,13 +210,18 @@ private fun BedLocationCanvas(
                 .fillMaxWidth()
                 .height(CANVAS_HEIGHT_DP.dp)
                 .testTag("bed_location_picker_canvas")
-                .pointerInput(spaceId, bounds) {
+                .pointerInput(spaceId, bounds, geometry) {
                     detectTapGestures { offset ->
                         val (scale, offsetX, offsetY) =
                             bounds.screenTransform(size.width.toFloat(), size.height.toFloat())
                         val tappedX = bounds.minX + (offset.x - offsetX) / scale
                         val tappedY = bounds.maxY - (offset.y - offsetY) / scale
-                        onCoordinateSelected(tappedX, tappedY)
+                        val tapped = Coordinate(tappedX, tappedY)
+                        if (MapEditorGeometryOps.containsPoint(geometry, tapped)) {
+                            onCoordinateSelected(tappedX, tappedY)
+                        } else {
+                            onTapOutside()
+                        }
                     }
                 },
     ) {
@@ -264,10 +291,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawExistingPlants(
     dotColor: androidx.compose.ui.graphics.Color,
 ) {
     instances.forEach { plant ->
-        val geom = plant.geometry
-        if (geom is Geometry.Point) {
-            drawCircle(color = dotColor, radius = EXISTING_DOT_RADIUS_DP.dp.toPx(), center = toScreen(geom.at))
-        }
+        val geom = plant.geometry ?: return@forEach
+        val anchor =
+            when (geom) {
+                is Geometry.Point -> geom.at
+                is Geometry.LineString, is Geometry.Polygon -> MapEditorGeometryOps.centroidOf(geom)
+            } ?: return@forEach
+        drawCircle(color = dotColor, radius = EXISTING_DOT_RADIUS_DP.dp.toPx(), center = toScreen(anchor))
     }
 }
 

@@ -104,7 +104,13 @@ class FakeProblemRepository : ProblemRepository {
         store.value =
             store.value.map { problem ->
                 if (problem.id == id) {
-                    problem.copy(status = status, updatedAt = updatedAt)
+                    val nextResolvedAt =
+                        if (status == ProblemStatus.RESOLVED) {
+                            problem.resolvedAt ?: updatedAt
+                        } else {
+                            null
+                        }
+                    problem.copy(status = status, updatedAt = updatedAt, resolvedAt = nextResolvedAt)
                 } else {
                     problem
                 }

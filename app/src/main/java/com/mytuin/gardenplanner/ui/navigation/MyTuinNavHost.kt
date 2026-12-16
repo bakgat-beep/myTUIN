@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -108,7 +109,9 @@ import com.mytuin.gardenplanner.ui.plants.PlantInstanceDetailScreen
 import com.mytuin.gardenplanner.ui.plants.PlantsScreen
 import com.mytuin.gardenplanner.ui.problem.ProblemDetailScreen
 import com.mytuin.gardenplanner.ui.settings.GardenPreferencesScreen
+import com.mytuin.gardenplanner.ui.settings.HelpScreen
 import com.mytuin.gardenplanner.ui.settings.ImportExportScreen
+import com.mytuin.gardenplanner.ui.settings.SettingsScreen
 import com.mytuin.gardenplanner.ui.soil.RecordSoilDialog
 import com.mytuin.gardenplanner.ui.soil.SoilEntryTab
 import com.mytuin.gardenplanner.ui.soil.SoilOverviewScreen
@@ -309,7 +312,7 @@ private fun ShellFab(
         onNavigateToPlanner = { navigateToTopLevel(navController, Destination.Planner.route) },
         onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
         onNavigateToSources = { navController.navigate(Routes.sources()) },
-        onNavigateToPreferences = { navController.navigate(Routes.GARDEN_PREFERENCES) },
+        onNavigateToPreferences = { navController.navigate(Routes.SETTINGS) },
         onNavigateToBackup = { navController.navigate(Routes.IMPORT_EXPORT) },
         onOpenSoilDialog = { onOpenSoilDialog(contextSpaceId, null, null) },
         onQuickLogSaved = onQuickLogSaved,
@@ -518,6 +521,10 @@ private fun GardenMapScreenRoute(
     navController: NavHostController,
     onContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit,
 ) {
+    val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
+    val createdSpaceIdState =
+        savedStateHandle?.getStateFlow<String?>(CREATED_SPACE_ID_KEY, null)?.collectAsStateWithLifecycle()
+    val createdSpaceId = createdSpaceIdState?.value
     GardenScreen(
         onNavigateToHistory = { navController.navigate(Routes.GARDEN_HISTORY) },
         onNavigateToCreateGarden = { navController.navigate(Routes.CREATE_GARDEN) },
@@ -537,8 +544,14 @@ private fun GardenMapScreenRoute(
         onNavigateToSpatialObjectDetail = { id -> navController.navigate(Routes.spatialObjectDetail(id)) },
         onNavigateToAreaDetail = { areaId -> navController.navigate(Routes.areaDetail(areaId)) },
         onSelectionContextChanged = onContextChanged,
+        createdSpaceIdToMove = createdSpaceId,
+        onCreatedSpaceIdHandled = {
+            savedStateHandle?.set(CREATED_SPACE_ID_KEY, null)
+        },
     )
 }
+
+private const val CREATED_SPACE_ID_KEY = "created_space_id"
 
 private fun NavGraphBuilder.addSecondaryRoutes(
     navController: NavHostController,
@@ -570,6 +583,23 @@ private fun NavGraphBuilder.addSecondaryRoutes(
             onOpenRecordSoil = { spaceId, tab -> onOpenSoilDialog(spaceId, tab, null) },
             onNavigateToSpaceDetail = { spaceId -> navController.navigate(Routes.growingSpaceDetail(spaceId)) },
             onSourceClick = { sourceId -> navController.navigate(Routes.sources(sourceId)) },
+        )
+    }
+    composable(Routes.SETTINGS) {
+        SettingsScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onNavigateToBackup = { navController.navigate(Routes.IMPORT_EXPORT) },
+            onNavigateToPlantImportExport = { navController.navigate(Routes.PLANT_IMPORT_EXPORT) },
+            onNavigateToGardenPreferences = { navController.navigate(Routes.GARDEN_PREFERENCES) },
+            onNavigateToHelp = { navController.navigate(Routes.HELP) },
+            onNavigateToSources = { navController.navigate(Routes.sources()) },
+        )
+    }
+    composable(Routes.HELP) {
+        HelpScreen(
+            onNavigateBack = { navController.popBackStack() },
+            onNavigateToBackup = { navController.navigate(Routes.IMPORT_EXPORT) },
+            onNavigateToSources = { navController.navigate(Routes.sources()) },
         )
     }
     composable(Routes.GARDEN_PREFERENCES) { GardenPreferencesScreen(onNavigateBack = { navController.popBackStack() }) }
@@ -635,7 +665,7 @@ private fun HomeScreenOrCustom(
             onNavigateToAddSpace = { navController.navigate(Routes.createGrowingSpace()) },
             onNavigateToAddPlant = { navController.navigate(Routes.createPlantInstance()) },
             onNavigateToPreferences = { navController.navigate(Routes.GARDEN_PREFERENCES) },
-            onNavigateToBackup = { navController.navigate(Routes.IMPORT_EXPORT) },
+            onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
             onNavigateToSoil = { navController.navigate(Routes.SOIL_OVERVIEW) },
             onNavigateToHistory = { navController.navigate(Routes.UNIFIED_HISTORY) },
             onNavigateToExperiments = { navController.navigate(Routes.EXPERIMENTS) },
@@ -817,6 +847,12 @@ private fun NavGraphBuilder.createGrowingSpaceRoute(navController: NavHostContro
     ) {
         CreateGrowingSpaceScreen(
             onNavigateBack = { navController.popBackStack() },
+            onSpaceCreated = { spaceId, autoPlaced ->
+                if (autoPlaced) {
+                    navController.previousBackStackEntry?.savedStateHandle?.set(CREATED_SPACE_ID_KEY, spaceId)
+                }
+                navController.popBackStack()
+            },
         )
     }
 }
@@ -1088,7 +1124,7 @@ private fun ToolsSection(
             Triple(R.string.add_option_new_plan, Icons.Filled.EditCalendar, onSelectNewPlan),
             Triple(R.string.experiments_screen_title, Icons.Filled.Science, onSelectExperiments),
             Triple(R.string.sources_screen_title, Icons.AutoMirrored.Filled.MenuBook, onSelectSources),
-            Triple(R.string.garden_detail_preferences_action, Icons.Filled.Settings, onSelectPreferences),
+            Triple(R.string.settings_screen_title, Icons.Filled.Settings, onSelectPreferences),
             Triple(R.string.garden_detail_backup_action, Icons.Filled.ImportExport, onSelectBackup),
         )
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -1294,6 +1330,12 @@ private fun NavGraphBuilder.plantEditorRoute(navController: NavHostController) {
             onPlantSaved = { savedPlant ->
                 navController.navigate(Routes.plantDetail(savedPlant.id)) {
                     popUpTo(Routes.PLANT_EDITOR_PATTERN) { inclusive = true }
+                }
+            },
+            onPlantDeleted = {
+                val poppedToPlants = navController.popBackStack(Destination.Plants.route, inclusive = false)
+                if (!poppedToPlants) {
+                    navController.popBackStack()
                 }
             },
         )

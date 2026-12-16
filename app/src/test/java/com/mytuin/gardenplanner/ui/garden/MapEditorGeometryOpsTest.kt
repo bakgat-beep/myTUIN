@@ -259,4 +259,132 @@ class MapEditorGeometryOpsTest {
         assertNotEquals(p0, p2)
         assertNotEquals(p1, p3)
     }
+
+    @Test
+    fun `centroidOf computes exact area-weighted centroid for rectangle and triangle`() {
+        val rectCenter = MapEditorGeometryOps.centroidOf(samplePolygon())!!
+        assertEquals(2.0, rectCenter.x, 1e-9)
+        assertEquals(2.0, rectCenter.y, 1e-9)
+
+        val triangle =
+            Geometry.Polygon(
+                listOf(
+                    Coordinate(0.0, 0.0),
+                    Coordinate(6.0, 0.0),
+                    Coordinate(0.0, 3.0),
+                    Coordinate(0.0, 0.0),
+                ),
+            )
+        val triCenter = MapEditorGeometryOps.centroidOf(triangle)!!
+        assertEquals(2.0, triCenter.x, 1e-9)
+        assertEquals(1.0, triCenter.y, 1e-9)
+    }
+
+    @Test
+    fun `centroidOf computes area-weighted centroid for asymmetric L-shape independent of winding`() {
+        val ccw =
+            listOf(
+                Coordinate(0.0, 0.0),
+                Coordinate(4.0, 0.0),
+                Coordinate(4.0, 1.0),
+                Coordinate(1.0, 1.0),
+                Coordinate(1.0, 4.0),
+                Coordinate(0.0, 4.0),
+                Coordinate(0.0, 0.0),
+            )
+        val cw = ccw.reversed()
+        val ccwCenter = MapEditorGeometryOps.centroidOf(Geometry.Polygon(ccw))!!
+        val cwCenter = MapEditorGeometryOps.centroidOf(Geometry.Polygon(cw))!!
+        val expected = 9.5 / 7.0
+
+        assertEquals(expected, ccwCenter.x, 1e-9)
+        assertEquals(expected, ccwCenter.y, 1e-9)
+        assertEquals(ccwCenter.x, cwCenter.x, 1e-9)
+        assertEquals(ccwCenter.y, cwCenter.y, 1e-9)
+    }
+
+    @Test
+    fun `centroidOf is unaffected by extra collinear vertices along one edge`() {
+        val subdividedSquare =
+            Geometry.Polygon(
+                listOf(
+                    Coordinate(0.0, 0.0),
+                    Coordinate(1.0, 0.0),
+                    Coordinate(2.0, 0.0),
+                    Coordinate(3.0, 0.0),
+                    Coordinate(4.0, 0.0),
+                    Coordinate(4.0, 4.0),
+                    Coordinate(0.0, 4.0),
+                    Coordinate(0.0, 0.0),
+                ),
+            )
+        val center = MapEditorGeometryOps.centroidOf(subdividedSquare)!!
+        assertEquals(2.0, center.x, 1e-9)
+        assertEquals(2.0, center.y, 1e-9)
+    }
+
+    @Test
+    fun `centroidOf handles very thin valid polygon and domain rejects degenerate inputs`() {
+        val thinTriangle =
+            Geometry.Polygon(
+                listOf(
+                    Coordinate(0.0, 0.0),
+                    Coordinate(4.0, 0.0),
+                    Coordinate(4.0, 0.01),
+                    Coordinate(0.0, 0.0),
+                ),
+            )
+        val center = MapEditorGeometryOps.centroidOf(thinTriangle)!!
+        assertEquals(8.0 / 3.0, center.x, 1e-9)
+        assertEquals(0.01 / 3.0, center.y, 1e-9)
+
+        val collinearRejected =
+            runCatching {
+                Geometry.Polygon(
+                    listOf(
+                        Coordinate(0.0, 0.0),
+                        Coordinate(2.0, 0.0),
+                        Coordinate(4.0, 0.0),
+                        Coordinate(0.0, 0.0),
+                    ),
+                )
+            }.exceptionOrNull()
+        assertTrue(collinearRejected is IllegalArgumentException)
+
+        val nonFiniteRejected =
+            runCatching { Coordinate(Double.NaN, 1.0) }.exceptionOrNull()
+        assertTrue(nonFiniteRejected is IllegalArgumentException)
+    }
+
+    @Test
+    fun `rotateByDegrees preserves polygon area centroid and ring closure`() {
+        val rect = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 1.0)
+        val originalArea = MapEditorGeometryOps.polygonAreaSquareMetres(rect.ring)
+        val originalCentroid = MapEditorGeometryOps.centroidOf(rect)!!
+
+        val rotated = MapEditorGeometryOps.rotateByDegrees(rect, 45.0) as Geometry.Polygon
+        assertEquals(rotated.ring.first(), rotated.ring.last())
+        assertEquals(originalArea, MapEditorGeometryOps.polygonAreaSquareMetres(rotated.ring), 1e-9)
+        val newCentroid = MapEditorGeometryOps.centroidOf(rotated)!!
+        assertEquals(originalCentroid.x, newCentroid.x, 1e-9)
+        assertEquals(originalCentroid.y, newCentroid.y, 1e-9)
+
+        val rotatedFull = MapEditorGeometryOps.rotateByDegrees(rect, 90.0) as Geometry.Polygon
+        val box = MapEditorGeometryOps.boundingBoxOf(rotatedFull)!!
+        assertEquals(1.0, box.width, 1e-9)
+        assertEquals(2.0, box.height, 1e-9)
+    }
+
+    @Test
+    fun `rotateByDegrees rotates linestring around centroid and leaves point unchanged`() {
+        val line = Geometry.LineString(listOf(Coordinate(0.0, 0.0), Coordinate(2.0, 0.0)))
+        val rotatedLine = MapEditorGeometryOps.rotateByDegrees(line, 90.0) as Geometry.LineString
+        assertEquals(1.0, rotatedLine.vertices[0].x, 1e-9)
+        assertEquals(-1.0, rotatedLine.vertices[0].y, 1e-9)
+        assertEquals(1.0, rotatedLine.vertices[1].x, 1e-9)
+        assertEquals(1.0, rotatedLine.vertices[1].y, 1e-9)
+
+        val point = Geometry.Point(Coordinate(3.0, 4.0))
+        assertEquals(point, MapEditorGeometryOps.rotateByDegrees(point, 45.0))
+    }
 }

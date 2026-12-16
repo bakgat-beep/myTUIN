@@ -15,6 +15,8 @@ interface GrowingSpaceHistoryRepository {
 
     suspend fun getHistoryForSpace(growingSpaceId: String): List<GrowingSpaceHistory>
 
+    suspend fun getHistoryForGarden(gardenId: String): List<GrowingSpaceHistory>
+
     /**
      * The state that was effective at [atMillis], or null if no history
      * row covers that instant. Answers DEC-041's question:

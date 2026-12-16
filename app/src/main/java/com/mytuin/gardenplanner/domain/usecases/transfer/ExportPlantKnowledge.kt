@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.domain.usecases.transfer
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.transfer.PlantCsvCodec
 import com.mytuin.gardenplanner.domain.transfer.PlantImportFormat
 import com.mytuin.gardenplanner.domain.transfer.PlantPack
@@ -20,13 +21,15 @@ enum class PlantExportScope {
 
 /**
  * Exports custom/imported plant knowledge (or the entire catalog) into either a
- * structured JSON plant knowledge pack or an RFC-4180 CSV spreadsheet.
+ * structured JSON plant knowledge pack (v2, including sources and relationships)
+ * or an RFC-4180 CSV spreadsheet.
  */
 class ExportPlantKnowledge
     @Inject
     constructor(
         private val plantRepository: PlantRepository,
         private val writeRepository: PlantKnowledgeWriteRepository,
+        private val sourceRepository: SourceRepository,
     ) {
         suspend operator fun invoke(
             scope: PlantExportScope,
@@ -41,6 +44,9 @@ class ExportPlantKnowledge
                         PlantExportScope.ALL_CATALOG -> allPlants
                     }
                 val entries = assembleEntries(selectedPlants)
+                val referencedSourceIds = collectReferencedSourceIds(entries)
+                val allSources = sourceRepository.observeAllSources().first()
+                val sources = allSources.filter { it.id in referencedSourceIds }
                 val pack =
                     PlantPack(
                         metadata =
@@ -51,6 +57,7 @@ class ExportPlantKnowledge
                                 origin = DataOrigin.USER_CREATED,
                             ),
                         entries = entries,
+                        sources = sources,
                     )
                 val text =
                     when (format) {
@@ -68,6 +75,9 @@ class ExportPlantKnowledge
             val numericByPlant = plantRepository.getAllNumericFacts().groupBy { it.plantId }
             val temporalByPlant = plantRepository.getAllTemporalFacts().groupBy { it.plantId }
             val notesByPlant = writeRepository.getAllNotes().groupBy { it.plantId }
+            val plantSourcesByPlant = writeRepository.getAllSources().groupBy { it.plantId }
+            val relationshipsByPlant = plantRepository.getAllRelationships().groupBy { it.plantId }
+            val problemRelationshipsByPlant = plantRepository.getAllProblemRelationships().groupBy { it.plantId }
 
             return plants.map { plant ->
                 val cultivars = cultivarsByPlant[plant.id].orEmpty()
@@ -81,7 +91,19 @@ class ExportPlantKnowledge
                     numericFacts = numericByPlant[plant.id].orEmpty(),
                     temporalFacts = temporalByPlant[plant.id].orEmpty(),
                     notes = notesByPlant[plant.id].orEmpty(),
+                    plantSources = plantSourcesByPlant[plant.id].orEmpty(),
+                    relationships = relationshipsByPlant[plant.id].orEmpty(),
+                    problemRelationships = problemRelationshipsByPlant[plant.id].orEmpty(),
                 )
             }
         }
+
+        private fun collectReferencedSourceIds(entries: List<PlantPackEntry>): Set<String> =
+            buildSet {
+                entries.forEach { entry ->
+                    entry.plantSources.forEach { add(it.sourceId) }
+                    entry.relationships.forEach { it.sourceId?.let(::add) }
+                    entry.problemRelationships.forEach { it.sourceId?.let(::add) }
+                }
+            }
     }

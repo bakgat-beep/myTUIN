@@ -24,4 +24,7 @@ interface PlantTemporalFactDao {
 
     @Query("SELECT * FROM plant_temporal_fact")
     suspend fun getAll(): List<PlantTemporalFactEntity>
+
+    @Query("SELECT * FROM plant_temporal_fact")
+    fun observeAll(): Flow<List<PlantTemporalFactEntity>>
 }

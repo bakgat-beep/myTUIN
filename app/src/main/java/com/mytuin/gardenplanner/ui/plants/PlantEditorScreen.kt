@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,10 +72,12 @@ fun PlantEditorScreen(
     onNavigateBack: () -> Unit,
     onPlantSaved: (Plant) -> Unit,
     modifier: Modifier = Modifier,
+    onPlantDeleted: () -> Unit = onNavigateBack,
     viewModel: PlantEditorViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     val attemptBack = {
         if (uiState.hasUnsavedChanges) {
@@ -95,6 +98,7 @@ fun PlantEditorScreen(
                 uiState = uiState,
                 onBackClick = attemptBack,
                 onSaveClick = { viewModel.save(onPlantSaved) },
+                onDeleteClick = { showDeleteDialog = true },
             )
         },
     ) { innerPadding ->
@@ -112,13 +116,43 @@ fun PlantEditorScreen(
         }
     }
 
+    PlantEditorDialogs(
+        uiState = uiState,
+        showDiscardDialog = showDiscardDialog,
+        showDeleteDialog = showDeleteDialog,
+        onConfirmDiscard = {
+            showDiscardDialog = false
+            onNavigateBack()
+        },
+        onDismissDiscard = { showDiscardDialog = false },
+        onConfirmDelete = {
+            showDeleteDialog = false
+            viewModel.delete(onPlantDeleted)
+        },
+        onDismissDelete = { showDeleteDialog = false },
+    )
+}
+
+@Composable
+private fun PlantEditorDialogs(
+    uiState: PlantEditorUiState,
+    showDiscardDialog: Boolean,
+    showDeleteDialog: Boolean,
+    onConfirmDiscard: () -> Unit,
+    onDismissDiscard: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    onDismissDelete: () -> Unit,
+) {
     if (showDiscardDialog) {
-        PlantEditorDiscardDialog(
-            onConfirm = {
-                showDiscardDialog = false
-                onNavigateBack()
-            },
-            onDismiss = { showDiscardDialog = false },
+        PlantEditorDiscardDialog(onConfirm = onConfirmDiscard, onDismiss = onDismissDiscard)
+    }
+    if (showDeleteDialog) {
+        DeletePlantConfirmationDialog(
+            plantName = uiState.canonicalName.ifBlank { stringResource(R.string.plant_detail_title) },
+            activeInstanceCount = uiState.activeInstanceCount,
+            onConfirm = onConfirmDelete,
+            onDismiss = onDismissDelete,
+            confirmTag = "plant_editor_delete_confirm_button",
         )
     }
 }
@@ -129,12 +163,14 @@ private fun PlantEditorTopBar(
     uiState: PlantEditorUiState,
     onBackClick: () -> Unit,
     onSaveClick: () -> Unit,
+    onDeleteClick: () -> Unit,
 ) {
     val titleRes =
         when {
             uiState.isBuiltInCopy && uiState.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY ->
                 R.string.plant_editor_personalize_title
-            uiState.isBuiltInCopy -> R.string.plant_editor_copy_title
+            uiState.isBuiltInCopy && uiState.builtInSaveMode == BuiltInSaveMode.CLONE_AS_CUSTOM ->
+                R.string.plant_editor_copy_title
             uiState.isEditingExisting -> R.string.plant_editor_edit_title
             else -> R.string.plant_editor_create_title
         }
@@ -146,9 +182,22 @@ private fun PlantEditorTopBar(
             }
         },
         actions = {
+            if (uiState.isEditingExisting) {
+                IconButton(
+                    onClick = onDeleteClick,
+                    enabled = !uiState.isSaving && !uiState.isDeleting && !uiState.isLoading,
+                    modifier = Modifier.testTag("plant_editor_delete_button"),
+                ) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = stringResource(R.string.plant_delete_action),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
             TextButton(
                 onClick = onSaveClick,
-                enabled = !uiState.isSaving && !uiState.isLoading,
+                enabled = !uiState.isSaving && !uiState.isDeleting && !uiState.isLoading,
                 modifier = Modifier.testTag("plant_editor_save_top_button"),
             ) {
                 Text(stringResource(R.string.form_action_save))

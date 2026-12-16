@@ -34,11 +34,16 @@ internal object SoilProfileInference {
     private const val FAHRENHEIT_OFFSET = 32.0
     private const val FAHRENHEIT_SCALE = 5.0 / 9.0
     private const val PH_CONFLICT_DELTA = 1.0
+    private const val PH_CONFLICT_WINDOW_DAYS = 30L
     private const val DRY_MOISTURE_THRESHOLD = 25.0
     private const val WET_MOISTURE_THRESHOLD = 80.0
     private const val CONFLICT_WINDOW_DAYS = 90L
+    private const val PHRASE_LOOKBEHIND_CHARS = 20
+    private const val PHRASE_LOOKAHEAD_CHARS = 10
 
     private val LIGHT_OBSERVATION_TYPES = setOf(ObservationType.ENVIRONMENT, ObservationType.WEATHER, ObservationType.GENERAL)
+    private val NEGATION_PREFIXES = listOf("no ", "not ", "without ", "free of ", "free ", "non-", "non ")
+    private val DEFICIT_PREFIXES = listOf("needs ", "need ", "add ", "apply ", "lacks ", "lack ", "low ", "missing ")
 
     fun daysSinceLocalDate(
         date: LocalDate,
@@ -132,17 +137,19 @@ internal object SoilProfileInference {
         fertility: AssessedValue<FertilityRequirement>,
         nowMillis: Long,
         zoneId: ZoneId = ZoneOffset.UTC,
+        activities: List<com.mytuin.gardenplanner.domain.model.garden.Activity> = emptyList(),
     ): List<String> {
         val conflicts = mutableListOf<String>()
-        detectPhConflict(measurements, nowMillis, zoneId)?.let(conflicts::add)
+        detectPhConflict(measurements, activities, nowMillis, zoneId)?.let(conflicts::add)
         detectLightConflict(observations, lightCondition)?.let(conflicts::add)
-        detectMoistureConflict(measurements, nowMillis, zoneId)?.let(conflicts::add)
+        detectMoistureConflict(measurements, activities, nowMillis, zoneId)?.let(conflicts::add)
         detectFertilityConflict(observations, fertility)?.let(conflicts::add)
         return conflicts
     }
 
     private fun detectPhConflict(
         measurements: List<Measurement>,
+        activities: List<com.mytuin.gardenplanner.domain.model.garden.Activity>,
         nowMillis: Long,
         zoneId: ZoneId,
     ): String? {
@@ -150,9 +157,22 @@ internal object SoilProfileInference {
             measurements
                 .filter {
                     it.property == MeasurementProperty.PH &&
-                        daysSinceLocalDate(it.measuredAt.date, nowMillis, zoneId) <= CONFLICT_WINDOW_DAYS
-                }.sortedByDescending { it.measuredAt.date.toEpochDay() }
+                        daysSinceLocalDate(it.measuredAt.date, nowMillis, zoneId) <= PH_CONFLICT_WINDOW_DAYS
+                }.sortedBy { it.measuredAt.date.toEpochDay() }
         if (recentPh.size < 2) return null
+        val earliestDate = recentPh.first().measuredAt.date
+        val latestDate = recentPh.last().measuredAt.date
+        val amendedBetween =
+            activities.any { act ->
+                val actDate = Instant.ofEpochMilli(act.occurredAt).atZone(zoneId).toLocalDate()
+                (
+                    act.activityType == com.mytuin.gardenplanner.domain.vocabulary.ActivityType.SOIL_WORK ||
+                        act.activityType == com.mytuin.gardenplanner.domain.vocabulary.ActivityType.FEEDING
+                ) &&
+                    !actDate.isBefore(earliestDate) &&
+                    !actDate.isAfter(latestDate)
+            }
+        if (amendedBetween) return null
         val minVal = recentPh.minOf { it.value }
         val maxVal = recentPh.maxOf { it.value }
         return if (maxVal - minVal >= PH_CONFLICT_DELTA) {
@@ -182,17 +202,29 @@ internal object SoilProfileInference {
 
     private fun detectMoistureConflict(
         measurements: List<Measurement>,
+        activities: List<com.mytuin.gardenplanner.domain.model.garden.Activity>,
         nowMillis: Long,
         zoneId: ZoneId,
     ): String? {
         val recentMoisture =
-            measurements.filter {
-                it.property == MeasurementProperty.MOISTURE &&
-                    daysSinceLocalDate(it.measuredAt.date, nowMillis, zoneId) <= CONFLICT_WINDOW_DAYS
+            measurements
+                .filter {
+                    it.property == MeasurementProperty.MOISTURE &&
+                        daysSinceLocalDate(it.measuredAt.date, nowMillis, zoneId) <= CONFLICT_WINDOW_DAYS
+                }.sortedBy { it.measuredAt.date.toEpochDay() }
+        val dry = recentMoisture.firstOrNull { it.value < DRY_MOISTURE_THRESHOLD }
+        val wet = recentMoisture.lastOrNull { it.value > WET_MOISTURE_THRESHOLD }
+        if (dry == null || wet == null) return null
+        val start = minOf(dry.measuredAt.date, wet.measuredAt.date)
+        val end = maxOf(dry.measuredAt.date, wet.measuredAt.date)
+        val wateredBetween =
+            activities.any { act ->
+                val actDate = Instant.ofEpochMilli(act.occurredAt).atZone(zoneId).toLocalDate()
+                act.activityType == com.mytuin.gardenplanner.domain.vocabulary.ActivityType.WATERING &&
+                    !actDate.isBefore(start) &&
+                    !actDate.isAfter(end)
             }
-        val hasDry = recentMoisture.any { it.value < DRY_MOISTURE_THRESHOLD }
-        val hasWet = recentMoisture.any { it.value > WET_MOISTURE_THRESHOLD }
-        return if (hasDry && hasWet) {
+        return if (!wateredBetween) {
             "Moisture measurements swing between very dry and saturated."
         } else {
             null
@@ -219,20 +251,50 @@ internal object SoilProfileInference {
         }
     }
 
+    fun matchesAffirmativePhrase(
+        text: String,
+        phrase: String,
+        rejectDeficit: Boolean = false,
+    ): Boolean {
+        val pattern = Regex("(?<![a-z0-9])${Regex.escape(phrase)}(?![a-z0-9])")
+        return pattern.findAll(text).any { match ->
+            val before = text.substring(0, match.range.first).trimEnd().takeLast(PHRASE_LOOKBEHIND_CHARS)
+            val after = text.substring((match.range.last + 1).coerceAtMost(text.length)).take(PHRASE_LOOKAHEAD_CHARS)
+            val negatedBefore = NEGATION_PREFIXES.any { prefix -> before.endsWith(prefix.trimEnd()) }
+            val negatedAfter = after.startsWith("-free") || after.startsWith(" free")
+            val deficitBefore = rejectDeficit && DEFICIT_PREFIXES.any { prefix -> before.endsWith(prefix.trimEnd()) }
+            !negatedBefore && !negatedAfter && !deficitBefore
+        }
+    }
+
     private fun inferLightFromText(text: String): LightRequirement? =
         when {
-            "full sun" in text || "all day sun" in text || "sunny" in text -> LightRequirement.FULL_SUN
-            "partial shade" in text || "part shade" in text || "filtered sun" in text -> LightRequirement.PARTIAL_SHADE
-            "full shade" in text || "heavy shade" in text || "deep shade" in text -> LightRequirement.FULL_SHADE
-            "shade" in text -> LightRequirement.PARTIAL_SHADE
+            matchesAffirmativePhrase(text, "full sun") ||
+                matchesAffirmativePhrase(text, "all day sun") ||
+                matchesAffirmativePhrase(text, "sunny") -> LightRequirement.FULL_SUN
+            matchesAffirmativePhrase(text, "partial shade") ||
+                matchesAffirmativePhrase(text, "part shade") ||
+                matchesAffirmativePhrase(text, "filtered sun") -> LightRequirement.PARTIAL_SHADE
+            matchesAffirmativePhrase(text, "full shade") ||
+                matchesAffirmativePhrase(text, "heavy shade") ||
+                matchesAffirmativePhrase(text, "deep shade") -> LightRequirement.FULL_SHADE
+            matchesAffirmativePhrase(text, "shade") -> LightRequirement.PARTIAL_SHADE
             else -> null
         }
 
     private fun inferDrainageFromText(text: String): SoilDrainage? =
         when {
-            "standing water" in text || "water pools" in text || "waterlogged" in text || "boggy" in text -> SoilDrainage.VERY_SLOW
-            "soggy" in text || "slow drain" in text || "holds water" in text -> SoilDrainage.SLOW
-            "fast drain" in text || "drains fast" in text || "well drained" in text || "well-drained" in text -> SoilDrainage.FAST
+            matchesAffirmativePhrase(text, "standing water") ||
+                matchesAffirmativePhrase(text, "water pools") ||
+                matchesAffirmativePhrase(text, "waterlogged") ||
+                matchesAffirmativePhrase(text, "boggy") -> SoilDrainage.VERY_SLOW
+            matchesAffirmativePhrase(text, "soggy") ||
+                matchesAffirmativePhrase(text, "slow drain") ||
+                matchesAffirmativePhrase(text, "holds water") -> SoilDrainage.SLOW
+            matchesAffirmativePhrase(text, "fast drain") ||
+                matchesAffirmativePhrase(text, "drains fast") ||
+                matchesAffirmativePhrase(text, "well drained") ||
+                matchesAffirmativePhrase(text, "well-drained") -> SoilDrainage.FAST
             else -> null
         }
 
@@ -252,16 +314,24 @@ internal object SoilProfileInference {
             "silt loam" in text -> SoilTexture.SILT_LOAM
             "loam" in text -> SoilTexture.LOAM
             "clay" in text -> SoilTexture.CLAY
-            "sandy" in text || "sand" in text -> SoilTexture.SAND
+            "sandy" in text || matchesAffirmativePhrase(text, "sand") -> SoilTexture.SAND
             "silt" in text -> SoilTexture.SILT
             else -> null
         }
 
     private fun inferFertilityFromText(text: String): FertilityRequirement? =
         when {
-            "compost" in text || "manure" in text || "humus" in text || "rich soil" in text || "fertile" in text ->
+            matchesAffirmativePhrase(text, "compost", rejectDeficit = true) ||
+                matchesAffirmativePhrase(text, "manure", rejectDeficit = true) ||
+                matchesAffirmativePhrase(text, "humus", rejectDeficit = true) ||
+                matchesAffirmativePhrase(text, "rich soil", rejectDeficit = true) ||
+                matchesAffirmativePhrase(text, "fertile", rejectDeficit = true) ->
                 FertilityRequirement.HIGH
-            "depleted" in text || "poor soil" in text || "exhausted" in text || "nutrient poor" in text ->
+            matchesAffirmativePhrase(text, "depleted") ||
+                matchesAffirmativePhrase(text, "poor soil") ||
+                matchesAffirmativePhrase(text, "exhausted") ||
+                matchesAffirmativePhrase(text, "nutrient poor") ||
+                Regex("(?<![a-z])(needs?|add|apply|lacks?)\\s+(compost|manure)").containsMatchIn(text) ->
                 FertilityRequirement.LOW
             else -> null
         }

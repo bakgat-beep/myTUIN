@@ -18,6 +18,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GardenRepository
@@ -111,14 +112,15 @@ class PlantInstanceDetailViewModel
                             return@collect
                         }
                         val plant = runCatching { plantRepository.getPlant(instance.plantId) }.getOrNull()
-                        val cultivars =
+                        val allCultivarsForPlant =
                             runCatching {
                                 plantRepository
                                     .observeCultivarsForPlant(instance.plantId)
                                     .firstOrNull()
                                     .orEmpty()
                             }.getOrElse { emptyList() }
-                        val cultivar = cultivars.firstOrNull { it.id == instance.cultivarId }
+                        val cultivars = allCultivarsForPlant.filter { it.isCatalogVisible() }
+                        val cultivar = allCultivarsForPlant.firstOrNull { it.id == instance.cultivarId }
                         val spaces =
                             runCatching {
                                 observeGrowingSpacesInGarden(instance.gardenId).firstOrNull().orEmpty()

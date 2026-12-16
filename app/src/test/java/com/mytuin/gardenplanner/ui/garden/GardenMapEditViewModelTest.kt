@@ -24,6 +24,7 @@ import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.UndoGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UndoSpatialObjectGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceFields
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGrowingSpaceGeometry
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateSpatialObjectGeometry
 import com.mytuin.gardenplanner.domain.usecases.plant.ArchivePlantInstance
@@ -109,6 +110,9 @@ class GardenMapEditViewModelTest {
                 updateArea = UpdateArea(areaRepo, clock),
                 archiveArea = ArchiveArea(areaRepo, clock),
                 restoreArea = RestoreArea(areaRepo, clock),
+                growingSpaceRepository = gsRepo,
+                updateGrowingSpaceFields = UpdateGrowingSpaceFields(gsRepo, clock),
+                areaRepository = areaRepo,
             )
         return Triple(vm, gsRepo, soRepo)
     }
@@ -306,6 +310,71 @@ class GardenMapEditViewModelTest {
             assertEquals("gs_2", updated.growingSpaceId)
             assertEquals(movedGeom, updated.geometry)
             assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `saveGeometry clears growingSpaceId when moving plant outside all growing spaces`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0))
+            val instance =
+                samplePlantInstance(
+                    id = "pi_1",
+                    growingSpaceId = "gs_1",
+                    geometry = Geometry.Point(Coordinate(1.0, 1.0)),
+                )
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val movedOutside = Geometry.Point(Coordinate(12.0, 15.0))
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind = MapShapeKind.Plant("Tomato", isPlanned = false, growingSpaceId = "gs_1"),
+                    geometry = instance.geometry!!,
+                )
+            vm.saveGeometry(shape, movedOutside, growingSpaces = listOf(bed1))
+            testScheduler.advanceUntilIdle()
+
+            val updated = piRepo.snapshot().first()
+            assertNull(updated.growingSpaceId)
+            assertEquals(movedOutside, updated.geometry)
+            assertNull(vm.uiState.value.pendingPlantSpaceChoice)
+        }
+
+    @Test
+    fun `saveGeometry keeps growingSpaceId null when moving unlinked plant outside spaces and retains id inside same space`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0))
+            val unlinked = samplePlantInstance(id = "pi_free", growingSpaceId = null, geometry = Geometry.Point(Coordinate(10.0, 10.0)))
+            val linked = samplePlantInstance(id = "pi_in", growingSpaceId = "gs_1", geometry = Geometry.Point(Coordinate(0.5, 0.5)))
+            piRepo.insert(unlinked)
+            piRepo.insert(linked)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val freeMoved = Geometry.Point(Coordinate(20.0, 20.0))
+            vm.saveGeometry(
+                MapShape("pi_free", MapShapeKind.Plant("Rosemary", isPlanned = false, growingSpaceId = null), unlinked.geometry!!),
+                freeMoved,
+                growingSpaces = listOf(bed1),
+            )
+            testScheduler.advanceUntilIdle()
+
+            val linkedMoved = Geometry.Point(Coordinate(1.5, 1.5))
+            vm.saveGeometry(
+                MapShape("pi_in", MapShapeKind.Plant("Basil", isPlanned = false, growingSpaceId = "gs_1"), linked.geometry!!),
+                linkedMoved,
+                growingSpaces = listOf(bed1),
+            )
+            testScheduler.advanceUntilIdle()
+
+            val savedFree = piRepo.snapshot().first { it.id == "pi_free" }
+            val savedLinked = piRepo.snapshot().first { it.id == "pi_in" }
+            assertNull(savedFree.growingSpaceId)
+            assertEquals(freeMoved, savedFree.geometry)
+            assertEquals("gs_1", savedLinked.growingSpaceId)
+            assertEquals(linkedMoved, savedLinked.geometry)
         }
 
     @Test
@@ -774,6 +843,7 @@ class GardenMapEditViewModelTest {
                         newGeometry: Geometry?,
                         effectiveAt: Long,
                         reason: String?,
+                        preserveDimensions: Boolean,
                     ): Unit = throw exceptionToThrow
                 }
             val clock = FakeClock()
@@ -807,6 +877,9 @@ class GardenMapEditViewModelTest {
                     updateArea = UpdateArea(areaRepo, clock),
                     archiveArea = ArchiveArea(areaRepo, clock),
                     restoreArea = RestoreArea(areaRepo, clock),
+                    growingSpaceRepository = throwingSpaceRepo,
+                    updateGrowingSpaceFields = UpdateGrowingSpaceFields(throwingSpaceRepo, clock),
+                    areaRepository = areaRepo,
                 )
 
             val newGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0)
@@ -821,5 +894,154 @@ class GardenMapEditViewModelTest {
             testScheduler.advanceUntilIdle()
             assertTrue(vm.uiState.value.error)
             assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `saveGeometry on plant preserves spatialObjectId during move and overlap disambiguation`() =
+        runTest {
+            val piRepo = FakePlantInstanceRepository()
+            val bed1 = sampleSpace(id = "gs_1", name = "Bed 1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 4.0))
+            val bed2 = sampleSpace(id = "gs_2", name = "Bed 2", geometry = MapEditorGeometryOps.rectangle(2.0, 0.0, 6.0, 4.0))
+            val initialGeom = Geometry.Point(Coordinate(10.0, 10.0))
+            val instance =
+                samplePlantInstance(id = "pi_trellis", growingSpaceId = null, geometry = initialGeom)
+                    .copy(spatialObjectId = "so_trellis")
+            piRepo.insert(instance)
+            val (vm, _, _) = newViewModel(piRepo = piRepo)
+
+            val overlapGeom = Geometry.Point(Coordinate(3.0, 2.0))
+            val shape =
+                MapShape(
+                    id = instance.id,
+                    kind =
+                        MapShapeKind.Plant(
+                            plantName = "Tomato",
+                            isPlanned = false,
+                            growingSpaceId = null,
+                            spatialObjectId = "so_trellis",
+                        ),
+                    geometry = initialGeom,
+                )
+            vm.saveGeometry(shape, overlapGeom, growingSpaces = listOf(bed1, bed2))
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "so_trellis",
+                vm.uiState.value.pendingPlantSpaceChoice
+                    ?.spatialObjectId,
+            )
+
+            vm.confirmPlantMoveSpace("gs_2")
+            testScheduler.advanceUntilIdle()
+            val moved = piRepo.snapshot().single()
+            assertEquals("gs_2", moved.growingSpaceId)
+            assertEquals("so_trellis", moved.spatialObjectId)
+        }
+
+    @Test
+    fun `createSpaceOnMap persists explicit width times length as areaSquareMetres`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val (vm, gsRepo, _) = newViewModel(gardenRepo = gardenRepo)
+            val geom = MapEditorGeometryOps.rectangle(0.0, 0.0, 1.0, 1.0)
+
+            vm.createSpaceOnMap(
+                gardenId = "g_1",
+                name = "Long Bed",
+                spaceType = GrowingSpaceType.RAISED_BED,
+                geometry = geom,
+                widthMetres = 2.5,
+                lengthMetres = 4.0,
+            )
+            testScheduler.advanceUntilIdle()
+
+            val created = gsRepo.snapshot().single()
+            assertEquals(10.0, created.areaSquareMetres ?: 0.0, 1e-9)
+        }
+
+    @Test
+    fun `autoPlaceUnplacedSpaces uses circlePolygon for diameter-only spaces and ignores area shapes`() =
+        runTest {
+            val area = sampleArea(id = "area_zone", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 20.0, 20.0))
+            val roundPot =
+                sampleSpace(id = "gs_pot", name = "Barrel", geometry = null)
+                    .copy(diameterMetres = 1.2)
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(roundPot)
+
+            vm.autoPlaceUnplacedSpaces(
+                unplacedSpaces = listOf(roundPot),
+                existingShapes = listOf(shapeFromArea(area)),
+            )
+            testScheduler.advanceUntilIdle()
+
+            val placedGeom = gsRepo.snapshot().single().geometry as Geometry.Polygon
+            assertTrue(placedGeom.ring.size > 5)
+            val box = MapEditorGeometryOps.boundingBoxOf(placedGeom)!!
+            // Area shape should be ignored, so the pot starts near origin inside the area
+            assertEquals(0.0, box.minX, 0.05)
+            assertEquals(0.0, box.minY, 0.05)
+            assertEquals(1.2, box.width, 0.05)
+            assertEquals(1.2, box.height, 0.05)
+        }
+
+    @Test
+    fun `createSpaceOnMap sets pendingEnterMoveSpaceId and consumePendingMoveMode clears it`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val (vm, gsRepo, _) = newViewModel(gardenRepo = gardenRepo)
+            val geom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 1.0)
+
+            vm.createSpaceOnMap(
+                gardenId = "g_1",
+                name = "New Bed",
+                spaceType = GrowingSpaceType.RAISED_BED,
+                geometry = geom,
+                widthMetres = 2.0,
+                lengthMetres = 1.0,
+            )
+            testScheduler.advanceUntilIdle()
+
+            val createdId = gsRepo.snapshot().single().id
+            assertEquals(createdId, vm.uiState.value.selectedShapeId)
+            assertEquals(createdId, vm.uiState.value.pendingEnterMoveSpaceId)
+
+            vm.consumePendingMoveMode()
+            assertNull(vm.uiState.value.pendingEnterMoveSpaceId)
+        }
+
+    @Test
+    fun `focusCreatedSpaceInMoveMode selects space and marks pending Move mode`() =
+        runTest {
+            val (vm, _, _) = newViewModel()
+            vm.focusCreatedSpaceInMoveMode("gs_created_99")
+            assertEquals("gs_created_99", vm.uiState.value.selectedShapeId)
+            assertEquals("gs_created_99", vm.uiState.value.pendingEnterMoveSpaceId)
+        }
+
+    @Test
+    fun `saveGeometry with preserveDimensions true preserves stored dimensions when rotating bed`() =
+        runTest {
+            val rect = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 1.0)
+            val space =
+                sampleSpace(id = "gs_rot", name = "Rot Bed", geometry = rect).copy(
+                    widthMetres = 2.0,
+                    lengthMetres = 1.0,
+                    heightMetres = 0.5,
+                    areaSquareMetres = 2.0,
+                    volumeCubicMetres = 1.0,
+                )
+            val (vm, gsRepo, _) = newViewModel()
+            gsRepo.insert(space)
+
+            val rotated = MapEditorGeometryOps.rotateByDegrees(rect, 45.0)
+            vm.saveGeometry(shapeFromGrowingSpace(space), rotated, preserveDimensions = true)
+            testScheduler.advanceUntilIdle()
+
+            val updated = gsRepo.snapshot().single()
+            assertEquals(rotated, updated.geometry)
+            assertEquals(2.0, updated.widthMetres ?: 0.0, 1e-9)
+            assertEquals(1.0, updated.lengthMetres ?: 0.0, 1e-9)
+            assertEquals(2.0, updated.areaSquareMetres ?: 0.0, 1e-9)
+            assertEquals(1.0, updated.volumeCubicMetres ?: 0.0, 1e-9)
         }
 }

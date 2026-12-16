@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -83,7 +82,7 @@ fun HomeScreen(
     onNavigateToAddSpace: () -> Unit = {},
     onNavigateToAddPlant: () -> Unit = {},
     onNavigateToPreferences: () -> Unit = {},
-    onNavigateToBackup: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = onNavigateToPreferences,
     onNavigateToSoil: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToExperiments: () -> Unit = {},
@@ -102,7 +101,7 @@ fun HomeScreen(
         onNavigateToAddSpace = onNavigateToAddSpace,
         onNavigateToAddPlant = onNavigateToAddPlant,
         onNavigateToPreferences = onNavigateToPreferences,
-        onNavigateToBackup = onNavigateToBackup,
+        onNavigateToSettings = onNavigateToSettings,
         onNavigateToSoil = onNavigateToSoil,
         onNavigateToHistory = onNavigateToHistory,
         onNavigateToExperiments = onNavigateToExperiments,
@@ -127,7 +126,7 @@ fun HomeContent(
     onNavigateToAddSpace: () -> Unit = {},
     onNavigateToAddPlant: () -> Unit = {},
     onNavigateToPreferences: () -> Unit = {},
-    onNavigateToBackup: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = onNavigateToPreferences,
     onNavigateToSoil: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToExperiments: () -> Unit = {},
@@ -143,14 +142,31 @@ fun HomeContent(
                 CircularProgressIndicator()
             }
         HomeUiState.NoGarden ->
-            EmptyState(
-                title = stringResource(R.string.home_no_garden_title),
-                description = stringResource(R.string.home_no_garden_description),
-                icon = Icons.Filled.Yard,
-                actionLabel = stringResource(R.string.home_no_garden_action),
-                onAction = onNavigateToCreateGarden,
-                modifier = modifier,
-            )
+            Box(modifier = modifier.fillMaxSize()) {
+                EmptyState(
+                    title = stringResource(R.string.home_no_garden_title),
+                    description = stringResource(R.string.home_no_garden_description),
+                    icon = Icons.Filled.Yard,
+                    actionLabel = stringResource(R.string.home_no_garden_action),
+                    onAction = onNavigateToCreateGarden,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                IconButton(
+                    onClick = onNavigateToSettings,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(Spacing.m)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("home_empty_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = stringResource(R.string.settings_open_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         is HomeUiState.Ready ->
             HomeDashboard(
                 state = uiState,
@@ -161,8 +177,7 @@ fun HomeContent(
                 onNavigateToInbox = onNavigateToInbox,
                 onNavigateToAddSpace = onNavigateToAddSpace,
                 onNavigateToAddPlant = onNavigateToAddPlant,
-                onNavigateToPreferences = onNavigateToPreferences,
-                onNavigateToBackup = onNavigateToBackup,
+                onNavigateToSettings = onNavigateToSettings,
                 onNavigateToSoil = onNavigateToSoil,
                 onNavigateToHistory = onNavigateToHistory,
                 onNavigateToExperiments = onNavigateToExperiments,
@@ -191,8 +206,7 @@ private fun HomeDashboard(
     onNavigateToInbox: () -> Unit,
     onNavigateToAddSpace: () -> Unit,
     onNavigateToAddPlant: () -> Unit,
-    onNavigateToPreferences: () -> Unit,
-    onNavigateToBackup: () -> Unit,
+    onNavigateToSettings: () -> Unit,
     onNavigateToSoil: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToExperiments: () -> Unit,
@@ -208,7 +222,7 @@ private fun HomeDashboard(
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
         item {
-            GardenSummaryCard(state, onGardenClick, onSelectGarden, onNavigateToCreateGarden)
+            GardenSummaryCard(state, onGardenClick, onSelectGarden, onNavigateToCreateGarden, onNavigateToSettings)
         }
         item {
             QuickToolsRow(
@@ -217,8 +231,7 @@ private fun HomeDashboard(
                 onNavigateToHistory = onNavigateToHistory,
                 onNavigateToExperiments = onNavigateToExperiments,
                 onNavigateToSources = onNavigateToSources,
-                onNavigateToPreferences = onNavigateToPreferences,
-                onNavigateToBackup = onNavigateToBackup,
+                onNavigateToSettings = onNavigateToSettings,
             )
         }
         if (state.showSetupChecklist && state.setupSteps.isNotEmpty()) {
@@ -274,6 +287,7 @@ private fun GardenSummaryCard(
     onClick: () -> Unit,
     onSelectGarden: (String) -> Unit,
     onCreateNewGarden: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val garden = state.garden
     Card(
@@ -288,6 +302,7 @@ private fun GardenSummaryCard(
                 allGardens = state.allGardens,
                 onSelectGarden = onSelectGarden,
                 onCreateNewGarden = onCreateNewGarden,
+                onOpenSettings = onOpenSettings,
             )
             if (!garden.description.isNullOrBlank()) {
                 Text(
@@ -322,6 +337,7 @@ private fun GardenSummaryHeader(
     allGardens: List<com.mytuin.gardenplanner.domain.model.garden.Garden>,
     onSelectGarden: (String) -> Unit,
     onCreateNewGarden: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     Row(
@@ -335,34 +351,49 @@ private fun GardenSummaryHeader(
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.weight(1f),
         )
-        Box {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("home_garden_switcher_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = stringResource(R.string.home_switch_garden_cd),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                GardenSwitcherMenu(
+                    expanded = menuExpanded,
+                    currentGardenId = garden.id,
+                    gardens = allGardens,
+                    onDismiss = { menuExpanded = false },
+                    onSelectGarden = { id ->
+                        menuExpanded = false
+                        onSelectGarden(id)
+                    },
+                    onCreateNewGarden = {
+                        menuExpanded = false
+                        onCreateNewGarden()
+                    },
+                )
+            }
             IconButton(
-                onClick = { menuExpanded = true },
+                onClick = onOpenSettings,
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("home_garden_switcher_button"),
+                        .testTag("home_settings_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.SwapHoriz,
-                    contentDescription = stringResource(R.string.home_switch_garden_cd),
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.settings_open_cd),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
-            GardenSwitcherMenu(
-                expanded = menuExpanded,
-                currentGardenId = garden.id,
-                gardens = allGardens,
-                onDismiss = { menuExpanded = false },
-                onSelectGarden = { id ->
-                    menuExpanded = false
-                    onSelectGarden(id)
-                },
-                onCreateNewGarden = {
-                    menuExpanded = false
-                    onCreateNewGarden()
-                },
-            )
         }
     }
 }
@@ -410,8 +441,7 @@ private fun QuickToolsRow(
     onNavigateToHistory: () -> Unit,
     onNavigateToExperiments: () -> Unit,
     onNavigateToSources: () -> Unit,
-    onNavigateToPreferences: () -> Unit,
-    onNavigateToBackup: () -> Unit,
+    onNavigateToSettings: () -> Unit,
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -423,8 +453,7 @@ private fun QuickToolsRow(
         PaperQuickToolChip(R.string.unified_history_action_short, Icons.Filled.History, "home_history_shortcut", onNavigateToHistory)
         PaperQuickToolChip(R.string.experiments_action_short, Icons.Filled.Science, "home_experiments_shortcut", onNavigateToExperiments)
         PaperQuickToolChip(R.string.home_tool_sources, Icons.AutoMirrored.Filled.MenuBook, "home_sources_shortcut", onNavigateToSources)
-        PaperQuickToolChip(R.string.preferences_screen_title, Icons.Filled.Settings, "home_preferences_shortcut", onNavigateToPreferences)
-        PaperQuickToolChip(R.string.import_export_title, Icons.Filled.ImportExport, "home_backup_shortcut", onNavigateToBackup)
+        PaperQuickToolChip(R.string.settings_screen_title, Icons.Filled.Settings, "home_settings_shortcut", onNavigateToSettings)
     }
 }
 

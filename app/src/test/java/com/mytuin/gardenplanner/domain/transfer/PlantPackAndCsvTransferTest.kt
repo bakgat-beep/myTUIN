@@ -23,6 +23,9 @@ import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -105,13 +108,23 @@ class PlantPackAndCsvTransferTest {
                     initialNotes = listOf(PlantNote("plant_custom_borage", PlantNoteKind.OTHER_MAINTENANCE, "Attracts pollinators")),
                 )
             val sourceWriteRepo = FakePlantKnowledgeWriteRepository(sourcePlantRepo, initialOverrides = listOf(override))
-            val exporter = ExportPlantKnowledge(sourcePlantRepo, sourceWriteRepo)
+            val exporter = ExportPlantKnowledge(sourcePlantRepo, sourceWriteRepo, FakeSourceRepository())
 
             val (_, json) = exporter(PlantExportScope.CUSTOM_ONLY, PlantImportFormat.JSON_PACK).getOrThrow()
 
             val targetPlantRepo = FakePlantRepository()
             val targetWriteRepo = FakePlantKnowledgeWriteRepository(targetPlantRepo)
-            val importer = ImportPlantKnowledge(targetPlantRepo, targetWriteRepo, FakeIdGenerator(), FakeClock(5_000L), txRunner)
+            val importer =
+                ImportPlantKnowledge(
+                    targetPlantRepo,
+                    targetWriteRepo,
+                    FakeIdGenerator(),
+                    FakeClock(5_000L),
+                    txRunner,
+                    FakeRotationGroupRepository(),
+                    FakeSourceRepository(),
+                    FakeProblemRepository(),
+                )
 
             val preview = importer.inspect(json, PlantImportFormat.JSON_PACK)
             assertTrue(preview.isValid)
@@ -137,7 +150,17 @@ class PlantPackAndCsvTransferTest {
         runTest {
             val plantRepo = FakePlantRepository()
             val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
-            val importer = ImportPlantKnowledge(plantRepo, writeRepo, FakeIdGenerator(), FakeClock(2_000L), txRunner)
+            val importer =
+                ImportPlantKnowledge(
+                    plantRepo,
+                    writeRepo,
+                    FakeIdGenerator(),
+                    FakeClock(2_000L),
+                    txRunner,
+                    FakeRotationGroupRepository(),
+                    FakeSourceRepository(),
+                    FakeProblemRepository(),
+                )
 
             val starterPreview = importer.inspect(PlantCsvCodec.starterTemplateCsv(), PlantImportFormat.CSV_SPREADSHEET)
             assertTrue(starterPreview.isValid)
@@ -154,7 +177,7 @@ class PlantPackAndCsvTransferTest {
                 choices = starterPreview.candidates.associate { it.key to ImportConflictChoice.CREATE_COPY },
             )
             val exportedCsv =
-                ExportPlantKnowledge(plantRepo, writeRepo)
+                ExportPlantKnowledge(plantRepo, writeRepo, FakeSourceRepository())
                     .invoke(PlantExportScope.ALL_CATALOG, PlantImportFormat.CSV_SPREADSHEET)
                     .getOrThrow()
                     .second
@@ -207,7 +230,17 @@ class PlantPackAndCsvTransferTest {
                 )
             val plantRepo = FakePlantRepository(initialPlants = listOf(builtInTomato))
             val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
-            val importer = ImportPlantKnowledge(plantRepo, writeRepo, FakeIdGenerator(), FakeClock(9_000L), txRunner)
+            val importer =
+                ImportPlantKnowledge(
+                    plantRepo,
+                    writeRepo,
+                    FakeIdGenerator(),
+                    FakeClock(9_000L),
+                    txRunner,
+                    FakeRotationGroupRepository(),
+                    FakeSourceRepository(),
+                    FakeProblemRepository(),
+                )
 
             val incomingPack =
                 PlantPack(
@@ -259,7 +292,17 @@ class PlantPackAndCsvTransferTest {
         runTest {
             val plantRepo = FakePlantRepository()
             val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
-            val importer = ImportPlantKnowledge(plantRepo, writeRepo, FakeIdGenerator(), FakeClock(4_000L), txRunner)
+            val importer =
+                ImportPlantKnowledge(
+                    plantRepo,
+                    writeRepo,
+                    FakeIdGenerator(),
+                    FakeClock(4_000L),
+                    txRunner,
+                    FakeRotationGroupRepository(),
+                    FakeSourceRepository(),
+                    FakeProblemRepository(),
+                )
             val pack =
                 PlantPack(
                     entries =

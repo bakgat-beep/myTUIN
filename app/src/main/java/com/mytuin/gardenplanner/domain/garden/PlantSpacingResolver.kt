@@ -122,58 +122,29 @@ internal object PlantSpacingResolver {
         resolvedWidth: ResolvedFactCentimetres?,
     ): EffectiveSpacingChoice =
         when {
-            overrideSpacingCm != null ->
-                EffectiveSpacingChoice(
-                    spacingCm = overrideSpacingCm,
-                    isEstimatedFallback = false,
-                    isCultivarOverride = true,
-                    source = SpacingResolutionSource.CULTIVAR_OVERRIDE,
-                )
+            overrideSpacingCm != null -> overrideChoice(overrideSpacingCm)
+            resolvedSpacing != null && resolvedSpacing.source == SpacingResolutionSource.TYPICAL_FACT ->
+                factChoice(resolvedSpacing)
+            overrideWidthCm != null -> overrideChoice(overrideWidthCm)
             resolvedSpacing != null && resolvedSpacing.source != SpacingResolutionSource.LOWER_BOUND_FALLBACK ->
-                EffectiveSpacingChoice(
-                    spacingCm = resolvedSpacing.valueCm,
-                    isEstimatedFallback = resolvedSpacing.isEstimated,
-                    isCultivarOverride = false,
-                    source = resolvedSpacing.source,
-                )
-            overrideWidthCm != null ->
-                EffectiveSpacingChoice(
-                    spacingCm = overrideWidthCm,
-                    isEstimatedFallback = false,
-                    isCultivarOverride = true,
-                    source = SpacingResolutionSource.CULTIVAR_OVERRIDE,
-                )
-            resolvedSpacing != null &&
-                resolvedWidth != null &&
-                resolvedWidth.valueCm >= resolvedSpacing.valueCm ->
-                EffectiveSpacingChoice(
-                    spacingCm = resolvedWidth.valueCm,
-                    isEstimatedFallback = true,
-                    isCultivarOverride = false,
-                    source = SpacingResolutionSource.MATURE_WIDTH,
-                )
+                factChoice(resolvedSpacing)
+            resolvedSpacing != null && resolvedWidth != null && resolvedWidth.valueCm >= resolvedSpacing.valueCm ->
+                widthChoice(resolvedWidth.valueCm)
             resolvedSpacing != null ->
-                EffectiveSpacingChoice(
-                    spacingCm = resolvedSpacing.valueCm,
-                    isEstimatedFallback = true,
-                    isCultivarOverride = false,
-                    source = resolvedSpacing.source,
-                )
-            resolvedWidth != null ->
-                EffectiveSpacingChoice(
-                    spacingCm = resolvedWidth.valueCm,
-                    isEstimatedFallback = true,
-                    isCultivarOverride = false,
-                    source = SpacingResolutionSource.MATURE_WIDTH,
-                )
+                EffectiveSpacingChoice(resolvedSpacing.valueCm, isEstimatedFallback = true, false, resolvedSpacing.source)
+            resolvedWidth != null -> widthChoice(resolvedWidth.valueCm)
             else ->
-                EffectiveSpacingChoice(
-                    spacingCm = DEFAULT_SPACING_CM,
-                    isEstimatedFallback = true,
-                    isCultivarOverride = false,
-                    source = SpacingResolutionSource.DEFAULT_FALLBACK,
-                )
+                EffectiveSpacingChoice(DEFAULT_SPACING_CM, isEstimatedFallback = true, false, SpacingResolutionSource.DEFAULT_FALLBACK)
         }
+
+    private fun overrideChoice(cm: Double) =
+        EffectiveSpacingChoice(cm, isEstimatedFallback = false, isCultivarOverride = true, SpacingResolutionSource.CULTIVAR_OVERRIDE)
+
+    private fun factChoice(fact: ResolvedFactCentimetres) =
+        EffectiveSpacingChoice(fact.valueCm, isEstimatedFallback = fact.isEstimated, isCultivarOverride = false, fact.source)
+
+    private fun widthChoice(cm: Double) =
+        EffectiveSpacingChoice(cm, isEstimatedFallback = true, isCultivarOverride = false, SpacingResolutionSource.MATURE_WIDTH)
 
     private data class EffectiveSpacingChoice(
         val spacingCm: Double,

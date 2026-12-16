@@ -125,7 +125,14 @@ class ProblemRepositoryImpl
             status: ProblemStatus,
             updatedAt: Long,
         ) {
-            val rows = problemDao.updateStatus(id, status, updatedAt)
+            val existing = problemDao.getById(id) ?: throw NotFoundError("Problem", id)
+            val nextResolvedAt =
+                if (status == ProblemStatus.RESOLVED) {
+                    existing.resolved_at ?: updatedAt
+                } else {
+                    null
+                }
+            val rows = problemDao.updateStatus(id, status, updatedAt, nextResolvedAt)
             if (rows == 0) {
                 throw NotFoundError("Problem", id)
             }

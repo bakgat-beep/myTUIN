@@ -42,15 +42,21 @@ import com.mytuin.gardenplanner.ui.theme.Spacing
 fun CreateGrowingSpaceScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onSpaceCreated: ((spaceId: String, autoPlaced: Boolean) -> Unit)? = null,
     viewModel: CreateGrowingSpaceViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var autoPlaceOnMap by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(uiState.savedSpaceId) {
-        if (uiState.savedSpaceId != null) {
+        val createdId = uiState.savedSpaceId
+        if (createdId != null) {
             viewModel.onSavedHandled()
-            onNavigateBack()
+            if (onSpaceCreated != null) {
+                onSpaceCreated(createdId, autoPlaceOnMap)
+            } else {
+                onNavigateBack()
+            }
         }
     }
 

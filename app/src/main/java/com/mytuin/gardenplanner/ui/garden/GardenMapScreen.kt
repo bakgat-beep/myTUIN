@@ -57,8 +57,6 @@ import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
-private const val FALLBACK_ORIGIN_LAT = -43.5321
-private const val FALLBACK_ORIGIN_LON = 172.6362
 private const val PLANT_TAP_TOLERANCE_METRES = 0.5
 private const val NEAR_TARGET_TOLERANCE_METRES = 1.2
 private const val MIN_SPACE_DIM_METRES = 0.2
@@ -66,7 +64,7 @@ private const val DEFAULT_SPACE_WIDTH_METRES = 2.0
 private const val DEFAULT_SPACE_LENGTH_METRES = 1.0
 private const val DEFAULT_AREA_WIDTH_METRES = 4.0
 private const val DEFAULT_AREA_LENGTH_METRES = 3.0
-private val MAP_TOP_OVERLAY_START_PADDING = 84.dp
+internal val MAP_TOP_OVERLAY_START_PADDING = 84.dp
 private val MAP_BOTTOM_END_CLEARANCE = 96.dp
 private val EMPTY_BANNER_BOTTOM_PADDING = 88.dp
 
@@ -84,10 +82,12 @@ fun GardenMapScreen(
 ) {
     var showLayersSheet by rememberSaveable { mutableStateOf(false) }
     var showUnplacedSheet by rememberSaveable { mutableStateOf(false) }
+    var rejectedDragNonce by remember { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    ArchiveNoticeSnackbarEffect(
-        archivedNotice = editState.lastArchived,
+    GardenMapFeedbackEffects(
+        editState = editState,
+        rejectedDragNonce = rejectedDragNonce,
         snackbarHostState = snackbarHostState,
         callbacks = callbacks,
     )
@@ -119,6 +119,7 @@ fun GardenMapScreen(
             unplacedAreas = unplacedAreas,
             onOpenLayers = { showLayersSheet = true },
             onOpenUnplacedSheet = { showUnplacedSheet = true },
+            onEditRejected = { rejectedDragNonce++ },
             modifier = Modifier.fillMaxSize().padding(innerPadding),
         )
     }
@@ -133,6 +134,31 @@ fun GardenMapScreen(
         onDismissLayers = { showLayersSheet = false },
         onDismissUnplaced = { showUnplacedSheet = false },
         callbacks = callbacks,
+    )
+}
+
+@Composable
+private fun GardenMapFeedbackEffects(
+    editState: GardenMapEditUiState,
+    rejectedDragNonce: Int,
+    snackbarHostState: SnackbarHostState,
+    callbacks: GardenMapScreenCallbacks,
+) {
+    ArchiveNoticeSnackbarEffect(
+        archivedNotice = editState.lastArchived,
+        snackbarHostState = snackbarHostState,
+        callbacks = callbacks,
+    )
+    DetachedPlantNoticeSnackbarEffect(
+        detachedNotice = editState.lastDetachedPlant,
+        snackbarHostState = snackbarHostState,
+        callbacks = callbacks,
+    )
+    EditFeedbackSnackbarEffects(
+        hasError = editState.error,
+        rejectedDragNonce = rejectedDragNonce,
+        snackbarHostState = snackbarHostState,
+        onErrorHandled = callbacks.onErrorHandled,
     )
 }
 
@@ -161,6 +187,57 @@ private fun ArchiveNoticeSnackbarEffect(
             callbacks.onUndoArchive(notice)
         } else {
             callbacks.onDismissArchiveUndo()
+        }
+    }
+}
+
+@Composable
+private fun DetachedPlantNoticeSnackbarEffect(
+    detachedNotice: DetachedPlantNotice?,
+    snackbarHostState: SnackbarHostState,
+    callbacks: GardenMapScreenCallbacks,
+) {
+    val fallbackLabel = stringResource(R.string.map_shape_kind_plant)
+    val detachedMsg =
+        detachedNotice?.let { notice ->
+            stringResource(R.string.map_detached_plant_snackbar_format, notice.plantName ?: fallbackLabel)
+        }
+    val undoLabel = stringResource(R.string.map_archive_undo_action)
+    LaunchedEffect(detachedNotice?.nonce) {
+        val notice = detachedNotice ?: return@LaunchedEffect
+        val message = detachedMsg ?: return@LaunchedEffect
+        val result =
+            snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Long,
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            callbacks.onUndoDetachedPlant(notice)
+        } else {
+            callbacks.onDismissDetachedPlant()
+        }
+    }
+}
+
+@Composable
+private fun EditFeedbackSnackbarEffects(
+    hasError: Boolean,
+    rejectedDragNonce: Int,
+    snackbarHostState: SnackbarHostState,
+    onErrorHandled: () -> Unit,
+) {
+    val saveErrorMsg = stringResource(R.string.map_edit_save_error)
+    val dragRejectedMsg = stringResource(R.string.map_edit_drag_rejected)
+    LaunchedEffect(hasError) {
+        if (hasError) {
+            snackbarHostState.showSnackbar(saveErrorMsg)
+            onErrorHandled()
+        }
+    }
+    LaunchedEffect(rejectedDragNonce) {
+        if (rejectedDragNonce > 0) {
+            snackbarHostState.showSnackbar(dragRejectedMsg)
         }
     }
 }
@@ -310,6 +387,7 @@ private fun GardenMapBody(
     unplacedAreas: List<Area>,
     onOpenLayers: () -> Unit,
     onOpenUnplacedSheet: () -> Unit,
+    onEditRejected: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val readyState: GardenMapUiState.Ready? =
@@ -319,7 +397,7 @@ private fun GardenMapBody(
                 remember(title, activeGardenId, unplacedSpaces, unplacedAreas) {
                     GardenMapUiState.Ready(
                         gardenName = title,
-                        origin = Wgs84(FALLBACK_ORIGIN_LAT, FALLBACK_ORIGIN_LON),
+                        origin = Wgs84(MetresToWgs84.FALLBACK_ORIGIN_LAT, MetresToWgs84.FALLBACK_ORIGIN_LON),
                         shapes = emptyList(),
                         viewport = MapViewport.FALLBACK,
                         gardenId = activeGardenId,
@@ -344,6 +422,7 @@ private fun GardenMapBody(
             callbacks = callbacks,
             onOpenLayers = onOpenLayers,
             onOpenUnplacedSheet = onOpenUnplacedSheet,
+            onEditRejected = onEditRejected,
             isEmptyLayout = uiState is GardenMapUiState.NoGeometries || readyState.shapes.isEmpty(),
             modifier = modifier,
         )
@@ -405,6 +484,7 @@ private fun GardenMapModalSheets(
 ) {
     val currentAreas = (uiState as? GardenMapUiState.Ready)?.areas ?: unplacedAreas
     val currentFilterOptions = (uiState as? GardenMapUiState.Ready)?.filterOptions ?: MapFilterOptions()
+    val currentSuitabilityOptions = (uiState as? GardenMapUiState.Ready)?.suitabilityPlantOptions.orEmpty()
     if (showLayersSheet) {
         MapLayersSheet(
             filterState = filterState,
@@ -413,17 +493,24 @@ private fun GardenMapModalSheets(
             callbacks = callbacks.filterCallbacks,
             areas = currentAreas,
             filterOptions = currentFilterOptions,
+            suitabilityPlantOptions = currentSuitabilityOptions,
         )
     }
     if (showUnplacedSheet) {
-        val currentUnplacedSpaces = (uiState as? GardenMapUiState.Ready)?.unplacedSpaces ?: unplacedSpaces
-        val currentUnplacedAreas = (uiState as? GardenMapUiState.Ready)?.unplacedAreas ?: unplacedAreas
-        val existingShapes = (uiState as? GardenMapUiState.Ready)?.shapes.orEmpty()
+        val ready = uiState as? GardenMapUiState.Ready
+        val currentUnplacedSpaces = ready?.unplacedSpaces ?: unplacedSpaces
+        val currentUnplacedAreas = ready?.unplacedAreas ?: unplacedAreas
+        val occupiedGeometries =
+            ready
+                ?.occupiedGeometries
+                ?.ifEmpty {
+                    ready.shapes.filter { it.kind !is MapShapeKind.Area }.map { it.geometry }
+                }.orEmpty()
         UnplacedSpacesSheet(
             unplacedSpaces = currentUnplacedSpaces,
             onDismiss = onDismissUnplaced,
             onSelectSpaceToPlace = { space -> callbacks.onRequestPlaceSpace(space) },
-            onAutoPlaceAll = { callbacks.onAutoPlaceUnplacedSpaces(currentUnplacedSpaces, existingShapes) },
+            onAutoPlaceAll = { callbacks.onAutoPlaceUnplacedGeometries(currentUnplacedSpaces, occupiedGeometries) },
             unplacedAreas = currentUnplacedAreas,
             onSelectAreaToPlace = { area -> callbacks.onRequestPlaceArea(area) },
         )
@@ -445,22 +532,35 @@ data class GardenMapScreenCallbacks(
     val onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit = {},
     val onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
     val onNavigateToAreaDetail: (areaId: String) -> Unit = {},
-    val onPlaceExistingSpace: (spaceId: String, geometry: Geometry) -> Unit = { _, _ -> },
-    val onCreateSpaceOnMap: (gardenId: String?, name: String, type: GrowingSpaceType, geometry: Geometry, w: Double, l: Double) -> Unit =
-        { _, _, _, _, _, _ -> },
+    val onPlaceExistingSpace: (spaceId: String, geometry: Geometry, preserveDimensions: Boolean) -> Unit = { _, _, _ -> },
+    val onCreateSpaceOnMap: (
+        gardenId: String?,
+        name: String,
+        type: GrowingSpaceType,
+        geometry: Geometry,
+        w: Double,
+        l: Double,
+        areaShapes: List<MapShape>,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
     val onPlaceExistingArea: (areaId: String, geometry: Geometry) -> Unit = { _, _ -> },
     val onCreateAreaOnMap: (gardenId: String?, name: String, type: AreaType, geometry: Geometry, description: String?) -> Unit =
         { _, _, _, _, _ -> },
     val onAutoPlaceUnplacedSpaces: (List<GrowingSpace>, List<MapShape>) -> Unit = { _, _ -> },
+    val onAutoPlaceUnplacedGeometries: (List<GrowingSpace>, List<Geometry>) -> Unit = { _, _ -> },
+    val onErrorHandled: () -> Unit = {},
     val pendingPlaceSpace: GrowingSpace? = null,
     val onRequestPlaceSpace: (GrowingSpace?) -> Unit = {},
     val pendingPlaceArea: Area? = null,
     val onRequestPlaceArea: (Area?) -> Unit = {},
     val onUndoArchive: (ArchivedMapShapeNotice) -> Unit = {},
     val onDismissArchiveUndo: () -> Unit = {},
+    val onUndoDetachedPlant: (DetachedPlantNotice) -> Unit = {},
+    val onDismissDetachedPlant: () -> Unit = {},
     val onConfirmPlantMoveSpace: (String) -> Unit = {},
     val onDismissPlantMoveSpaceChoice: () -> Unit = {},
     val onSelectGarden: (String) -> Unit = {},
+    val onSaveTransform: (MapShape, Geometry, List<GrowingSpace>) -> Unit = onSaveGeometry,
+    val onConsumePendingMoveMode: () -> Unit = {},
     val filterCallbacks: MapLayersCallbacks,
 )
 
@@ -487,6 +587,7 @@ private fun ReadyMap(
     callbacks: GardenMapScreenCallbacks,
     onOpenLayers: () -> Unit,
     onOpenUnplacedSheet: () -> Unit,
+    onEditRejected: () -> Unit,
     isEmptyLayout: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -497,11 +598,13 @@ private fun ReadyMap(
         callbacks.pendingPlaceSpace?.let { MapToolMode.PlaceSpace(it) }
             ?: callbacks.pendingPlaceArea?.let { MapToolMode.PlaceArea(it) }
             ?: state.localToolMode
+    val otherBedHintFormat = stringResource(R.string.map_place_plant_other_bed_hint)
     val customTapHandler =
         rememberCustomTapHandler(
             effectiveToolMode = effectiveToolMode,
             uiState = uiState,
             outsideSpaceHint = stringResource(R.string.map_hint_tap_inside_space),
+            otherBedHintFormat = otherBedHintFormat,
             callbacks = callbacks,
             onHintChange = { state.tapHint = it },
             onExitMode = { state.localToolMode = MapToolMode.Browse },
@@ -523,6 +626,7 @@ private fun ReadyMap(
         callbacks = callbacks,
         onOpenLayers = onOpenLayers,
         onOpenUnplacedSheet = onOpenUnplacedSheet,
+        onEditRejected = onEditRejected,
         onDismissEmptyBanner = { bannerDismissed = true },
         onMultiShapeHit = { state.overlapCandidateIds = it },
         onToolModeChange = { nextMode ->
@@ -634,7 +738,17 @@ private fun ReadyMapOverlapAndCreateDialogs(
         onDismissOverlap = onClearOverlap,
         onConfirmNewSpace = { coord, name, type, width, length ->
             val rect = MapEditorGeometryOps.centeredRectangle(coord.x, coord.y, width, length)
-            callbacks.onCreateSpaceOnMap(uiState.gardenId, name, type, rect, width, length)
+            val areaShapes =
+                uiState.areas.mapNotNull { area ->
+                    area.geometry?.let { geom ->
+                        MapShape(
+                            id = area.id,
+                            kind = MapShapeKind.Area(name = area.name, areaType = area.areaType),
+                            geometry = geom,
+                        )
+                    }
+                }
+            callbacks.onCreateSpaceOnMap(uiState.gardenId, name, type, rect, width, length, areaShapes)
             onClearPendingSpace()
             onResetToolMode()
         },
@@ -698,6 +812,7 @@ private fun rememberCustomTapHandler(
     effectiveToolMode: MapToolMode,
     uiState: GardenMapUiState.Ready,
     outsideSpaceHint: String,
+    otherBedHintFormat: String,
     callbacks: GardenMapScreenCallbacks,
     onHintChange: (String?) -> Unit,
     onExitMode: () -> Unit,
@@ -714,6 +829,7 @@ private fun rememberCustomTapHandler(
                     mode = effectiveToolMode,
                     shapes = uiState.shapes,
                     outsideSpaceHint = outsideSpaceHint,
+                    otherBedHintFormat = otherBedHintFormat,
                     onHintChange = onHintChange,
                     onExitMode = onExitMode,
                     onAmbiguousPlaceSpace = onAmbiguousPlaceSpace,
@@ -723,10 +839,8 @@ private fun rememberCustomTapHandler(
         is MapToolMode.PlaceSpace ->
             { tappedCoord ->
                 val space = effectiveToolMode.space
-                val width = space.widthMetres?.takeIf { it > MIN_SPACE_DIM_METRES } ?: DEFAULT_SPACE_WIDTH_METRES
-                val length = space.lengthMetres?.takeIf { it > MIN_SPACE_DIM_METRES } ?: DEFAULT_SPACE_LENGTH_METRES
-                val rect = MapEditorGeometryOps.centeredRectangle(tappedCoord.x, tappedCoord.y, width, length)
-                callbacks.onPlaceExistingSpace(space.id, rect)
+                val hasManualDims = GardenMapEditViewModel.hasManualDimensions(space)
+                callbacks.onPlaceExistingSpace(space.id, resolvePlaceSpaceGeometry(space, tappedCoord), hasManualDims)
                 callbacks.onRequestPlaceSpace(null)
                 onExitMode()
                 onHintChange(null)
@@ -761,12 +875,32 @@ private fun rememberCustomTapHandler(
             }
     }
 
+private fun resolvePlaceSpaceGeometry(
+    space: GrowingSpace,
+    tappedCoord: Coordinate,
+): Geometry {
+    val diameter = space.diameterMetres?.takeIf { it.isFinite() && it > MIN_SPACE_DIM_METRES }
+    val explicitW = space.widthMetres?.takeIf { it.isFinite() && it > MIN_SPACE_DIM_METRES }
+    val explicitL = space.lengthMetres?.takeIf { it.isFinite() && it > MIN_SPACE_DIM_METRES }
+    return if (diameter != null && explicitW == null && explicitL == null) {
+        MapEditorGeometryOps.circlePolygon(tappedCoord.x, tappedCoord.y, diameter)
+    } else {
+        MapEditorGeometryOps.centeredRectangle(
+            tappedCoord.x,
+            tappedCoord.y,
+            explicitW ?: diameter ?: DEFAULT_SPACE_WIDTH_METRES,
+            explicitL ?: diameter ?: DEFAULT_SPACE_LENGTH_METRES,
+        )
+    }
+}
+
 @Suppress("LongParameterList")
 private fun handlePlacePlantTap(
     tappedCoord: Coordinate,
     mode: MapToolMode.PlacePlant,
     shapes: List<MapShape>,
     outsideSpaceHint: String,
+    otherBedHintFormat: String,
     onHintChange: (String?) -> Unit,
     onExitMode: () -> Unit,
     onAmbiguousPlaceSpace: (Coordinate, List<MapShape>) -> Unit,
@@ -785,6 +919,12 @@ private fun handlePlacePlantTap(
     }
     val hitSpace = hitSpaces.singleOrNull()
     val targetId = mode.targetSpaceId
+    if (targetId != null && hitSpace != null && hitSpace.id != targetId) {
+        val targetLabel =
+            mode.targetSpaceName ?: (shapes.firstOrNull { it.id == targetId }?.kind as? MapShapeKind.GrowingSpace)?.name.orEmpty()
+        onHintChange(otherBedHintFormat.format(targetLabel))
+        return true
+    }
     val resolvedId =
         when {
             hitSpace != null -> hitSpace.id
@@ -821,6 +961,7 @@ private fun ReadyMapContent(
     callbacks: GardenMapScreenCallbacks,
     onOpenLayers: () -> Unit,
     onOpenUnplacedSheet: () -> Unit,
+    onEditRejected: () -> Unit,
     onDismissEmptyBanner: () -> Unit,
     onMultiShapeHit: (List<String>) -> Unit,
     onToolModeChange: (MapToolMode) -> Unit,
@@ -851,6 +992,9 @@ private fun ReadyMapContent(
                 val next = if (filterState.selectedAreaId == areaId) null else areaId
                 callbacks.filterCallbacks.onSelectAreaFilter(next)
             },
+            onEditRejected = onEditRejected,
+            onSaveTransform = { shape, geom -> callbacks.onSaveTransform(shape, geom, uiState.growingSpaces) },
+            onConsumePendingMoveMode = callbacks.onConsumePendingMoveMode,
             modifier = Modifier.fillMaxSize(),
         )
         ReadyMapHudOverlays(
@@ -896,6 +1040,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ReadyMapHudOverlays(
             areas = uiState.areas,
             filterOptions = uiState.filterOptions,
             filterCallbacks = callbacks.filterCallbacks,
+            suitabilityPlantOptions = uiState.suitabilityPlantOptions,
         )
     }
     ReadyMapToolOverlays(
@@ -908,7 +1053,13 @@ private fun androidx.compose.foundation.layout.BoxScope.ReadyMapHudOverlays(
         onStartPlaceNewSpace = { onToolModeChange(MapToolMode.PlaceNewSpace) },
         onStartPlaceNewArea = { onToolModeChange(MapToolMode.PlaceNewArea) },
         onOpenUnplacedSheet = onOpenUnplacedSheet,
-        onAutoPlaceAll = { callbacks.onAutoPlaceUnplacedSpaces(uiState.unplacedSpaces, uiState.shapes) },
+        onAutoPlaceAll = {
+            val occupied =
+                uiState.occupiedGeometries.ifEmpty {
+                    uiState.shapes.filter { it.kind !is MapShapeKind.Area }.map { it.geometry }
+                }
+            callbacks.onAutoPlaceUnplacedGeometries(uiState.unplacedSpaces, occupied)
+        },
         onDismissEmptyBanner = onDismissEmptyBanner,
         onAddPlantAtLocation = { id, x, y ->
             onToolModeChange(MapToolMode.Browse)
@@ -989,6 +1140,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ReadyMapOverlayLegendAnd
     areas: List<Area>,
     filterOptions: MapFilterOptions,
     filterCallbacks: MapLayersCallbacks,
+    suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
 ) {
     Column(
         modifier =
@@ -1008,6 +1160,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ReadyMapOverlayLegendAnd
                 callbacks = filterCallbacks,
                 areas = areas,
                 filterOptions = filterOptions,
+                suitabilityPlantOptions = suitabilityPlantOptions,
             )
         }
     }

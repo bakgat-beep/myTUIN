@@ -16,6 +16,8 @@ interface SpatialObjectHistoryRepository {
 
     suspend fun getHistoryForObject(spatialObjectId: String): List<SpatialObjectHistory>
 
+    suspend fun getHistoryForGarden(gardenId: String): List<SpatialObjectHistory>
+
     /**
      * The state that was effective at [atMillis], or null if no
      * history row covers that instant.

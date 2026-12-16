@@ -26,6 +26,8 @@ sealed interface MapShapeKind {
         val name: String = "",
         val thematicStyle: ShapeStyle? = null,
         val overlayBadge: String? = null,
+        @androidx.annotation.StringRes val overlayBadgeRes: Int? = null,
+        val overlayBadgeArgs: List<Any> = emptyList(),
         val areaId: String? = null,
         val containedPlantTags: List<SpacePlantFilterTag> = emptyList(),
     ) : MapShapeKind
@@ -49,6 +51,7 @@ sealed interface MapShapeKind {
         val isPlanned: Boolean = false,
         val isHistorical: Boolean = false,
         val growingSpaceId: String? = null,
+        val spatialObjectId: String? = null,
         val areaId: String? = null,
         val plantId: String? = null,
         val canonicalPlantName: String? = null,

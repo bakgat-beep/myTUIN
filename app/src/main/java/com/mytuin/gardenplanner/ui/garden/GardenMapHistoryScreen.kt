@@ -164,6 +164,7 @@ private fun ReadyHistory(
                 shapes = uiState.shapes,
                 viewport = uiState.viewport,
                 origin = uiState.origin,
+                selectedShapeId = uiState.selectedSpaceFilterId,
                 onShapeTap = { tappedId ->
                     val isSpace = uiState.spaceFilterOptions.any { it.first == tappedId }
                     if (isSpace) {
@@ -242,6 +243,12 @@ private fun HistoricalPlantingsPanel(
                 }
             }
             if (expanded) {
+                Text(
+                    text = stringResource(R.string.garden_history_scope_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = Spacing.xs),
+                )
                 if (spaceOptions.isNotEmpty()) {
                     HistorySpaceFilterRow(
                         spaceOptions = spaceOptions,
@@ -293,12 +300,13 @@ private fun HistoricalPlantingsList(plantings: List<HistoricalPlantingEntry>) {
     }
     val unplacedLabel = stringResource(R.string.garden_history_unplaced_group)
     val grouped =
-        plantings.groupBy { it.growingSpaceName ?: unplacedLabel }.entries.toList()
+        plantings.groupBy { it.growingSpaceId ?: "__unplaced__" }.entries.toList()
     LazyColumn(
         modifier = Modifier.fillMaxWidth().heightIn(max = PLANTINGS_PANEL_MAX_HEIGHT).padding(bottom = Spacing.xs),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        items(grouped, key = { it.key }) { (spaceLabel, entries) ->
+        items(grouped, key = { it.key }) { (_, entries) ->
+            val spaceLabel = entries.firstOrNull()?.growingSpaceName ?: unplacedLabel
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -310,10 +318,19 @@ private fun HistoricalPlantingsList(plantings: List<HistoricalPlantingEntry>) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     entries.forEach { entry ->
+                        val lifecycleLabel =
+                            entry.lifecycle?.let { lifecycle ->
+                                val base = stringResource(plantInstanceLifecycleLabelRes(lifecycle))
+                                if (entry.lifecycleIsCurrent) {
+                                    stringResource(R.string.garden_history_lifecycle_current_format, base)
+                                } else {
+                                    base
+                                }
+                            }
                         val details =
                             listOfNotNull(
                                 entry.cultivarName,
-                                entry.lifecycle?.let { stringResource(plantInstanceLifecycleLabelRes(it)) },
+                                lifecycleLabel,
                                 entry.dateSummary,
                             ).joinToString(" · ")
                         Text(

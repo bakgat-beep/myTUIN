@@ -60,4 +60,4 @@ data class Plant(
 
 private const val EXAMPLE_PLANT_ID_PREFIX = "plant_example_"
 
-fun Plant.isCatalogVisible(): Boolean = !id.startsWith(EXAMPLE_PLANT_ID_PREFIX)
+fun Plant.isCatalogVisible(): Boolean = !id.startsWith(EXAMPLE_PLANT_ID_PREFIX) && status != RecordStatus.ARCHIVED

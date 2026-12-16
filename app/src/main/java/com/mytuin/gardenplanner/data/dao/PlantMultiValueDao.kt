@@ -36,6 +36,9 @@ interface PlantMultiValueDao {
     @Query("SELECT * FROM plant_multi_value")
     suspend fun getAll(): List<PlantMultiValueEntity>
 
+    @Query("SELECT * FROM plant_multi_value")
+    fun observeAll(): Flow<List<PlantMultiValueEntity>>
+
     @Query("DELETE FROM plant_multi_value WHERE plant_id = :plantId AND kind = :kind")
     suspend fun deleteForPlantByKind(
         plantId: String,

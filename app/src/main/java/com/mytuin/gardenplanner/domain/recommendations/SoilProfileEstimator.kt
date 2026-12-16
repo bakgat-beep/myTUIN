@@ -60,6 +60,8 @@ data class SpaceConditionSummary(
     val soilTexture: AssessedValue<SoilTexture>,
     val soilFertility: AssessedValue<FertilityRequirement> =
         AssessedValue(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null),
+    val humidityPercent: AssessedValue<Double> =
+        AssessedValue(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null),
     val frostRiskActive: Boolean,
     val hasConflict: Boolean,
     val conflictNote: String?,
@@ -91,7 +93,8 @@ class SoilProfileEstimator
             val evaluatedMonth = targetMonth ?: currentMonth
             val currentSeason = SeasonResolver.resolveSeason(evaluatedMonth, hemisphere)
 
-            val scopedMeasurements = scopePreferredMeasurements(space, measurements)
+            val isTargetFutureOverride = targetMonth != null && targetMonth != currentMonth
+            val scopedMeasurements = scopePreferredMeasurements(space, measurements, nowMillis, zoneId)
             val scopedObservations = scopePreferredObservations(space, observations)
             val scopedActivities = scopePreferredActivities(space, activities)
             val hasSoilRecord =
@@ -104,31 +107,41 @@ class SoilProfileEstimator
                         )
                 }
 
+            val unknownDouble = AssessedValue<Double>(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null)
             val ph = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.PH, "pH", nowMillis, zoneId)
-            val moisture = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.MOISTURE, "moisture %", nowMillis, zoneId)
+            val moisture =
+                if (isTargetFutureOverride) {
+                    unknownDouble
+                } else {
+                    latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.MOISTURE, "moisture %", nowMillis, zoneId)
+                }
             val sunlight =
                 latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.SUNLIGHT_HOURS, "sunlight hrs", nowMillis, zoneId)
-            val tempRaw = latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.TEMPERATURE, "temp", nowMillis, zoneId)
+            val tempCAssessed =
+                if (isTargetFutureOverride) {
+                    unknownDouble
+                } else {
+                    latestTemperatureCelsius(scopedMeasurements, nowMillis, zoneId)
+                }
+            val humidity =
+                if (isTargetFutureOverride) {
+                    unknownDouble
+                } else {
+                    latestDoubleMeasurement(scopedMeasurements, MeasurementProperty.HUMIDITY, "humidity %", nowMillis, zoneId)
+                }
             val light = deriveLightCondition(sunlight, scopedObservations, nowMillis)
             val drainageOutcome = deriveDrainage(space, scopedMeasurements, scopedObservations, nowMillis, zoneId)
             val texture = deriveSoilTexture(scopedObservations)
             val fertility = deriveSoilFertility(scopedMeasurements, scopedObservations, scopedActivities, nowMillis, zoneId)
-            val tempC =
-                SoilProfileInference.toCelsiusValue(
-                    tempRaw.value,
-                    scopedMeasurements
-                        .filter { it.property == MeasurementProperty.TEMPERATURE }
-                        .maxWithOrNull(LATEST_MEASUREMENT_COMPARATOR),
-                )
 
-            val isTargetFutureOverride = targetMonth != null && targetMonth != currentMonth
             val frostRisk =
                 detectFrostRisk(
-                    tempC = tempC,
+                    tempC = tempCAssessed.value,
                     observations = scopedObservations,
                     season = currentSeason,
                     spaceType = space.spaceType,
                     isTargetOverride = isTargetFutureOverride,
+                    nowMillis = nowMillis,
                 )
 
             val allConflicts =
@@ -142,6 +155,7 @@ class SoilProfileEstimator
                             fertility = fertility,
                             nowMillis = nowMillis,
                             zoneId = zoneId,
+                            activities = scopedActivities,
                         ),
                     )
                 }.distinct()
@@ -155,40 +169,16 @@ class SoilProfileEstimator
                 moisturePercent = moisture,
                 sunlightHours = sunlight,
                 lightCondition = light,
-                temperatureC = tempRaw.copy(value = tempC),
+                temperatureC = tempCAssessed,
                 drainage = drainageOutcome.assessed,
                 soilTexture = texture,
                 soilFertility = fertility,
+                humidityPercent = humidity,
                 frostRiskActive = frostRisk,
                 hasConflict = allConflicts.isNotEmpty(),
                 conflictNote = allConflicts.takeIf { it.isNotEmpty() }?.joinToString(" "),
                 conflictNotes = allConflicts,
             )
-        }
-
-        private fun scopePreferredMeasurements(
-            space: GrowingSpace,
-            measurements: List<Measurement>,
-        ): List<Measurement> {
-            val spaceOnly = measurements.filter { it.growingSpaceId == space.id }
-            val areaOnly =
-                if (space.areaId != null) {
-                    measurements.filter { it.growingSpaceId == null && it.areaId == space.areaId }
-                } else {
-                    emptyList()
-                }
-            val spaceProps = spaceOnly.mapTo(HashSet()) { it.property }
-            return spaceOnly + areaOnly.filter { it.property !in spaceProps }
-        }
-
-        private fun scopePreferredObservations(
-            space: GrowingSpace,
-            observations: List<Observation>,
-        ): List<Observation> {
-            val spaceOnly = observations.filter { it.growingSpaceId == space.id }
-            if (space.areaId == null) return spaceOnly
-            val areaOnly = observations.filter { it.growingSpaceId == null && it.areaId == space.areaId }
-            return spaceOnly + areaOnly
         }
 
         private fun scopePreferredActivities(
@@ -230,6 +220,44 @@ class SoilProfileEstimator
                             sourceId = latest.id,
                             role = RecommendationEvidenceRole.SUPPORTS,
                             summary = "$label measured as ${SoilProfileInference.formatDecimal(latest.value)}",
+                        ),
+                    ),
+            )
+        }
+
+        private fun latestTemperatureCelsius(
+            measurements: List<Measurement>,
+            nowMillis: Long,
+            zoneId: ZoneId,
+        ): AssessedValue<Double> {
+            val latest =
+                measurements
+                    .filter { it.property == MeasurementProperty.TEMPERATURE }
+                    .maxWithOrNull(LATEST_MEASUREMENT_COMPARATOR)
+                    ?: return AssessedValue(null, ValueProvenance.UNKNOWN, Confidence.NOT_ASSESSED, null)
+            val tempC =
+                SoilProfileInference.toCelsiusValue(latest.value, latest) ?: return AssessedValue(
+                    null,
+                    ValueProvenance.UNKNOWN,
+                    Confidence.NOT_ASSESSED,
+                    null,
+                )
+            val ageDays = SoilProfileInference.daysSinceLocalDate(latest.measuredAt.date, nowMillis, zoneId)
+            val decayedConfidence = SoilProfileInference.decayConfidence(latest.confidence, ageDays)
+            val ageSuffix = if (ageDays > SoilProfileInference.STALE_MEASUREMENT_DAYS) " (older reading)" else ""
+            val formatted = "${SoilProfileInference.formatDecimal(tempC)}°C"
+            return AssessedValue(
+                value = tempC,
+                provenance = ValueProvenance.MEASURED,
+                confidence = decayedConfidence,
+                summary = "temp $formatted (measured$ageSuffix)",
+                sourceEvidence =
+                    listOf(
+                        EvidenceRef(
+                            sourceType = RecommendationEvidenceSourceType.MEASUREMENT,
+                            sourceId = latest.id,
+                            role = RecommendationEvidenceRole.SUPPORTS,
+                            summary = "temp measured as $formatted",
                         ),
                     ),
             )
@@ -525,6 +553,7 @@ class SoilProfileEstimator
             season: Season,
             spaceType: GrowingSpaceType,
             isTargetOverride: Boolean,
+            nowMillis: Long,
         ): Boolean {
             val isProtected = spaceType == GrowingSpaceType.GREENHOUSE || spaceType == GrowingSpaceType.POLYTUNNEL
             if (isProtected) return false
@@ -532,25 +561,102 @@ class SoilProfileEstimator
             val recentFrostNote =
                 !isTargetOverride &&
                     observations
+                        .filter { SoilProfileInference.daysSinceEpochMillis(it.observedAt, nowMillis) <= RECENT_FROST_OBS_DAYS }
                         .sortedByDescending { it.observedAt }
                         .take(RECENT_OBS_LIMIT)
                         .any { obs ->
                             ObservationStructuredValues.fromJson(obs.structuredValues)?.frostRisk == true ||
-                                obs.notes
-                                    .orEmpty()
-                                    .lowercase()
-                                    .contains("frost")
+                                SoilProfileInference.matchesAffirmativePhrase(obs.notes.orEmpty().lowercase(), "frost")
                         }
             return recentFrostNote || season == Season.WINTER
         }
 
-        private companion object {
-            const val HIGH_ORGANIC_MATTER_PERCENT = 5.0
-            const val MODERATE_ORGANIC_MATTER_PERCENT = 2.5
-            const val FROST_THRESHOLD_C = 2.0
-            const val RECENT_OBS_LIMIT = 5
-            val LIGHT_OBSERVATION_TYPES = setOf(ObservationType.ENVIRONMENT, ObservationType.WEATHER, ObservationType.GENERAL)
-            val LATEST_MEASUREMENT_COMPARATOR: Comparator<Measurement> =
-                compareBy<Measurement> { it.measuredAt.date }.thenBy { it.createdAt }
+        companion object {
+            private const val HIGH_ORGANIC_MATTER_PERCENT = 5.0
+            private const val MODERATE_ORGANIC_MATTER_PERCENT = 2.5
+            private const val FROST_THRESHOLD_C = 2.0
+            private const val RECENT_OBS_LIMIT = 5
+            private const val RECENT_FROST_OBS_DAYS = 30L
+            private const val RANK_VERY_HIGH = 5
+            private const val RANK_HIGH = 4
+            private const val RANK_MODERATE = 3
+            private const val RANK_LOW = 2
+            private const val RANK_VERY_LOW = 1
+            private val LIGHT_OBSERVATION_TYPES = setOf(ObservationType.ENVIRONMENT, ObservationType.WEATHER, ObservationType.GENERAL)
+            private val LATEST_MEASUREMENT_COMPARATOR: Comparator<Measurement> =
+                compareBy<Measurement> { it.measuredAt.date }
+                    .thenBy { confidenceRank(it.confidence) }
+                    .thenBy { it.createdAt }
+
+            internal fun scopePreferredMeasurements(
+                space: GrowingSpace,
+                measurements: List<Measurement>,
+                nowMillis: Long,
+                zoneId: ZoneId,
+                includeGardenFallback: Boolean = false,
+            ): List<Measurement> {
+                val spaceOnly = measurements.filter { it.growingSpaceId == space.id }
+                val areaOnly =
+                    if (space.areaId != null) {
+                        measurements.filter { it.growingSpaceId == null && it.areaId == space.areaId }
+                    } else {
+                        emptyList()
+                    }
+                val spaceByProp = spaceOnly.groupBy { it.property }
+                val areaKeep =
+                    areaOnly.filter { areaReading ->
+                        val spaceReadings = spaceByProp[areaReading.property]
+                        if (spaceReadings.isNullOrEmpty()) {
+                            true
+                        } else {
+                            val newestSpace = spaceReadings.maxWithOrNull(LATEST_MEASUREMENT_COMPARATOR)
+                            val spaceAge =
+                                newestSpace?.let { SoilProfileInference.daysSinceLocalDate(it.measuredAt.date, nowMillis, zoneId) }
+                                    ?: Long.MAX_VALUE
+                            val areaAge = SoilProfileInference.daysSinceLocalDate(areaReading.measuredAt.date, nowMillis, zoneId)
+                            spaceAge > SoilProfileInference.VERY_STALE_MEASUREMENT_DAYS && areaAge < spaceAge
+                        }
+                    }
+                val shadowedSpaceProps = areaKeep.mapTo(HashSet()) { it.property }
+                val scoped = spaceOnly.filter { it.property !in shadowedSpaceProps } + areaKeep
+                if (!includeGardenFallback) return scoped
+                val coveredProps = scoped.mapTo(HashSet()) { it.property }
+                val gardenOnly =
+                    measurements.filter {
+                        it.growingSpaceId == null && it.areaId == null && it.property !in coveredProps
+                    }
+                return scoped + gardenOnly
+            }
+
+            internal fun scopePreferredObservations(
+                space: GrowingSpace,
+                observations: List<Observation>,
+                includeGardenFallback: Boolean = false,
+            ): List<Observation> {
+                val spaceOnly = observations.filter { it.growingSpaceId == space.id }
+                val areaOnly =
+                    if (space.areaId != null) {
+                        observations.filter { it.growingSpaceId == null && it.areaId == space.areaId }
+                    } else {
+                        emptyList()
+                    }
+                val gardenOnly =
+                    if (includeGardenFallback && spaceOnly.isEmpty() && areaOnly.isEmpty()) {
+                        observations.filter { it.growingSpaceId == null && it.areaId == null }
+                    } else {
+                        emptyList()
+                    }
+                return spaceOnly + areaOnly + gardenOnly
+            }
+
+            private fun confidenceRank(confidence: Confidence): Int =
+                when (confidence) {
+                    Confidence.VERY_HIGH -> RANK_VERY_HIGH
+                    Confidence.HIGH -> RANK_HIGH
+                    Confidence.MODERATE -> RANK_MODERATE
+                    Confidence.LOW -> RANK_LOW
+                    Confidence.VERY_LOW -> RANK_VERY_LOW
+                    Confidence.NOT_ASSESSED -> 0
+                }
         }
     }

@@ -33,6 +33,13 @@ data class AreaTimelineEntry(
     val summary: String,
 )
 
+enum class AreaDetailError {
+    NAME_EMPTY,
+    UPDATE_FAILED,
+    ARCHIVE_FAILED,
+    RESTORE_FAILED,
+}
+
 data class AreaDetailUiState(
     val area: Area? = null,
     val growingSpaces: List<GrowingSpace> = emptyList(),
@@ -45,6 +52,6 @@ data class AreaDetailUiState(
     val isLoading: Boolean = true,
     val loadError: Boolean = false,
     val showEditDialog: Boolean = false,
-    val editError: String? = null,
-    val actionError: String? = null,
+    val editError: AreaDetailError? = null,
+    val actionError: AreaDetailError? = null,
 )

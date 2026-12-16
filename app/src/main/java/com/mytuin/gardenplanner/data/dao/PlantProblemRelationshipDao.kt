@@ -21,6 +21,9 @@ interface PlantProblemRelationshipDao {
     @Query("SELECT * FROM plant_problem_relationship")
     suspend fun getAll(): List<PlantProblemRelationshipEntity>
 
+    @Query("SELECT * FROM plant_problem_relationship")
+    fun observeAll(): Flow<List<PlantProblemRelationshipEntity>>
+
     @Query("DELETE FROM plant_problem_relationship WHERE plant_id = :plantId")
     suspend fun deleteForPlant(plantId: String)
 }

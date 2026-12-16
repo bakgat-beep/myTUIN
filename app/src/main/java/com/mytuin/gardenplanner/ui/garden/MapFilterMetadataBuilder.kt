@@ -2,11 +2,14 @@ package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 
 /**
  * Pure read-only helper deriving seasonal match flags, filter option lists,
@@ -14,6 +17,12 @@ import com.mytuin.gardenplanner.domain.rules.SeasonResolver
  */
 internal object MapFilterMetadataBuilder {
     private const val UPCOMING_MONTH_RANGE = 2
+    private val PLANTING_FACT_KINDS =
+        setOf(
+            PlantTemporalFactKind.PLANTING_PERIOD,
+            PlantTemporalFactKind.SOWING_PERIOD,
+            PlantTemporalFactKind.TRANSPLANTING_PERIOD,
+        )
 
     fun computeSeasonMatches(
         garden: Garden,
@@ -21,11 +30,11 @@ internal object MapFilterMetadataBuilder {
         nowMillis: Long,
     ): Map<String, MapSeasonMatch> {
         val currentMonth = SeasonResolver.currentMonth(nowMillis, garden.resolvedZoneId())
-        val byPlant = temporalFacts.groupBy { it.plantId }
+        val byPlant = temporalFacts.filter { it.factKind in PLANTING_FACT_KINDS }.groupBy { it.plantId }
         return byPlant.mapValues { (_, facts) ->
             val windows =
                 facts.mapNotNull { fact ->
-                    val adapted = SeasonResolver.adaptWindow(fact, garden.hemisphere)
+                    val adapted = SeasonResolver.adaptWindow(fact, garden.effectiveHemisphere())
                     val start = adapted.startMonth
                     val end = adapted.endMonth
                     if (start != null && end != null) start to end else null
@@ -44,21 +53,28 @@ internal object MapFilterMetadataBuilder {
         activeInstances: List<PlantInstance>,
         plantMap: Map<String, Plant>,
         cultivarMap: Map<String, Cultivar>,
+        excludedLifecycles: Set<PlantInstanceLifecycle> = emptySet(),
     ): MapFilterOptions {
+        val eligibleInstances =
+            if (excludedLifecycles.isEmpty()) {
+                activeInstances
+            } else {
+                activeInstances.filter { it.lifecycle !in excludedLifecycles }
+            }
         val plants =
-            activeInstances
+            eligibleInstances
                 .mapNotNull { instance -> plantMap[instance.plantId] }
                 .distinctBy { it.id }
                 .sortedBy { it.canonicalName.lowercase() }
                 .map { MapFilterOption(id = it.id, label = it.canonicalName) }
         val families =
-            activeInstances
+            eligibleInstances
                 .mapNotNull { instance ->
                     plantMap[instance.plantId]?.family?.trim()?.takeIf { it.isNotEmpty() }
                 }.distinct()
                 .sorted()
         val cultivars =
-            activeInstances
+            eligibleInstances
                 .mapNotNull { instance -> instance.cultivarId?.let { cultivarMap[it] } }
                 .distinctBy { it.id }
                 .sortedBy { it.name.lowercase() }

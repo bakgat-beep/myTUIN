@@ -11,6 +11,8 @@ enum class MapThematicOverlay {
     ROTATION,
     PROBLEMS,
     EXPERIMENTS,
+    CAPACITY,
+    SUITABILITY,
 }
 
 enum class MapSeasonFilter {
@@ -57,6 +59,7 @@ data class MapFilterState(
     val showActivePlants: Boolean = true,
     val showHistoricalPlants: Boolean = false,
     val activeOverlay: MapThematicOverlay = MapThematicOverlay.NONE,
+    val selectedSuitabilityPlantId: String? = null,
     val selectedAreaId: String? = null,
     val selectedPlantId: String? = null,
     val selectedPlantFamily: String? = null,
@@ -80,6 +83,7 @@ data class MapFilterState(
                 showActivePlants &&
                 !showHistoricalPlants &&
                 activeOverlay == MapThematicOverlay.NONE &&
+                selectedSuitabilityPlantId == null &&
                 selectedAreaId == null &&
                 !hasPlantContentFilter &&
                 hiddenGrowingSpaceTypes.isEmpty() &&

@@ -36,11 +36,8 @@ data class CultivarDraft(
 )
 
 /**
- * Validates and persists a user-created or customized [Cultivar] and its sparse
- * [CultivarTraitOverride] inside a single transaction.
- *
- * Adding custom cultivars to a built-in species preserves the species record.
- * Editing a built-in cultivar saves as a new custom variety copy.
+ * Validates and persists a user-created or edited [Cultivar] (including pre-packaged
+ * cultivars) and its sparse [CultivarTraitOverride] inside a single transaction.
  */
 class SaveCustomCultivar
     @Inject
@@ -59,18 +56,8 @@ class SaveCustomCultivar
                         ?: throw NotFoundError("Plant", draft.plantId)
                 val now = clock.nowMillis()
                 val existing = draft.cultivarId?.let { id -> plantRepository.getCultivar(id) }
-                val isCloningBuiltIn = existing?.dataOrigin == DataOrigin.BUILT_IN
-                val targetId =
-                    when {
-                        existing == null -> idGenerator.newCultivarId()
-                        isCloningBuiltIn -> idGenerator.newCultivarId()
-                        else -> existing.id
-                    }
-                val origin =
-                    when {
-                        existing == null || isCloningBuiltIn -> DataOrigin.USER_CREATED
-                        else -> existing.dataOrigin
-                    }
+                val targetId = existing?.id ?: idGenerator.newCultivarId()
+                val origin = existing?.dataOrigin ?: DataOrigin.USER_CREATED
                 val cultivar =
                     Cultivar(
                         id = targetId,
@@ -79,10 +66,10 @@ class SaveCustomCultivar
                         description = draft.description?.trim()?.takeIf { it.isNotEmpty() },
                         notes = draft.notes?.trim()?.takeIf { it.isNotEmpty() },
                         status = existing?.status ?: RecordStatus.ACTIVE,
-                        createdAt = if (existing == null || isCloningBuiltIn) now else existing.createdAt,
+                        createdAt = existing?.createdAt ?: now,
                         updatedAt = now,
                         dataOrigin = origin,
-                        packId = if (isCloningBuiltIn) null else existing?.packId,
+                        packId = existing?.packId,
                     )
                 val override = buildOverride(targetId, origin, draft)
                 transactionRunner.runInTransaction {

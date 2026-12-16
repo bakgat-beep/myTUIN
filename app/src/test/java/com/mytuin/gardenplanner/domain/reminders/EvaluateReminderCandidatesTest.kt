@@ -381,6 +381,23 @@ class EvaluateReminderCandidatesTest {
             )
         }
 
+    @Test
+    fun evaluate_leavesBlankTitleAndBodyEmptyForPlatformLocalization() {
+        val now = 1_700_000_000_000L
+        val blankItem =
+            sampleItem(
+                id = "blank-1",
+                type = InboxItemType.WARNING,
+                priority = PlanningPriority.HIGH,
+            ).copy(title = "   ", description = null)
+
+        val plan = evaluator.evaluate(garden, listOf(blankItem), emptyMap(), DisplayPreferences.DEFAULTS, now)
+        val candidate = plan.candidates.single()
+        assertEquals("", candidate.title)
+        assertEquals("", candidate.body)
+        assertEquals(InboxItemType.WARNING, candidate.itemType)
+    }
+
     private fun sampleItem(
         id: String,
         type: InboxItemType,

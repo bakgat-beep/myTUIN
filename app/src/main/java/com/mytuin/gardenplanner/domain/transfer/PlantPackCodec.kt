@@ -20,6 +20,7 @@ object PlantPackSerializer {
                 "origin" to
                     pack.metadata.origin.id
                         .toJson(),
+                "sources" to pack.sources.toJsonArray(GardenBackupSerializer::encodeSource),
                 "plants" to pack.entries.toJsonArray(::encodeEntry),
             )
         return SimpleJson.encode(root, pretty = true)
@@ -35,6 +36,9 @@ object PlantPackSerializer {
             "numericFacts" to entry.numericFacts.toJsonArray(PlantJsonEncoder::encodeNumericFact),
             "temporalFacts" to entry.temporalFacts.toJsonArray(PlantJsonEncoder::encodeTemporalFact),
             "notes" to entry.notes.toJsonArray(PlantJsonEncoder::encodeNote),
+            "plantSources" to entry.plantSources.toJsonArray(PlantRelationsJsonCodec::encodePlantSource),
+            "relationships" to entry.relationships.toJsonArray(PlantRelationsJsonCodec::encodeRelationship),
+            "problemRelationships" to entry.problemRelationships.toJsonArray(PlantRelationsJsonCodec::encodeProblemRelationship),
         )
 
     fun starterTemplateJson(): String =
@@ -42,65 +46,184 @@ object PlantPackSerializer {
         {
           "format": "$PLANT_PACK_FORMAT",
           "version": $PLANT_PACK_VERSION,
-          "packId": "custom_starter_pack",
-          "packName": "Custom Starter Plants",
+          "packId": "custom_starter_pack_example",
+          "packName": "Custom Starter Pack (Sample - Replace Before Publishing)",
           "packVersion": "1.0.0",
           "origin": "user_imported",
+          "sources": [
+        ${starterSourceJson().prependIndent("    ")}
+          ],
           "plants": [
         ${starterEntryJson().prependIndent("    ")}
           ]
         }
         """.trimIndent()
 
-    private fun starterEntryJson(): String =
+    private fun starterSourceJson(): String =
         """
         {
-          "plant": {
-            "id": "plant_custom_borage",
-            "canonicalName": "Borage",
-            "scientificName": "Borago officinalis",
-            "family": "Boraginaceae",
-            "lifecycle": "annual",
-            "description": "Edible blue star-shaped flowers that attract pollinators.",
-            "lightRequirement": "full_sun",
-            "temperatureClass": "cool_season",
-            "frostSensitivity": "moderately_sensitive",
-            "containerSuitable": true,
-            "toxicity": "non_toxic"
-          },
-          "aliases": [{ "alias": "Starflower", "aliasType": "common_name" }],
-          "cultivars": [
-            {
-              "id": "cultivar_borage_alba",
-              "name": "Alba",
-              "description": "White-flowered selection with mild cucumber flavour."
-            }
-          ],
-          "cultivarOverrides": [
-            {
-              "cultivarId": "cultivar_borage_alba",
-              "daysToMaturityMin": 50,
-              "daysToMaturityMax": 60,
-              "spacingCm": 30,
-              "containerSuitable": true
-            }
-          ],
-          "multiValues": [
-            { "kind": "plant_role", "valueId": "pollinator_support" },
-            { "kind": "water_requirement", "valueId": "low" }
-          ],
-          "numericFacts": [
-            { "factKind": "spacing", "typicalValue": 35, "unit": "centimetre" },
-            { "factKind": "days_to_maturity", "minValue": 55, "maxValue": 65, "unit": "day" }
-          ],
-          "temporalFacts": [
-            { "factKind": "sowing_period", "startMonth": 4, "endMonth": 6 },
-            { "factKind": "harvest_period", "startMonth": 6, "endMonth": 9 }
-          ],
-          "notes": [
-            { "noteKind": "culinary_uses", "text": "Use fresh leaves and blossoms in salads and cold drinks." }
-          ]
+          "id": "source_example_rocket_guide",
+          "sourceType": "extension_service",
+          "status": "unverified",
+          "title": "Sample Extension Reference (Replace with Real Citation)",
+          "authorOrOrganisation": null,
+          "publicationDate": null,
+          "accessDate": null,
+          "url": null,
+          "geographicScope": "hemisphere",
+          "hemisphere": "southern",
+          "context": "sample_starter_template",
+          "notes": "Replace with a verifiable publication, institution, or seed packet reference."
         }
+        """.trimIndent()
+
+    private fun starterEntryJson(): String =
+        listOf(
+            "{",
+            starterPlantCoreJson().prependIndent("  ") + ",",
+            starterCultivarJson().prependIndent("  ") + ",",
+            starterMultiValuesJson().prependIndent("  ") + ",",
+            starterFactsAndNotesJson().prependIndent("  "),
+            "}",
+        ).joinToString("\n")
+
+    private fun starterPlantCoreJson(): String =
+        """
+        "plant": {
+          "id": "plant_custom_rocket",
+          "canonicalName": "Wild Rocket",
+          "scientificName": "Diplotaxis tenuifolia",
+          "genus": "Diplotaxis",
+          "species": "tenuifolia",
+          "family": "Brassicaceae",
+          "lifecycle": "perennial",
+          "description": "Sample entry: peppery salad green with a long harvest window. Replace or remove before publishing.",
+          "status": "active",
+          "growthRate": "fast",
+          "supportRequirement": "none",
+          "lightRequirement": "full_sun",
+          "shadeTolerance": "moderate",
+          "temperatureClass": "cool_season",
+          "frostSensitivity": "tolerant",
+          "heatTolerance": "moderate",
+          "droughtTolerance": "moderate",
+          "salinityTolerance": null,
+          "waterloggingTolerance": "low",
+          "maturity": "early",
+          "maintenanceDemand": "low",
+          "pollinationRequirement": "unknown",
+          "containerSuitable": true,
+          "fertilityRequirement": "moderate",
+          "toxicity": "non_toxic",
+          "dataOrigin": "user_imported"
+        },
+        "aliases": [
+          { "alias": "Arugula", "aliasType": "common_name", "language": "en" },
+          { "alias": "Wild Rucola", "aliasType": "synonym", "language": "en" },
+          { "alias": "Wilde Roeket", "aliasType": "common_name", "language": "af" }
+        ]
+        """.trimIndent()
+
+    private fun starterCultivarJson(): String =
+        """
+        "cultivars": [
+          {
+            "id": "cultivar_rocket_wasabi",
+            "name": "Wasabi Rocket",
+            "description": "Extra pungent serrated leaves.",
+            "notes": "Performs well in cool-season containers.",
+            "status": "active"
+          }
+        ],
+        "cultivarOverrides": [
+          {
+            "cultivarId": "cultivar_rocket_wasabi",
+            "daysToMaturityMin": 30,
+            "daysToMaturityMax": 40,
+            "daysToMaturityTypical": 35,
+            "spacingCm": 18,
+            "matureHeightCm": 30,
+            "matureWidthCm": 25,
+            "frostSensitivity": "tolerant",
+            "lightRequirement": "full_sun",
+            "growthHabit": "rosette",
+            "containerSuitable": true,
+            "diseaseResistanceNotes": "Tolerates flea beetle moderately well."
+          }
+        ]
+        """.trimIndent()
+
+    private fun starterMultiValuesJson(): String =
+        """
+        "multiValues": [
+          { "kind": "plant_role", "valueId": "leafy_green" },
+          { "kind": "plant_role", "valueId": "culinary" },
+          { "kind": "food_production_category", "valueId": "leaf" },
+          { "kind": "growth_habit", "valueId": "bushy" },
+          { "kind": "root_behaviour", "valueId": "shallow" },
+          { "kind": "growing_method", "valueId": "direct_sow" },
+          { "kind": "propagation_method", "valueId": "seed" },
+          { "kind": "planting_stock", "valueId": "seed" },
+          { "kind": "water_requirement", "valueId": "moderate" },
+          { "kind": "preferred_soil", "valueId": "loam" },
+          { "kind": "soil_drainage", "valueId": "moderate" },
+          { "kind": "rotation_group", "valueId": "rotationgroup_brassicaceae" }
+        ]
+        """.trimIndent()
+
+    private fun starterFactsAndNotesJson(): String =
+        """
+        "numericFacts": [
+          { "factKind": "spacing", "minValue": 15, "maxValue": 25, "typicalValue": 20, "unit": "centimetre" },
+          { "factKind": "row_spacing", "typicalValue": 30, "unit": "centimetre" },
+          { "factKind": "mature_height", "minValue": 25, "maxValue": 45, "typicalValue": 35, "unit": "centimetre" },
+          { "factKind": "mature_width", "typicalValue": 30, "unit": "centimetre" },
+          { "factKind": "seed_depth", "typicalValue": 0.5, "unit": "centimetre" },
+          { "factKind": "preferred_ph", "minValue": 6.0, "maxValue": 7.0, "unit": "ph" },
+          { "factKind": "days_to_maturity", "minValue": 35, "maxValue": 45, "typicalValue": 40, "unit": "day" }
+        ],
+        "temporalFacts": [
+          {
+            "factKind": "sowing_period",
+            "startMonth": 3,
+            "startDay": null,
+            "endMonth": 9,
+            "endDay": null,
+            "season": "autumn",
+            "hemisphere": "southern",
+            "geographicScope": "hemisphere",
+            "notes": "Cool-season sowing window for Southern Hemisphere temperate climates."
+          },
+          {
+            "factKind": "transplanting_period",
+            "startMonth": 4,
+            "endMonth": 9,
+            "season": "autumn",
+            "hemisphere": "southern",
+            "geographicScope": "hemisphere"
+          },
+          {
+            "factKind": "harvest_period",
+            "startMonth": 5,
+            "endMonth": 11,
+            "season": "winter",
+            "hemisphere": "southern",
+            "geographicScope": "hemisphere"
+          }
+        ],
+        "notes": [
+          { "noteKind": "culinary_uses", "text": "Cut outer leaves fresh for salads and garnishes." },
+          { "noteKind": "watering", "text": "Keep soil evenly moist to slow bolting and soften pungency." }
+        ],
+        "plantSources": [
+          {
+            "sourceId": "source_example_rocket_guide",
+            "sourceRelationship": "summarised",
+            "notes": "Sample link; replace with real provenance for each compiled species."
+          }
+        ],
+        "relationships": [],
+        "problemRelationships": []
         """.trimIndent()
 }
 
@@ -110,12 +233,16 @@ object PlantPackParser {
         val rootObj = parseRoot(jsonText, issues) ?: return ParsedPlantPackResult(null, null, issues)
         val version = validateHeader(rootObj, issues)
         val metadata = parseMetadata(rootObj, issues)
+        val sources =
+            decodeChildArray(rootObj, "sources", "$", issues) { o, p, iss ->
+                BackupRecordParsers.parseSource(o, p, iss)
+            }
         val entries = decodeEntries(rootObj, metadata, issues)
         val pack =
             if (issues.any { it.severity == IssueSeverity.ERROR }) {
                 null
             } else {
-                PlantPack(metadata = metadata, entries = entries)
+                PlantPack(metadata = metadata, entries = entries, sources = sources)
             }
         return ParsedPlantPackResult(version, pack, issues)
     }
@@ -149,12 +276,12 @@ object PlantPackParser {
         val version = root.fields["version"].asIntOrNull()
         if (version == null) {
             issues += ValidationIssue(IssueSeverity.ERROR, "$.version", "Missing numeric plant pack version.")
-        } else if (version != PLANT_PACK_VERSION) {
+        } else if (version !in PLANT_PACK_MIN_VERSION..PLANT_PACK_VERSION) {
             issues +=
                 ValidationIssue(
                     IssueSeverity.ERROR,
                     "$.version",
-                    "Unsupported plant pack version $version (expected $PLANT_PACK_VERSION).",
+                    "Unsupported plant pack version $version (expected $PLANT_PACK_MIN_VERSION..$PLANT_PACK_VERSION).",
                 )
         }
         return version
@@ -218,40 +345,42 @@ object PlantPackParser {
                 packId = parsedPlant.packId ?: metadata.packId,
                 packVersion = parsedPlant.packVersion ?: metadata.packVersion,
             )
+        val pid = enrichedPlant.id
         return PlantPackEntry(
             plant = enrichedPlant,
-            aliases =
-                decodeChildArray(
-                    obj,
-                    "aliases",
-                    path,
-                    issues,
-                ) { o, p, iss -> PlantJsonDecoder.parseAlias(o, p, iss, enrichedPlant.id) },
+            aliases = decodeChildArray(obj, "aliases", path, issues) { o, p, iss -> PlantJsonDecoder.parseAlias(o, p, iss, pid) },
             cultivars =
                 decodeChildArray(obj, "cultivars", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseCultivar(o, p, iss, enrichedPlant.id, metadata.origin)?.copy(
-                        packId = metadata.packId,
-                    )
+                    PlantJsonDecoder.parseCultivar(o, p, iss, pid, metadata.origin)?.copy(packId = metadata.packId)
                 },
             cultivarOverrides =
                 decodeChildArray(obj, "cultivarOverrides", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseCultivarOverride(o, p, iss)
+                    PlantJsonDecoder.parseCultivarOverride(o, p, iss, fallbackOrigin = metadata.origin)
                 },
             multiValues =
                 decodeChildArray(obj, "multiValues", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseMultiValue(o, p, iss, enrichedPlant.id)
+                    PlantJsonDecoder.parseMultiValue(o, p, iss, pid)
                 },
             numericFacts =
                 decodeChildArray(obj, "numericFacts", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseNumericFact(o, p, iss, enrichedPlant.id)
+                    PlantJsonDecoder.parseNumericFact(o, p, iss, pid)
                 },
             temporalFacts =
                 decodeChildArray(obj, "temporalFacts", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseTemporalFact(o, p, iss, enrichedPlant.id)
+                    PlantJsonDecoder.parseTemporalFact(o, p, iss, pid)
                 },
-            notes =
-                decodeChildArray(obj, "notes", path, issues) { o, p, iss ->
-                    PlantJsonDecoder.parseNote(o, p, iss, enrichedPlant.id)
+            notes = decodeChildArray(obj, "notes", path, issues) { o, p, iss -> PlantJsonDecoder.parseNote(o, p, iss, pid) },
+            plantSources =
+                decodeChildArray(obj, "plantSources", path, issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parsePlantSource(o, p, iss, pid)
+                },
+            relationships =
+                decodeChildArray(obj, "relationships", path, issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parseRelationship(o, p, iss, pid)
+                },
+            problemRelationships =
+                decodeChildArray(obj, "problemRelationships", path, issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parseProblemRelationship(o, p, iss, pid)
                 },
         )
     }

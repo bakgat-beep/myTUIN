@@ -30,6 +30,8 @@ class MapEditorController {
         private set
     var dragOriginalGeometry by mutableStateOf<Geometry?>(null)
         private set
+    var lastDragRejected by mutableStateOf(false)
+        private set
 
     val isDragging: Boolean
         get() = dragOriginalGeometry != null
@@ -38,6 +40,7 @@ class MapEditorController {
         startMeters: Coordinate,
         originalGeometry: Geometry,
     ) {
+        lastDragRejected = false
         dragVertexIndex = null
         dragStartMeters = startMeters
         dragCurrentMeters = startMeters
@@ -49,6 +52,7 @@ class MapEditorController {
         startMeters: Coordinate,
         originalGeometry: Geometry,
     ) {
+        lastDragRejected = false
         dragVertexIndex = index
         dragStartMeters = startMeters
         dragCurrentMeters = startMeters
@@ -61,10 +65,16 @@ class MapEditorController {
         }
     }
 
+    fun consumeRejectedDrag(): Boolean {
+        val rejected = lastDragRejected
+        lastDragRejected = false
+        return rejected
+    }
+
     /**
      * Ends the drag and returns the final geometry (with the drag
-     * delta applied), or null if nothing was being dragged.
-     * Resets all transient state either way.
+     * delta applied), or null if nothing was being dragged or the edit
+     * produced an invalid geometry. Resets all transient state either way.
      */
     fun endDrag(): Geometry? {
         val original = dragOriginalGeometry
@@ -74,19 +84,21 @@ class MapEditorController {
         val result =
             if (original != null && start != null && current != null) {
                 val delta = Coordinate(current.x - start.x, current.y - start.y)
-                if (vertexIndex != null) {
-                    MapEditorGeometryOps.replaceVertex(original as? Geometry.Polygon, vertexIndex, delta)
-                } else {
-                    MapEditorGeometryOps.translate(original, delta)
-                }
+                computeDraggedGeometry(original, vertexIndex, delta)
             } else {
                 null
             }
-        cancel()
+        lastDragRejected = original != null && result == null
+        resetDragFields()
         return result
     }
 
     fun cancel() {
+        lastDragRejected = false
+        resetDragFields()
+    }
+
+    private fun resetDragFields() {
         dragVertexIndex = null
         dragStartMeters = null
         dragCurrentMeters = null
@@ -103,10 +115,21 @@ class MapEditorController {
         val start = dragStartMeters ?: return null
         val current = dragCurrentMeters ?: return null
         val delta = Coordinate(current.x - start.x, current.y - start.y)
-        return if (dragVertexIndex != null) {
-            MapEditorGeometryOps.replaceVertex(original as? Geometry.Polygon, dragVertexIndex!!, delta)
+        return computeDraggedGeometry(original, dragVertexIndex, delta)
+    }
+
+    private fun computeDraggedGeometry(
+        original: Geometry,
+        vertexIndex: Int?,
+        delta: Coordinate,
+    ): Geometry? =
+        if (vertexIndex != null) {
+            when (original) {
+                is Geometry.Polygon -> MapEditorGeometryOps.replaceVertex(original, vertexIndex, delta)
+                is Geometry.LineString -> MapEditorGeometryOps.replaceLineStringVertex(original, vertexIndex, delta)
+                is Geometry.Point -> null
+            }
         } else {
             MapEditorGeometryOps.translate(original, delta)
         }
-    }
 }

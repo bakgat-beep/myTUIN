@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -65,6 +66,9 @@ private const val MIN_ZOOM_FACTOR = 0.25f
 private const val MAX_ZOOM_FACTOR = 8f
 private const val MAJOR_GRID_STEP_METRES = 5
 private const val MINOR_GRID_STEP_METRES = 1
+private const val MAX_GRID_LINES_PER_AXIS = 120
+private const val MIN_GRID_PIXEL_SPACING = 18f
+private val ADAPTIVE_GRID_STEPS = intArrayOf(1, 5, 10, 25, 50)
 private const val GRID_MINOR_STROKE_PX = 1f
 private const val GRID_MAJOR_STROKE_PX = 1.6f
 private const val SELECTION_STROKE_DP = 3f
@@ -98,12 +102,15 @@ private data class FallbackCanvasPalette(
 data class FallbackMapInteraction(
     val drawMode: MapEditMode = MapEditMode.SELECT,
     val drawVertices: List<Coordinate> = emptyList(),
+    val editGeometryEnabled: Boolean = false,
     val controller: MapEditorController? = null,
     val customTapHandler: ((Coordinate) -> Boolean)? = null,
     val onClearSelection: (() -> Unit)? = null,
     val onAddDrawVertex: ((Coordinate) -> Unit)? = null,
     val onSaveGeometry: ((MapShape, Geometry) -> Unit)? = null,
+    val onSaveTransform: ((MapShape, Geometry) -> Unit)? = null,
     val onMultiShapeHit: ((List<String>) -> Unit)? = null,
+    val onEditRejected: (() -> Unit)? = null,
 )
 
 @Immutable
@@ -199,36 +206,35 @@ fun ComposeFallbackMapCanvas(
     val selectedShape = selectedShapeId?.let { id -> shapes.firstOrNull { it.id == id } }
     val density = LocalDensity.current
     val hitTolerancePx = with(density) { HIT_TOLERANCE_DP.dp.toPx() }
-
     val latestProjection by rememberUpdatedState(projection)
     val latestShapes by rememberUpdatedState(shapes)
     val latestSelected by rememberUpdatedState(selectedShape)
     val latestInteraction by rememberUpdatedState(interaction)
     val latestOnShapeTap by rememberUpdatedState(onShapeTap)
-
     val drawMetrics = rememberDrawMetrics(density.density)
     val palette = fallbackCanvasPalette()
     val styledShapes = remember(shapes) { prepareStyledShapes(shapes) }
 
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(palette.background)
-                .clipToBounds()
-                .testTag("garden_map_fallback_canvas")
-                .onSizeChanged { canvasSize = it }
-                .fallbackCanvasGestures(
-                    hitTolerancePx = hitTolerancePx,
-                    projectionProvider = { latestProjection },
-                    shapesProvider = { latestShapes },
-                    selectedProvider = { latestSelected },
-                    interactionProvider = { latestInteraction },
-                    onShapeTapProvider = { latestOnShapeTap },
-                    onPanZoom = { zoomChange, panDeltaPx ->
-                        cameraState.applyPanZoom(zoomChange, panDeltaPx, latestProjection.pixelsPerMetre, shapes.isNotEmpty())
-                    },
-                ),
+    FallbackMapBox(
+        modifier = modifier,
+        background = palette.background,
+        onSizeChanged = { canvasSize = it },
+        hitTolerancePx = hitTolerancePx,
+        projectionProvider = { latestProjection },
+        shapesProvider = { latestShapes },
+        selectedProvider = { latestSelected },
+        interactionProvider = { latestInteraction },
+        onShapeTapProvider = { latestOnShapeTap },
+        onPanZoom = { zoom, pan, centroid ->
+            cameraState.applyPanZoom(
+                zoomChange = zoom,
+                panDeltaPx = pan,
+                pixelsPerMetre = latestProjection.pixelsPerMetre,
+                hasNonEmptyShapes = shapes.isNotEmpty(),
+                anchorPx = centroid,
+                canvasSize = latestProjection.canvasSize,
+            )
+        },
     ) {
         FallbackMapContent(
             projectionProvider = { latestProjection },
@@ -241,6 +247,43 @@ fun ComposeFallbackMapCanvas(
             palette = palette,
             onShapeTap = onShapeTap,
         )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun FallbackMapBox(
+    modifier: Modifier,
+    background: Color,
+    onSizeChanged: (IntSize) -> Unit,
+    hitTolerancePx: Float,
+    projectionProvider: () -> ComposeMapProjection,
+    shapesProvider: () -> List<MapShape>,
+    selectedProvider: () -> MapShape?,
+    interactionProvider: () -> FallbackMapInteraction?,
+    onShapeTapProvider: () -> ((String) -> Unit)?,
+    onPanZoom: (Float, Offset, Offset?) -> Unit,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(background)
+                .clipToBounds()
+                .testTag("garden_map_fallback_canvas")
+                .onSizeChanged(onSizeChanged)
+                .fallbackCanvasGestures(
+                    hitTolerancePx = hitTolerancePx,
+                    projectionProvider = projectionProvider,
+                    shapesProvider = shapesProvider,
+                    selectedProvider = selectedProvider,
+                    interactionProvider = interactionProvider,
+                    onShapeTapProvider = onShapeTapProvider,
+                    onPanZoom = onPanZoom,
+                ),
+    ) {
+        content()
     }
 }
 
@@ -266,15 +309,29 @@ private class FallbackCameraState(
     var panOffset by mutableStateOf(initialPanOffset)
     var handledRecenterTrigger by mutableIntStateOf(initialRecenterTrigger)
 
+    @Suppress("LongParameterList")
     fun applyPanZoom(
         zoomChange: Float,
         panDeltaPx: Offset,
         pixelsPerMetre: Float,
         hasNonEmptyShapes: Boolean,
+        anchorPx: Offset? = null,
+        canvasSize: IntSize = IntSize.Zero,
     ) {
         val nextZoom = (zoomFactor * zoomChange).coerceIn(MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR)
+        val effectiveZoomRatio = if (zoomFactor > 0f) nextZoom / zoomFactor else 1f
         val pxPerM = pixelsPerMetre.coerceAtLeast(MIN_BASE_PX_PER_METRE)
-        val nextPan = Coordinate(x = panOffset.x - panDeltaPx.x / pxPerM, y = panOffset.y + panDeltaPx.y / pxPerM)
+        val hasCanvas = canvasSize.width > 0 && canvasSize.height > 0
+        val anchorShiftPx =
+            if (anchorPx != null && hasCanvas && effectiveZoomRatio != 1f) {
+                val centerPx = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+                (anchorPx - centerPx) * (1f - effectiveZoomRatio)
+            } else {
+                Offset.Zero
+            }
+        val totalPanPx = panDeltaPx + anchorShiftPx
+        val nextPxPerM = pxPerM * effectiveZoomRatio
+        val nextPan = Coordinate(x = panOffset.x - totalPanPx.x / nextPxPerM, y = panOffset.y + totalPanPx.y / nextPxPerM)
         update(nextZoom, nextPan, hasNonEmptyShapes)
     }
 
@@ -379,7 +436,7 @@ private fun Modifier.fallbackCanvasGestures(
     selectedProvider: () -> MapShape?,
     interactionProvider: () -> FallbackMapInteraction?,
     onShapeTapProvider: () -> ((String) -> Unit)?,
-    onPanZoom: (zoomChange: Float, panDeltaPx: Offset) -> Unit,
+    onPanZoom: (zoomChange: Float, panDeltaPx: Offset, anchorPx: Offset?) -> Unit,
 ): Modifier =
     fallbackTapGestures(
         hitTolerancePx = hitTolerancePx,
@@ -475,10 +532,13 @@ private fun FallbackVectorCanvas(
         }
         val selectionGeometry = dragPreviewGeom ?: selectedShape?.geometry
         if (selectionGeometry != null) {
+            val showVertices =
+                selectedShape != null &&
+                    canEditGeometry(selectedShape, drawMode, interaction?.editGeometryEnabled == true) &&
+                    controller?.isDragging != true
             drawSelectionHighlight(
                 geometry = selectionGeometry,
-                drawMode = drawMode,
-                isDragging = controller?.isDragging == true,
+                showVertices = showVertices,
                 projection = projection,
                 metrics = drawMetrics,
                 palette = palette,
@@ -600,13 +660,24 @@ private fun DrawScope.drawMetricGrid(
     palette: FallbackCanvasPalette,
 ) {
     val bounds = projection.visibleBoundsMetres()
-    val startX = floor(bounds.minX).toInt()
-    val endX = ceil(bounds.maxX).toInt()
-    val startY = floor(bounds.minY).toInt()
-    val endY = ceil(bounds.maxY).toInt()
+    val spanX = (bounds.maxX - bounds.minX).coerceAtLeast(1.0)
+    val spanY = (bounds.maxY - bounds.minY).coerceAtLeast(1.0)
+    val maxSpan = maxOf(spanX, spanY)
+    val minStepByDensity =
+        ADAPTIVE_GRID_STEPS.firstOrNull { step ->
+            step * projection.pixelsPerMetre >= MIN_GRID_PIXEL_SPACING
+        } ?: ADAPTIVE_GRID_STEPS.last()
+    val minSafeStep = ceil(maxSpan / MAX_GRID_LINES_PER_AXIS).toInt().coerceAtLeast(MINOR_GRID_STEP_METRES)
+    val minorStep = maxOf(minStepByDensity, minSafeStep)
+    val majorStep = minorStep * MAJOR_GRID_STEP_METRES
 
-    for (x in startX..endX step MINOR_GRID_STEP_METRES) {
-        val isMajor = x % MAJOR_GRID_STEP_METRES == 0
+    val startX = (floor(bounds.minX / minorStep).toInt()) * minorStep
+    val endX = (ceil(bounds.maxX / minorStep).toInt()) * minorStep
+    val startY = (floor(bounds.minY / minorStep).toInt()) * minorStep
+    val endY = (ceil(bounds.maxY / minorStep).toInt()) * minorStep
+
+    for (x in startX..endX step minorStep) {
+        val isMajor = x % majorStep == 0
         val screenX = projection.toScreen(Coordinate(x.toDouble(), 0.0)).x
         drawLine(
             color = if (isMajor) palette.gridMajor else palette.gridMinor,
@@ -615,8 +686,8 @@ private fun DrawScope.drawMetricGrid(
             strokeWidth = if (isMajor) GRID_MAJOR_STROKE_PX else GRID_MINOR_STROKE_PX,
         )
     }
-    for (y in startY..endY step MINOR_GRID_STEP_METRES) {
-        val isMajor = y % MAJOR_GRID_STEP_METRES == 0
+    for (y in startY..endY step minorStep) {
+        val isMajor = y % majorStep == 0
         val screenY = projection.toScreen(Coordinate(0.0, y.toDouble())).y
         drawLine(
             color = if (isMajor) palette.gridMajor else palette.gridMinor,
@@ -721,8 +792,7 @@ private fun DrawScope.drawPointShape(
 @Suppress("LongParameterList")
 private fun DrawScope.drawSelectionHighlight(
     geometry: Geometry,
-    drawMode: MapEditMode,
-    isDragging: Boolean,
+    showVertices: Boolean,
     projection: ComposeMapProjection,
     metrics: FallbackDrawMetrics,
     palette: FallbackCanvasPalette,
@@ -731,7 +801,7 @@ private fun DrawScope.drawSelectionHighlight(
     when (geometry) {
         is Geometry.Polygon -> {
             drawPolygonShape(geometry.ring, Color.Transparent, palette.selection, metrics.selectionStrokePx, projection, path)
-            if (drawMode == MapEditMode.SELECT && !isDragging) {
+            if (showVertices) {
                 val uniqueCount = (geometry.ring.size - 1).coerceAtLeast(0)
                 geometry.ring.take(uniqueCount).forEach { vertex ->
                     val center = projection.toScreen(vertex)
@@ -745,7 +815,21 @@ private fun DrawScope.drawSelectionHighlight(
                 }
             }
         }
-        is Geometry.LineString -> drawLineShape(geometry.vertices, palette.selection, metrics.selectionStrokePx, projection, path)
+        is Geometry.LineString -> {
+            drawLineShape(geometry.vertices, palette.selection, metrics.selectionStrokePx, projection, path)
+            if (showVertices) {
+                geometry.vertices.forEach { vertex ->
+                    val center = projection.toScreen(vertex)
+                    drawCircle(color = palette.pointRing, radius = metrics.vertexRadiusPx, center = center)
+                    drawCircle(
+                        color = palette.selection,
+                        radius = metrics.vertexRadiusPx,
+                        center = center,
+                        style = Stroke(width = metrics.vertexBorderPx),
+                    )
+                }
+            }
+        }
         is Geometry.Point -> {
             val center = projection.toScreen(geometry.at)
             drawCircle(
@@ -842,7 +926,7 @@ private fun Modifier.fallbackPanZoomAndDragGestures(
     projectionProvider: () -> ComposeMapProjection,
     selectedProvider: () -> MapShape?,
     interactionProvider: () -> FallbackMapInteraction?,
-    onPanZoom: (zoomChange: Float, panDeltaPx: Offset) -> Unit,
+    onPanZoom: (zoomChange: Float, panDeltaPx: Offset, anchorPx: Offset?) -> Unit,
 ): Modifier =
     pointerInput(hitTolerancePx) {
         awaitEachGesture {
@@ -872,7 +956,7 @@ private suspend fun AwaitPointerEventScope.handlePointerGestureStream(
     projectionProvider: () -> ComposeMapProjection,
     selectedProvider: () -> MapShape?,
     interactionProvider: () -> FallbackMapInteraction?,
-    onPanZoom: (zoomChange: Float, panDeltaPx: Offset) -> Unit,
+    onPanZoom: (zoomChange: Float, panDeltaPx: Offset, anchorPx: Offset?) -> Unit,
 ) {
     val gesture = PointerGestureState()
     var active = true
@@ -920,7 +1004,7 @@ private fun handleSinglePointerChange(
     projection: ComposeMapProjection,
     selected: MapShape?,
     interaction: FallbackMapInteraction?,
-    onPanZoom: (zoomChange: Float, panDeltaPx: Offset) -> Unit,
+    onPanZoom: (zoomChange: Float, panDeltaPx: Offset, anchorPx: Offset?) -> Unit,
 ) {
     if (change == null) return
     val dist = hypot(change.position.x - startPosition.x, change.position.y - startPosition.y)
@@ -933,7 +1017,7 @@ private fun handleSinglePointerChange(
         if (gesture.draggingShape && projection.isReady) {
             interaction?.controller?.updateDrag(projection.toWorld(change.position))
         } else {
-            onPanZoom(1f, change.positionChange())
+            onPanZoom(1f, change.positionChange(), null)
         }
         change.consume()
     }
@@ -941,11 +1025,12 @@ private fun handleSinglePointerChange(
 
 private fun applyPinchZoomEvent(
     event: PointerEvent,
-    onPanZoom: (zoomChange: Float, panDeltaPx: Offset) -> Unit,
+    onPanZoom: (zoomChange: Float, panDeltaPx: Offset, anchorPx: Offset?) -> Unit,
 ) {
     val zoom = event.calculateZoom()
     val pan = event.calculatePan()
-    onPanZoom(zoom, pan)
+    val centroid = event.calculateCentroid(useCurrent = true).takeIf { it != Offset.Unspecified }
+    onPanZoom(zoom, pan, centroid)
     event.changes.forEach { it.consume() }
 }
 
@@ -958,32 +1043,50 @@ private fun shouldBeginShapeDrag(
 ): Boolean {
     val controller = interaction?.controller
     if (controller == null || selected == null) return false
+    val canSave =
+        if (interaction.drawMode == MapEditMode.MOVE) {
+            interaction.onSaveTransform != null || interaction.onSaveGeometry != null
+        } else {
+            interaction.onSaveGeometry != null
+        }
     val blocked =
         !projection.isReady ||
-            interaction.drawMode == MapEditMode.DRAW ||
+            !canMoveShape(selected, interaction.drawMode, interaction.editGeometryEnabled) ||
             interaction.customTapHandler != null ||
-            interaction.onSaveGeometry == null
+            !canSave
     if (blocked) return false
+    val allowVertexDrag = canEditGeometry(selected, interaction.drawMode, interaction.editGeometryEnabled)
     tryStartSelectedShapeDrag(
         startOffset = startPosition,
         hitTolerancePx = hitTolerancePx,
         projection = projection,
         selected = selected,
         controller = controller,
+        allowVertexDrag = allowVertexDrag,
     )
     return controller.isDragging
 }
 
+@Suppress("LongParameterList")
 private fun tryStartSelectedShapeDrag(
     startOffset: Offset,
     hitTolerancePx: Float,
     projection: ComposeMapProjection,
     selected: MapShape,
     controller: MapEditorController,
+    allowVertexDrag: Boolean,
 ) {
     val startCoord = projection.toWorld(startOffset)
-    val polygon = selected.geometry as? Geometry.Polygon
-    val vertexIndex = polygon?.let { findNearestVertexIndex(it, startOffset, projection, hitTolerancePx) }
+    val vertexIndex =
+        if (allowVertexDrag) {
+            when (val geom = selected.geometry) {
+                is Geometry.Polygon -> findNearestVertexIndex(geom, startOffset, projection, hitTolerancePx)
+                is Geometry.LineString -> findNearestLineVertexIndex(geom, startOffset, projection, hitTolerancePx)
+                is Geometry.Point -> null
+            }
+        } else {
+            null
+        }
     if (vertexIndex != null) {
         controller.beginVertexDrag(vertexIndex, startCoord, selected.geometry)
     } else {
@@ -1003,8 +1106,16 @@ private fun commitFallbackDrag(
 ) {
     val controller = interaction?.controller ?: return
     val committed = controller.endDrag()
-    if (committed != null && selected != null && committed != selected.geometry) {
-        interaction.onSaveGeometry?.invoke(selected, committed)
+    if (controller.consumeRejectedDrag()) {
+        interaction.onEditRejected?.invoke()
+    } else if (committed != null && selected != null && committed != selected.geometry) {
+        val saveFn =
+            if (interaction.drawMode == MapEditMode.MOVE) {
+                interaction.onSaveTransform ?: interaction.onSaveGeometry
+            } else {
+                interaction.onSaveGeometry
+            }
+        saveFn?.invoke(selected, committed)
     }
 }
 
@@ -1015,17 +1126,57 @@ private fun handleFallbackLongPress(
     selected: MapShape?,
     interaction: FallbackMapInteraction?,
 ) {
-    if (!projection.isReady || interaction?.drawMode == MapEditMode.DRAW) return
-    val polygon = selected?.geometry as? Geometry.Polygon ?: return
-    val saveFn = interaction?.onSaveGeometry ?: return
-    val deleteIndex = findNearestVertexIndex(polygon, pressOffset, projection, hitTolerancePx)
+    val target = selected ?: return
+    if (!projection.isReady || interaction == null) return
+    if (!canEditGeometry(target, interaction.drawMode, interaction.editGeometryEnabled)) return
+    val saveFn = interaction.onSaveGeometry ?: return
+    val rejectedFn = interaction.onEditRejected
+    when (val geom = target.geometry) {
+        is Geometry.Polygon -> handleFallbackPolygonLongPress(target, geom, pressOffset, hitTolerancePx, projection, saveFn, rejectedFn)
+        is Geometry.LineString -> handleFallbackLineLongPress(target, geom, pressOffset, hitTolerancePx, projection, saveFn, rejectedFn)
+        is Geometry.Point -> Unit
+    }
+}
+
+@Suppress("LongParameterList")
+private fun handleFallbackPolygonLongPress(
+    selected: MapShape,
+    geom: Geometry.Polygon,
+    pressOffset: Offset,
+    hitTolerancePx: Float,
+    projection: ComposeMapProjection,
+    saveFn: (MapShape, Geometry) -> Unit,
+    rejectedFn: (() -> Unit)?,
+) {
+    val deleteIndex = findNearestVertexIndex(geom, pressOffset, projection, hitTolerancePx)
     if (deleteIndex != null) {
-        MapEditorGeometryOps.deleteVertex(polygon, deleteIndex)?.let { saveFn(selected, it) }
+        MapEditorGeometryOps.deleteVertex(geom, deleteIndex)?.let { saveFn(selected, it) } ?: rejectedFn?.invoke()
         return
     }
-    val edgeIndex = findNearestEdgeIndex(polygon, pressOffset, projection, hitTolerancePx)
+    val edgeIndex = findNearestEdgeIndex(geom, pressOffset, projection, hitTolerancePx)
     if (edgeIndex != null) {
-        MapEditorGeometryOps.insertVertexAtEdgeMidpoint(polygon, edgeIndex)?.let { saveFn(selected, it) }
+        MapEditorGeometryOps.insertVertexAtEdgeMidpoint(geom, edgeIndex)?.let { saveFn(selected, it) } ?: rejectedFn?.invoke()
+    }
+}
+
+@Suppress("LongParameterList")
+private fun handleFallbackLineLongPress(
+    selected: MapShape,
+    geom: Geometry.LineString,
+    pressOffset: Offset,
+    hitTolerancePx: Float,
+    projection: ComposeMapProjection,
+    saveFn: (MapShape, Geometry) -> Unit,
+    rejectedFn: (() -> Unit)?,
+) {
+    val deleteIndex = findNearestLineVertexIndex(geom, pressOffset, projection, hitTolerancePx)
+    if (deleteIndex != null) {
+        MapEditorGeometryOps.deleteLineStringVertex(geom, deleteIndex)?.let { saveFn(selected, it) } ?: rejectedFn?.invoke()
+        return
+    }
+    val segIndex = findNearestSegmentIndex(geom.vertices, pressOffset, projection, hitTolerancePx)
+    if (segIndex != null) {
+        MapEditorGeometryOps.insertLineStringVertexAtSegmentMidpoint(geom, segIndex)?.let { saveFn(selected, it) } ?: rejectedFn?.invoke()
     }
 }
 
@@ -1085,17 +1236,43 @@ private fun findNearestVertexIndex(
     return bestIndex
 }
 
-private fun findNearestEdgeIndex(
-    polygon: Geometry.Polygon,
+private fun findNearestLineVertexIndex(
+    line: Geometry.LineString,
     targetPx: Offset,
     projection: ComposeMapProjection,
     hitTolerancePx: Float,
 ): Int? {
     var bestIndex: Int? = null
     var bestDist = hitTolerancePx
-    for (i in 0 until polygon.ring.lastIndex) {
-        val a = projection.toScreen(polygon.ring[i])
-        val b = projection.toScreen(polygon.ring[i + 1])
+    line.vertices.forEachIndexed { i, vertex ->
+        val screenPt = projection.toScreen(vertex)
+        val dist = hypot(screenPt.x - targetPx.x, screenPt.y - targetPx.y)
+        if (dist <= bestDist) {
+            bestDist = dist
+            bestIndex = i
+        }
+    }
+    return bestIndex
+}
+
+private fun findNearestEdgeIndex(
+    polygon: Geometry.Polygon,
+    targetPx: Offset,
+    projection: ComposeMapProjection,
+    hitTolerancePx: Float,
+): Int? = findNearestSegmentIndex(polygon.ring, targetPx, projection, hitTolerancePx)
+
+private fun findNearestSegmentIndex(
+    vertices: List<Coordinate>,
+    targetPx: Offset,
+    projection: ComposeMapProjection,
+    hitTolerancePx: Float,
+): Int? {
+    var bestIndex: Int? = null
+    var bestDist = hitTolerancePx
+    for (i in 0 until vertices.lastIndex) {
+        val a = projection.toScreen(vertices[i])
+        val b = projection.toScreen(vertices[i + 1])
         val dist = pointToSegmentDistancePx(targetPx, a, b)
         if (dist <= bestDist) {
             bestDist = dist

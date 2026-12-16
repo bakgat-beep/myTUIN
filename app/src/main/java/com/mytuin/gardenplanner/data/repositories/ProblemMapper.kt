@@ -23,6 +23,7 @@ fun ProblemEntity.toDomain(): Problem =
         plantInstanceId = plant_instance_id,
         notes = notes,
         priority = priority,
+        resolvedAt = resolved_at,
     )
 
 fun Problem.toEntity(): ProblemEntity =
@@ -43,6 +44,7 @@ fun Problem.toEntity(): ProblemEntity =
         plant_instance_id = plantInstanceId,
         notes = notes,
         priority = priority,
+        resolved_at = resolvedAt,
     )
 
 fun ProblemObservationEntity.toDomain(): ProblemObservation =

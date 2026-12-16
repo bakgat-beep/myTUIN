@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.domain.recommendations
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
@@ -21,6 +22,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
+import java.time.Instant
 
 @Suppress("TooManyFunctions")
 internal object RecommendationSiteEvaluators {
@@ -28,12 +30,22 @@ internal object RecommendationSiteEvaluators {
     private const val WEIGHT_MEDIUM = 1.0
     private const val WEIGHT_HIGH = 1.5
     private const val DRY_MOISTURE_PERCENT = 25.0
+    private const val SLIGHTLY_DRY_MOISTURE_PERCENT = 40.0
     private const val WET_MOISTURE_PERCENT = 80.0
     private const val CM_PER_METRE = 100.0
+    private const val MAX_WATER_INFRA_DISTANCE_M = 5.0
     private const val RECENT_WATERING_DAYS = 7L
     private val MODERATE_PLUS_SHADE = setOf(ShadeTolerance.MODERATE, ShadeTolerance.HIGH, ShadeTolerance.VERY_HIGH)
     private val HIGH_PLUS_SHADE = setOf(ShadeTolerance.HIGH, ShadeTolerance.VERY_HIGH)
     private val WATER_INFRASTRUCTURE = setOf(InfrastructureType.IRRIGATION, InfrastructureType.WATER_SOURCE)
+    private val WATER_SEVERITY_ORDER =
+        listOf(
+            WaterRequirement.VERY_HIGH,
+            WaterRequirement.HIGH,
+            WaterRequirement.MODERATE,
+            WaterRequirement.LOW,
+            WaterRequirement.VERY_LOW,
+        )
 
     fun evaluateLightFactor(
         plant: Plant,
@@ -100,6 +112,17 @@ internal object RecommendationSiteEvaluators {
             observed, LightRequirement.VARIABLE -> RecommendationFactorResult.EXCELLENT to baseConfidence
             LightRequirement.FULL_SUN -> computeFullSunResult(observed, shadeTolerance, baseConfidence)
             LightRequirement.PARTIAL_SHADE -> computePartialShadeResult(observed, shadeTolerance, baseConfidence)
+            LightRequirement.FULL_SHADE -> computeFullShadeResult(observed, baseConfidence)
+            else -> RecommendationFactorResult.GOOD to baseConfidence
+        }
+
+    private fun computeFullShadeResult(
+        observed: LightRequirement,
+        baseConfidence: Confidence,
+    ): Pair<RecommendationFactorResult, Confidence> =
+        when (observed) {
+            LightRequirement.FULL_SUN -> RecommendationFactorResult.POOR to baseConfidence
+            LightRequirement.PARTIAL_SHADE -> RecommendationFactorResult.MARGINAL to baseConfidence
             else -> RecommendationFactorResult.GOOD to baseConfidence
         }
 
@@ -176,6 +199,7 @@ internal object RecommendationSiteEvaluators {
                     title = "Improve drainage",
                     detail = "Use raised mounding or organic grit before planting.",
                     mitigatesDimension = SuitabilityDimension.WATER,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_DRAINAGE_FIT,
                 ),
             )
             return
@@ -186,27 +210,33 @@ internal object RecommendationSiteEvaluators {
                 .map { it.drainage }
                 .filter { it != SoilDrainage.UNKNOWN }
         if (preferredDrainages.isEmpty()) return
+        factors.add(buildDrainagePreferenceFactor(drainage, preferredDrainages, condition))
+    }
+
+    private fun buildDrainagePreferenceFactor(
+        drainage: SoilDrainage,
+        preferredDrainages: List<SoilDrainage>,
+        condition: SpaceConditionSummary,
+    ): EvaluatedFactor {
         val matched = drainage in preferredDrainages
         val result = if (matched) RecommendationFactorResult.EXCELLENT else RecommendationFactorResult.MARGINAL
-        factors.add(
-            EvaluatedFactor(
-                dimension = SuitabilityDimension.WATER,
-                result = result,
-                confidence = condition.drainage.confidence,
-                weight = if (matched) WEIGHT_LOW else WEIGHT_MEDIUM,
-                reasonType = if (matched) RecommendationReasonType.WATER_MATCH else RecommendationReasonType.WATER_CONSTRAINT,
-                shortSummary =
-                    if (matched) {
-                        "Soil drainage matches ${label(drainage.id)}"
-                    } else {
-                        "${label(drainage.id)} drainage vs ${preferredDrainages.joinToString("/") { label(it.id) }}"
-                    },
-                detailExplanation =
-                    "Site drainage is ${condition.drainage.summary ?: label(drainage.id)}; " +
-                        "plant prefers ${preferredDrainages.joinToString(", ") { label(it.id) }}.",
-                evidenceRefs = condition.drainage.sourceEvidence,
-                ruleId = RecommendationRuleRegistry.RULE_DRAINAGE_FIT,
-            ),
+        return EvaluatedFactor(
+            dimension = SuitabilityDimension.WATER,
+            result = result,
+            confidence = condition.drainage.confidence,
+            weight = if (matched) WEIGHT_LOW else WEIGHT_MEDIUM,
+            reasonType = if (matched) RecommendationReasonType.WATER_MATCH else RecommendationReasonType.WATER_CONSTRAINT,
+            shortSummary =
+                if (matched) {
+                    "Soil drainage matches ${label(drainage.id)}"
+                } else {
+                    "${label(drainage.id)} drainage vs ${preferredDrainages.joinToString("/") { label(it.id) }}"
+                },
+            detailExplanation =
+                "Site drainage is ${condition.drainage.summary ?: label(drainage.id)}; " +
+                    "plant prefers ${preferredDrainages.joinToString(", ") { label(it.id) }}.",
+            evidenceRefs = condition.drainage.sourceEvidence,
+            ruleId = RecommendationRuleRegistry.RULE_DRAINAGE_FIT,
         )
     }
 
@@ -220,8 +250,10 @@ internal object RecommendationSiteEvaluators {
         val waterReq =
             bundle.multiValues
                 .filterIsInstance<PlantMultiValue.WaterRequirementLevel>()
-                .firstOrNull()
-                ?.requirement ?: return
+                .map { it.requirement }
+                .filter { it != WaterRequirement.UNKNOWN }
+                .minByOrNull { req -> WATER_SEVERITY_ORDER.indexOf(req).let { if (it >= 0) it else WATER_SEVERITY_ORDER.size } }
+                ?: return
         val moisture = condition.moisturePercent.value
         val irrigation = findWaterInfrastructure(context)
         val recentWatering = findRecentWatering(context)
@@ -232,8 +264,9 @@ internal object RecommendationSiteEvaluators {
             conditions.add(
                 ConditionRequirement(
                     title = "Plan regular watering",
-                    detail = "Bed is dry for a high-water crop; water regularly or mulch.",
+                    detail = "Bed is dry for a moisture-demanding crop; water regularly or mulch.",
                     mitigatesDimension = SuitabilityDimension.WATER,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_WATER_DEMAND,
                 ),
             )
         }
@@ -259,8 +292,12 @@ internal object RecommendationSiteEvaluators {
         moisture: Double?,
         hasWaterSupport: Boolean,
     ): Boolean {
-        val isDry = moisture != null && moisture < DRY_MOISTURE_PERCENT
-        return waterReq == WaterRequirement.HIGH && isDry && !hasWaterSupport
+        if (moisture == null || hasWaterSupport) return false
+        return when (waterReq) {
+            WaterRequirement.VERY_HIGH -> moisture < SLIGHTLY_DRY_MOISTURE_PERCENT
+            WaterRequirement.HIGH, WaterRequirement.MODERATE -> moisture < DRY_MOISTURE_PERCENT
+            else -> false
+        }
     }
 
     private fun waterReasonType(result: RecommendationFactorResult): RecommendationReasonType =
@@ -291,7 +328,7 @@ internal object RecommendationSiteEvaluators {
             irrigation?.let { obj ->
                 add(
                     EvidenceRef(
-                        RecommendationEvidenceSourceType.GROWING_SPACE,
+                        RecommendationEvidenceSourceType.SPATIAL_OBJECT,
                         obj.id,
                         RecommendationEvidenceRole.SUPPORTS,
                         obj.name ?: "${label(obj.objectType.id)} available",
@@ -317,27 +354,47 @@ internal object RecommendationSiteEvaluators {
     ): RecommendationFactorResult =
         when {
             moisture == null -> RecommendationFactorResult.UNKNOWN
-            waterReq == WaterRequirement.HIGH && moisture < DRY_MOISTURE_PERCENT ->
+            waterReq == WaterRequirement.VERY_HIGH && moisture < SLIGHTLY_DRY_MOISTURE_PERCENT ->
                 if (hasWaterSupport) RecommendationFactorResult.GOOD else RecommendationFactorResult.MARGINAL
-            waterReq == WaterRequirement.LOW && moisture > WET_MOISTURE_PERCENT -> RecommendationFactorResult.POOR
+            (waterReq == WaterRequirement.HIGH || waterReq == WaterRequirement.MODERATE) && moisture < DRY_MOISTURE_PERCENT ->
+                if (hasWaterSupport) RecommendationFactorResult.GOOD else RecommendationFactorResult.MARGINAL
+            (waterReq == WaterRequirement.LOW || waterReq == WaterRequirement.VERY_LOW) && moisture > WET_MOISTURE_PERCENT ->
+                RecommendationFactorResult.POOR
             else -> RecommendationFactorResult.GOOD
         }
 
-    private fun findWaterInfrastructure(context: GardenContextInput): SpatialObject? =
-        context.spatialObjects.firstOrNull { obj ->
+    internal fun hasWaterSupport(context: GardenContextInput): Boolean =
+        findWaterInfrastructure(context) != null || findRecentWatering(context) != null
+
+    private fun findWaterInfrastructure(context: GardenContextInput): SpatialObject? {
+        val spaceGeom = context.space.geometry
+        return context.spatialObjects.firstOrNull { obj ->
+            val matchesLocation =
+                if (spaceGeom != null) {
+                    SpatialAdjacencyCalculator.minDistanceMetres(spaceGeom, obj.geometry) <= MAX_WATER_INFRA_DISTANCE_M
+                } else {
+                    context.space.areaId != null && obj.areaId == context.space.areaId
+                }
             obj.status == RecordStatus.ACTIVE &&
                 obj.objectType in WATER_INFRASTRUCTURE &&
-                (obj.areaId == null || obj.areaId == context.space.areaId)
+                matchesLocation
         }
+    }
 
-    private fun findRecentWatering(context: GardenContextInput): Activity? =
-        context.activities
+    private fun findRecentWatering(context: GardenContextInput): Activity? {
+        val currentMonth = Instant.ofEpochMilli(context.nowMillis).atZone(context.garden.resolvedZoneId()).monthValue
+        if (context.targetMonth != null && context.targetMonth != currentMonth) return null
+        return context.activities
             .filter { act ->
                 act.status == RecordStatus.ACTIVE &&
                     act.activityType == ActivityType.WATERING &&
-                    (act.growingSpaceId == context.space.id || (act.growingSpaceId == null && act.areaId == context.space.areaId)) &&
+                    (
+                        act.growingSpaceId == context.space.id ||
+                            (act.growingSpaceId == null && context.space.areaId != null && act.areaId == context.space.areaId)
+                    ) &&
                     SoilProfileInference.daysSinceEpochMillis(act.occurredAt, context.nowMillis) <= RECENT_WATERING_DAYS
             }.maxByOrNull { it.occurredAt }
+    }
 
     fun minSpaceDimensionCm(space: GrowingSpace): Double? {
         val candidates = listOfNotNull(space.lengthMetres, space.widthMetres, space.diameterMetres).filter { it > 0.0 }

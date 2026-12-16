@@ -22,6 +22,9 @@ class GrowingSpaceHistoryRepositoryImpl
         override suspend fun getHistoryForSpace(growingSpaceId: String): List<GrowingSpaceHistory> =
             growingSpaceHistoryDao.getForSpace(growingSpaceId).map { it.toDomain() }
 
+        override suspend fun getHistoryForGarden(gardenId: String): List<GrowingSpaceHistory> =
+            growingSpaceHistoryDao.getForGarden(gardenId).map { it.toDomain() }
+
         override suspend fun getHistoryAsOf(
             growingSpaceId: String,
             atMillis: Long,

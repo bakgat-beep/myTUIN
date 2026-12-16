@@ -18,7 +18,7 @@ interface SpatialObjectHistoryDao {
         """
         SELECT * FROM spatial_object_history
         WHERE spatial_object_id = :spatialObjectId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         """,
     )
     fun observeForObject(spatialObjectId: String): Flow<List<SpatialObjectHistoryEntity>>
@@ -27,7 +27,7 @@ interface SpatialObjectHistoryDao {
         """
         SELECT * FROM spatial_object_history
         WHERE spatial_object_id = :spatialObjectId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         """,
     )
     suspend fun getForObject(spatialObjectId: String): List<SpatialObjectHistoryEntity>
@@ -36,7 +36,7 @@ interface SpatialObjectHistoryDao {
         """
         SELECT * FROM spatial_object_history
         WHERE spatial_object_id = :spatialObjectId
-        ORDER BY valid_from DESC
+        ORDER BY valid_from DESC, valid_to DESC, id DESC
         LIMIT 1
         """,
     )
@@ -48,6 +48,7 @@ interface SpatialObjectHistoryDao {
         WHERE spatial_object_id = :spatialObjectId
           AND valid_from <= :atMillis
           AND valid_to > :atMillis
+        ORDER BY valid_to DESC, valid_from DESC, id DESC
         LIMIT 1
         """,
     )
@@ -55,6 +56,16 @@ interface SpatialObjectHistoryDao {
         spatialObjectId: String,
         atMillis: Long,
     ): SpatialObjectHistoryEntity?
+
+    @Query(
+        """
+        SELECT h.* FROM spatial_object_history h
+        INNER JOIN spatial_object so ON so.id = h.spatial_object_id
+        WHERE so.garden_id = :gardenId
+        ORDER BY h.valid_from DESC, h.valid_to DESC, h.id DESC
+        """,
+    )
+    suspend fun getForGarden(gardenId: String): List<SpatialObjectHistoryEntity>
 
     @Query("DELETE FROM spatial_object_history WHERE id = :id")
     suspend fun deleteById(id: String)

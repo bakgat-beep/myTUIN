@@ -384,4 +384,40 @@ class BedCapacityCalculatorTest {
         assertEquals(80.0, BedCapacityCalculator.resolvePrimaryFactCentimetres(metresRange) ?: 0.0, 1e-4)
         assertEquals(25.4, BedCapacityCalculator.resolvePrimaryFactCentimetres(inchesTypical) ?: 0.0, 1e-2)
     }
+
+    @Test
+    fun `summarizeBedCapacity propagates resolutionSource onto occupied crop shares`() {
+        val bushBean = plant(id = "p_bean", name = "Bush Bean")
+        val unknownPlant = plant(id = "p_unknown", name = "Mystery Herb")
+        val rangeFact =
+            PlantNumericFact(
+                plantId = bushBean.id,
+                factKind = PlantNumericFactKind.SPACING,
+                minValue = 20.0,
+                maxValue = 40.0,
+                typicalValue = null,
+                unit = QuantityUnit.CENTIMETRE,
+                notes = null,
+            )
+        val bed = space(id = "bed_1", lengthM = 2.0, widthM = 1.0, areaSqM = 2.0)
+        val instances =
+            listOf(
+                instance(id = "pi_range", plantId = bushBean.id, quantity = 2, lifecycle = PlantInstanceLifecycle.PLANTED),
+                instance(id = "pi_default", plantId = unknownPlant.id, quantity = 1, lifecycle = PlantInstanceLifecycle.PLANNED),
+            )
+        val summary =
+            BedCapacityCalculator.summarizeBedCapacity(
+                space = bed,
+                instances = instances,
+                plantsById = mapOf(bushBean.id to bushBean, unknownPlant.id to unknownPlant),
+                numericFactsByPlantId = mapOf(bushBean.id to listOf(rangeFact)),
+            )
+        val rangeShare = summary.cropShares.first { it.instanceId == "pi_range" }
+        val defaultShare = summary.cropShares.first { it.instanceId == "pi_default" }
+        assertEquals(SpacingResolutionSource.RANGE_MIDPOINT, rangeShare.resolutionSource)
+        assertTrue(rangeShare.isEstimatedSpacing)
+        assertEquals(SpacingResolutionSource.DEFAULT_FALLBACK, defaultShare.resolutionSource)
+        assertTrue(defaultShare.isEstimatedSpacing)
+        assertEquals(BedCapacityCalculator.DEFAULT_SPACING_CM, defaultShare.spacingCm, 1e-4)
+    }
 }

@@ -39,6 +39,7 @@ import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
 import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
 import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.garden.OccupiedCropShare
+import com.mytuin.gardenplanner.domain.garden.SpacingResolutionSource
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import kotlin.math.PI
 import kotlin.math.min
@@ -323,8 +324,8 @@ private fun CropShareRow(
     val pctInt = kotlin.math.round(share.percentOfBed ?: 0.0).toInt()
     val statusSuffix =
         if (share.isPlanned) " · ${stringResource(R.string.create_plant_status_planned)}" else ""
-    val estSuffix =
-        if (share.isEstimatedSpacing) " · ${stringResource(R.string.bed_capacity_estimated_spacing_short)}" else ""
+    val estSuffix = spacingProvenanceSuffix(share.resolutionSource, share.isEstimatedSpacing)
+    val isGenericFallback = share.resolutionSource == SpacingResolutionSource.DEFAULT_FALLBACK
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -339,7 +340,7 @@ private fun CropShareRow(
             Text(
                 text = stringResource(R.string.bed_capacity_crop_spacing_line_format, spacingText, estSuffix),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isGenericFallback) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Text(
@@ -356,6 +357,8 @@ private fun CropFitPreviewRow(
     unitSystem: UnitSystem,
 ) {
     val spacingText = UnitConverter.formatSpacingCm(estimate.spec.spacingCm, unitSystem)
+    val provenanceSuffix = spacingProvenanceSuffix(estimate.spec.resolutionSource, estimate.spec.isEstimatedFallback)
+    val isGenericFallback = estimate.spec.resolutionSource == SpacingResolutionSource.DEFAULT_FALLBACK
     val fitCount = estimate.additionalFitRemaining ?: estimate.maxInEmptyBed ?: 0
     val grid = estimate.gridLayout
     val fitLabel =
@@ -370,17 +373,44 @@ private fun CropFitPreviewRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "${estimate.spec.plantName} ($spacingText)",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f).padding(end = Spacing.s),
-        )
+        Column(modifier = Modifier.weight(1f).padding(end = Spacing.s)) {
+            Text(
+                text = "${estimate.spec.plantName} ($spacingText$provenanceSuffix)",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isGenericFallback) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+            if (isGenericFallback) {
+                Text(
+                    text = stringResource(R.string.bed_capacity_generic_fallback_warning),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
         Text(
             text = fitLabel,
             style = MaterialTheme.typography.labelMedium,
             color = if (fitCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun spacingProvenanceSuffix(
+    source: SpacingResolutionSource,
+    isEstimated: Boolean,
+): String {
+    val resId =
+        when (source) {
+            SpacingResolutionSource.CULTIVAR_OVERRIDE -> R.string.bed_capacity_source_cultivar_override
+            SpacingResolutionSource.TYPICAL_FACT -> if (isEstimated) R.string.bed_capacity_estimated_spacing_short else null
+            SpacingResolutionSource.RANGE_MIDPOINT -> R.string.bed_capacity_source_midpoint
+            SpacingResolutionSource.CONSERVATIVE_MAX -> R.string.bed_capacity_source_max_bound
+            SpacingResolutionSource.MATURE_WIDTH -> R.string.bed_capacity_source_mature_width
+            SpacingResolutionSource.LOWER_BOUND_FALLBACK -> R.string.bed_capacity_source_lower_bound
+            SpacingResolutionSource.DEFAULT_FALLBACK -> R.string.bed_capacity_source_default_fallback
+        }
+    return resId?.let { " · ${stringResource(it)}" }.orEmpty()
 }
 
 @Composable

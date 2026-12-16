@@ -30,4 +30,5 @@ data class Problem(
     val plantInstanceId: String?,
     val notes: String?,
     val priority: ProblemPriority?,
+    val resolvedAt: Long? = null,
 )

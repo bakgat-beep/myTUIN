@@ -162,6 +162,7 @@ class GardenMapHistoryViewModelTest {
             observeSpatialObjectsInGarden = ObserveSpatialObjectsInGarden(objectRepo),
             observePlantInstancesInGarden = ObservePlantInstancesInGarden(plantInstanceRepo),
             observePlants = ObservePlants(plantRepo),
+            plantRepository = plantRepo,
             growingSpaceHistoryRepository = spaceHistory,
             spatialObjectHistoryRepository = objectHistory,
             plantInstanceHistoryRepository = plantHistory,
@@ -758,5 +759,142 @@ class GardenMapHistoryViewModelTest {
 
             val state = vm.uiState.value as GardenMapHistoryUiState.Ready
             assertEquals(aucklandZone, state.zoneId)
+        }
+
+    @Test
+    fun `loads history with one batched query per table and zero per-entity calls`() =
+        runTest {
+            val clock = FakeClock(nowMillisValue = 1_750_000_000_000L)
+            val now = clock.nowMillis()
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(sampleSpace(id = "gs_1", name = "Bed 1", createdAt = now - 20_000L))
+                    insert(sampleSpace(id = "gs_2", name = "Bed 2", createdAt = now - 20_000L))
+                }
+            val objectRepo =
+                FakeSpatialObjectRepository().apply {
+                    listOf("so_1", "so_2").forEach { id ->
+                        insert(
+                            SpatialObject(
+                                id = id,
+                                gardenId = "garden_1",
+                                objectType = InfrastructureType.FENCE,
+                                geometry = oldGeometry(),
+                                status = RecordStatus.ACTIVE,
+                                name = id,
+                                description = null,
+                                areaId = null,
+                                notes = null,
+                                createdAt = now - 20_000L,
+                                updatedAt = now - 20_000L,
+                            ),
+                        )
+                    }
+                }
+            val plantInstanceRepo =
+                FakePlantInstanceRepository().apply {
+                    listOf("pi_1", "pi_2", "pi_3").forEach { id ->
+                        insert(
+                            PlantInstance(
+                                id = id,
+                                gardenId = "garden_1",
+                                plantId = "plant_tomato",
+                                status = RecordStatus.ACTIVE,
+                                cultivarId = null,
+                                growingSpaceId = "gs_1",
+                                spatialObjectId = null,
+                                name = id,
+                                quantity = 1,
+                                plannedDate = null,
+                                plantedDate = KnownDate(LocalDate.of(2025, 1, 1)),
+                                expectedEndDate = null,
+                                removedDate = null,
+                                plantingStock = null,
+                                lifecycle = PlantInstanceLifecycle.PLANTED,
+                                geometry = null,
+                                notes = null,
+                                createdAt = now - 10_000L,
+                                updatedAt = now - 10_000L,
+                            ),
+                        )
+                    }
+                }
+            val spaceHistory =
+                FakeGrowingSpaceHistoryRepository().apply {
+                    assignGardens(mapOf("gs_1" to "garden_1", "gs_2" to "garden_1", "gs_other" to "garden_2"))
+                    seed(
+                        listOf(
+                            sampleHistoryRow("gs_1", oldGeometry(), now - 20_000L, now - 10_000L),
+                            sampleHistoryRow("gs_other", oldGeometry(), now - 20_000L, now - 10_000L),
+                        ),
+                    )
+                }
+            val objectHistory =
+                FakeSpatialObjectHistoryRepository().apply {
+                    assignGardens(mapOf("so_1" to "garden_1", "so_other" to "garden_2"))
+                }
+            val plantHistory =
+                FakePlantInstanceHistoryRepository().apply {
+                    assignGardens(mapOf("pi_1" to "garden_1", "pi_other" to "garden_2"))
+                    seed(
+                        listOf(
+                            PlantInstanceHistory(
+                                id = "pih_1",
+                                plantInstanceId = "pi_1",
+                                growingSpaceId = null,
+                                spatialObjectId = null,
+                                geometry = null,
+                                validFrom = now - 10_000L,
+                                validTo = now - 5_000L,
+                                recordedAt = now - 5_000L,
+                                reason = "Initially unplaced",
+                            ),
+                            PlantInstanceHistory(
+                                id = "pih_other",
+                                plantInstanceId = "pi_other",
+                                growingSpaceId = "gs_other",
+                                spatialObjectId = null,
+                                geometry = null,
+                                validFrom = now - 10_000L,
+                                validTo = now - 5_000L,
+                                recordedAt = now - 5_000L,
+                                reason = "Other garden",
+                            ),
+                        ),
+                    )
+                }
+
+            val vm =
+                newViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = spaceRepo,
+                    objectRepo = objectRepo,
+                    plantInstanceRepo = plantInstanceRepo,
+                    spaceHistory = spaceHistory,
+                    objectHistory = objectHistory,
+                    plantHistory = plantHistory,
+                    clock = clock,
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, spaceHistory.getHistoryForGardenCalls)
+            assertEquals(1, objectHistory.getHistoryForGardenCalls)
+            assertEquals(1, plantHistory.getHistoryForGardenCalls)
+            assertEquals(0, spaceHistory.getHistoryForSpaceCalls)
+            assertEquals(0, objectHistory.getHistoryForObjectCalls)
+            assertEquals(0, plantHistory.getHistoryForCalls)
+
+            // Past instant: pi_1 had null growingSpaceId and must NOT leak its current space name,
+            // and lifecycle must be flagged as current-status rather than historical truth.
+            vm.setTime(now - 7_000L)
+            testScheduler.advanceUntilIdle()
+            val pastState = vm.uiState.value as GardenMapHistoryUiState.Ready
+            val entry = pastState.plantingsAtTime.single { it.id == "pi_1" }
+            assertEquals(null, entry.growingSpaceId)
+            assertEquals(null, entry.growingSpaceName)
+            assertTrue(entry.lifecycleIsCurrent)
+            assertTrue(pastState.plantingsAtTime.none { it.id == "pi_other" })
         }
 }

@@ -52,6 +52,9 @@ class PlantKnowledgeWriteRepositoryImpl
         override fun observeCultivarOverridesForPlant(plantId: String): Flow<List<CultivarTraitOverride>> =
             cultivarOverrideDao.observeForPlant(plantId).map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeAllCultivarOverrides(): Flow<List<CultivarTraitOverride>> =
+            cultivarOverrideDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
         override suspend fun getCultivarOverride(cultivarId: String): CultivarTraitOverride? =
             cultivarOverrideDao.getByCultivarId(cultivarId)?.toDomain()
 

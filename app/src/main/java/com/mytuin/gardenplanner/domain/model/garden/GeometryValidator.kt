@@ -57,6 +57,8 @@ object GeometryValidator {
 
     fun tryPolygon(ring: List<Coordinate>): Geometry.Polygon? = runCatching { Geometry.Polygon(ring) }.getOrNull()
 
+    fun tryLineString(vertices: List<Coordinate>): Geometry.LineString? = runCatching { Geometry.LineString(vertices) }.getOrNull()
+
     private fun hasAdjacentDuplicates(ring: List<Coordinate>): Boolean = (0 until ring.lastIndex).any { i -> ring[i] == ring[i + 1] }
 
     private fun hasNonZeroArea(ring: List<Coordinate>): Boolean {

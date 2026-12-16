@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.domain.reminders.ReminderNotifier
 import com.mytuin.gardenplanner.domain.reminders.ReminderPlan
 import com.mytuin.gardenplanner.domain.reminders.ReminderPostResult
 import com.mytuin.gardenplanner.domain.reminders.ReminderRouteTarget
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -69,23 +70,38 @@ class AndroidReminderNotifier
             gardenName: String,
             notificationId: Int,
             candidate: ReminderCandidate,
-        ) = NotificationCompat
-            .Builder(context, ReminderChannels.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_garden)
-            .setContentTitle(candidate.title)
-            .setContentText(candidate.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(candidate.body))
-            .setSubText(gardenName)
-            .setGroup(ReminderChannels.GROUP_KEY)
-            .setAutoCancel(true)
-            .setContentIntent(
-                ReminderNotificationIntents.createContentIntent(
-                    context = context,
-                    requestCode = notificationId,
-                    target = candidate.routeTarget,
-                ),
-            ).setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
+        ): android.app.Notification {
+            val displayTitle =
+                candidate.title.ifBlank { context.getString(fallbackTitleRes(candidate.itemType)) }
+            val displayBody = candidate.body.ifBlank { displayTitle }
+            return NotificationCompat
+                .Builder(context, ReminderChannels.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_garden)
+                .setContentTitle(displayTitle)
+                .setContentText(displayBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
+                .setSubText(gardenName)
+                .setGroup(ReminderChannels.GROUP_KEY)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    ReminderNotificationIntents.createContentIntent(
+                        context = context,
+                        requestCode = notificationId,
+                        target = candidate.routeTarget,
+                    ),
+                ).setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+        }
+
+        private fun fallbackTitleRes(type: InboxItemType): Int =
+            when (type) {
+                InboxItemType.ACTION -> R.string.notification_fallback_action
+                InboxItemType.WARNING -> R.string.notification_fallback_warning
+                InboxItemType.OBSERVATION_REQUEST -> R.string.notification_fallback_observation
+                InboxItemType.INFORMATION_REQUEST -> R.string.notification_fallback_information
+                InboxItemType.EXPERIMENT -> R.string.notification_fallback_experiment
+                InboxItemType.KNOWLEDGE -> R.string.notification_fallback_knowledge
+            }
 
         private fun buildSummaryNotification(
             gardenName: String,

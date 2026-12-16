@@ -46,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -71,9 +72,20 @@ fun PlantImportExportScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val launchers = rememberTransferLaunchers(viewModel)
 
+    val context = LocalContext.current
     LaunchedEffect(uiState.statusMessage, uiState.errorMessage) {
         val msg = uiState.statusMessage ?: uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        val resolved =
+            when (msg) {
+                is TransferMessage.Resource ->
+                    when (msg.args.size) {
+                        0 -> context.getString(msg.resId)
+                        1 -> context.getString(msg.resId, msg.args[0])
+                        else -> context.getString(msg.resId, msg.args[0], msg.args[1])
+                    }
+                is TransferMessage.Raw -> msg.text
+            }
+        snackbarHostState.showSnackbar(resolved)
         viewModel.clearMessages()
     }
 
@@ -106,6 +118,7 @@ internal class TransferLaunchers(
     val onExportCsv: () -> Unit,
     val onTemplateJson: () -> Unit,
     val onTemplateCsv: () -> Unit,
+    val onSaveSchemaGuide: () -> Unit,
 )
 
 @Composable
@@ -130,6 +143,10 @@ private fun rememberTransferLaunchers(viewModel: PlantImportExportViewModel): Tr
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
             if (uri != null) viewModel.exportStarterTemplate(uri.toString(), PlantImportFormat.CSV_SPREADSHEET)
         }
+    val saveSchemaGuide =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+            if (uri != null) viewModel.exportSchemaGuide(uri.toString())
+        }
     return TransferLaunchers(
         onPickFile = {
             pickFile.launch(
@@ -146,6 +163,7 @@ private fun rememberTransferLaunchers(viewModel: PlantImportExportViewModel): Tr
         onExportCsv = { exportCsv.launch(viewModel.suggestedExportFileName(PlantImportFormat.CSV_SPREADSHEET)) },
         onTemplateJson = { templateJson.launch(viewModel.suggestedTemplateFileName(PlantImportFormat.JSON_PACK)) },
         onTemplateCsv = { templateCsv.launch(viewModel.suggestedTemplateFileName(PlantImportFormat.CSV_SPREADSHEET)) },
+        onSaveSchemaGuide = { saveSchemaGuide.launch(PlantImportExportViewModel.SCHEMA_GUIDE_FILE_NAME) },
     )
 }
 
@@ -188,6 +206,7 @@ internal fun PlantImportExportBody(
                 onExportCsv = launchers.onExportCsv,
                 onTemplateJson = launchers.onTemplateJson,
                 onTemplateCsv = launchers.onTemplateCsv,
+                onSaveSchemaGuide = launchers.onSaveSchemaGuide,
             )
         }
     }
@@ -415,6 +434,7 @@ private fun PlantImportReportCard(report: PlantImportReport) {
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ExportAndTemplatesCard(
     isBusy: Boolean,
@@ -422,6 +442,7 @@ private fun ExportAndTemplatesCard(
     onExportCsv: () -> Unit,
     onTemplateJson: () -> Unit,
     onTemplateCsv: () -> Unit,
+    onSaveSchemaGuide: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().testTag("plant_export_card")) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
@@ -444,6 +465,11 @@ private fun ExportAndTemplatesCard(
                 Text(stringResource(R.string.plant_transfer_export_custom_csv))
             }
             HorizontalDivider()
+            Text(
+                text = stringResource(R.string.plant_transfer_templates_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(
                 onClick = onTemplateJson,
                 enabled = !isBusy,
@@ -457,6 +483,13 @@ private fun ExportAndTemplatesCard(
                 modifier = Modifier.fillMaxWidth().testTag("plant_template_csv_button"),
             ) {
                 Text(stringResource(R.string.plant_transfer_template_csv))
+            }
+            TextButton(
+                onClick = onSaveSchemaGuide,
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth().testTag("plant_schema_guide_button"),
+            ) {
+                Text(stringResource(R.string.plant_transfer_schema_guide))
             }
         }
     }

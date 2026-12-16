@@ -58,6 +58,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthStageLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.personalFindingCategoryLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.resolveFindingStatement
 import com.mytuin.gardenplanner.ui.components.labels.suitabilityDimensionLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Clay
@@ -279,7 +280,7 @@ private fun PersonalFindingsBlock(findings: List<PersonalFinding>) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
-                    Text(text = finding.statement, style = MaterialTheme.typography.bodySmall)
+                    Text(text = resolveFindingStatement(finding), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

@@ -236,4 +236,108 @@ class GardenHistoryTimelineTest {
         val timeline = GardenHistoryTimeline.build(now, spaces, emptyList())!!
         assertTrue(timeline.hasAnyHistory)
     }
+
+    @Test
+    fun `space history row with explicit null geometry does not substitute current geometry`() {
+        val currentGeom = polygonX(5.0)
+        val history = listOf(spaceHistoryRow(geometry = null, validFrom = t0, validTo = t1))
+        val spaces = listOf(spaceSnapshot(createdAt = t0, currentGeometry = currentGeom, history = history))
+        val timeline = GardenHistoryTimeline.build(now, spaces, emptyList())!!
+
+        assertTrue(timeline.shapesAt(tMid).isEmpty())
+        assertEquals(currentGeom, timeline.shapesAt(now).single().geometry)
+    }
+
+    @Test
+    fun `planting fallback pin uses area-weighted centroid for asymmetric space polygon`() {
+        val lShape =
+            Geometry.Polygon(
+                listOf(
+                    Coordinate(0.0, 0.0),
+                    Coordinate(4.0, 0.0),
+                    Coordinate(4.0, 1.0),
+                    Coordinate(1.0, 1.0),
+                    Coordinate(1.0, 4.0),
+                    Coordinate(0.0, 4.0),
+                    Coordinate(0.0, 0.0),
+                ),
+            )
+        val spaces = listOf(spaceSnapshot(id = "gs_l", createdAt = t0, currentGeometry = lShape))
+        val plantings =
+            listOf(
+                PlantingHistorySnapshot(
+                    id = "pi_1",
+                    plantName = "Tomato",
+                    cultivarName = null,
+                    activeFromMillis = t0,
+                    activeUntilMillis = null,
+                    isPlanned = false,
+                    currentSpaceId = "gs_l",
+                    currentSpaceName = "L Bed",
+                    currentGeometry = null,
+                    locationHistory = emptyList(),
+                    lifecycle = null,
+                    dateSummary = null,
+                ),
+            )
+        val timeline = GardenHistoryTimeline.build(now, spaces, emptyList(), plantings)!!
+        val pin = timeline.shapesAt(tMid).single { it.id == "hist_plant_pi_1" }.geometry as Geometry.Point
+        val expected = MapEditorGeometryOps.centroidOf(lShape)!!
+        assertEquals(expected.x, pin.at.x, 1e-9)
+        assertEquals(expected.y, pin.at.y, 1e-9)
+    }
+
+    @Test
+    fun `archived spaces and objects are hidden at and after archivedAt`() {
+        val archivedSpace =
+            spaceSnapshot(id = "gs_arch", createdAt = t0, currentGeometry = polygonX(0.0))
+                .copy(isArchived = true, archivedAt = t1)
+        val archivedObject =
+            objectSnapshot(id = "so_arch", createdAt = t0, currentGeometry = polygonX(5.0))
+                .copy(isArchived = true, archivedAt = t1)
+
+        val timeline = GardenHistoryTimeline.build(now, listOf(archivedSpace), listOf(archivedObject))!!
+        assertEquals(2, timeline.shapesAt(t1 - 1L).size)
+        assertTrue(timeline.shapesAt(t1).isEmpty())
+        assertTrue(timeline.shapesAt(now).isEmpty())
+    }
+
+    @Test
+    fun `viewport includes planting locationHistory geometry and plantingsAt exposes cultivarName`() {
+        val farPoint = Geometry.Point(Coordinate(75.0, 40.0))
+        val plantings =
+            listOf(
+                PlantingHistorySnapshot(
+                    id = "pi_hist",
+                    plantName = "Tomato",
+                    cultivarName = "Sungold",
+                    activeFromMillis = t0,
+                    activeUntilMillis = null,
+                    isPlanned = false,
+                    currentSpaceId = null,
+                    currentSpaceName = null,
+                    currentGeometry = Geometry.Point(Coordinate(1.0, 1.0)),
+                    locationHistory =
+                        listOf(
+                            com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory(
+                                id = "pih_1",
+                                plantInstanceId = "pi_hist",
+                                growingSpaceId = null,
+                                spatialObjectId = null,
+                                geometry = farPoint,
+                                validFrom = t0,
+                                validTo = t1,
+                                recordedAt = t1,
+                                reason = null,
+                            ),
+                        ),
+                    lifecycle = null,
+                    dateSummary = null,
+                ),
+            )
+        val timeline = GardenHistoryTimeline.build(now, emptyList(), emptyList(), plantings)!!
+        assertTrue(timeline.viewport.maxX >= 75.0)
+        assertTrue(timeline.viewport.maxY >= 40.0)
+        assertEquals("Sungold", timeline.plantingsAt(tMid).single().cultivarName)
+    }
 }

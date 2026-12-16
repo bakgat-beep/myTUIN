@@ -107,7 +107,7 @@ class EvaluateReminderCandidates
             spaceId: String?,
             nowMillis: Long,
         ): ReminderCandidate {
-            val title = item.title?.takeIf { it.isNotBlank() } ?: defaultTitle(item.itemType)
+            val title = item.title?.takeIf { it.isNotBlank() }.orEmpty()
             val body = item.description?.takeIf { it.isNotBlank() } ?: title
             return ReminderCandidate(
                 inboxItemId = item.id,
@@ -193,16 +193,6 @@ class EvaluateReminderCandidates
                     if (spaceId != null) ReminderRouteTarget.SpaceDetail(spaceId) else ReminderRouteTarget.Planner
                 InboxItemRelatedEntityType.PLAN -> ReminderRouteTarget.Planner
                 else -> ReminderRouteTarget.Inbox
-            }
-
-        private fun defaultTitle(type: InboxItemType): String =
-            when (type) {
-                InboxItemType.ACTION -> "Garden action"
-                InboxItemType.WARNING -> "Garden warning"
-                InboxItemType.OBSERVATION_REQUEST -> "Observation needed"
-                InboxItemType.INFORMATION_REQUEST -> "Garden details needed"
-                InboxItemType.EXPERIMENT -> "Experiment update"
-                InboxItemType.KNOWLEDGE -> "Garden note"
             }
 
         private fun signatureFor(item: InboxItem): String = "${item.id}|${item.priority.id}|${item.updatedAt}"

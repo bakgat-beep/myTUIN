@@ -1,12 +1,11 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
-import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
+import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
-import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthStage
-import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
@@ -20,20 +19,16 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
-import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 @Suppress("TooManyFunctions")
 internal object RecommendationGrowthStageEvaluator {
     private const val WEIGHT_LOW = 0.5
     private const val WEIGHT_MEDIUM = 1.0
-    private const val DEFAULT_GERMINATION_DAYS = 10L
     private const val SEEDLING_WINDOW_DAYS = 14L
     private const val ESTABLISHMENT_DAYS = 21L
-    private const val DEFAULT_MATURITY_DAYS = 75.0
     private const val REPRODUCTIVE_RATIO = 0.70
     private const val DRY_ESTABLISHMENT_MOISTURE = 35.0
-    private const val RECENT_WATERING_DAYS = 7L
 
     private val PAST_LIFECYCLES =
         setOf(
@@ -44,21 +39,23 @@ internal object RecommendationGrowthStageEvaluator {
         )
     private val REPRODUCTIVE_STAGES = setOf(GrowthStage.FLOWERING, GrowthStage.FRUITING, GrowthStage.BUD_FORMATION)
     private val EARLY_STAGES = setOf(GrowthStage.SEED, GrowthStage.GERMINATION, GrowthStage.SEEDLING, GrowthStage.ESTABLISHMENT)
-    private val WATER_INFRASTRUCTURE = setOf(InfrastructureType.IRRIGATION, InfrastructureType.WATER_SOURCE)
 
     data class GrowthStageOutcome(
         val evaluatedStage: GrowthStage?,
     )
 
+    @Suppress("LongParameterList")
     fun evaluate(
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
         condition: SpaceConditionSummary,
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
+        resolvedTraits: ResolvedCultivarTraits? = null,
+        effectiveInstances: List<PlantInstance> = context.plantInstances,
     ): GrowthStageOutcome {
         val activeInstances =
-            context.plantInstances.filter {
+            effectiveInstances.filter {
                 it.plantId == bundle.plant.id &&
                     it.growingSpaceId == context.space.id &&
                     it.status == RecordStatus.ACTIVE &&
@@ -67,7 +64,7 @@ internal object RecommendationGrowthStageEvaluator {
         val primaryInstance = activeInstances.maxByOrNull { it.updatedAt }
         val resolvedStage =
             if (primaryInstance != null) {
-                inferActiveStage(primaryInstance, context, bundle, condition)
+                inferActiveStage(primaryInstance, context, bundle, condition, resolvedTraits)
             } else {
                 inferCandidateStage(bundle, condition)
             }
@@ -78,6 +75,22 @@ internal object RecommendationGrowthStageEvaluator {
         }
 
         if (resolvedStage != null) {
+            val dtmDays = RecommendationSuccessionAndTimingEvaluator.resolveCandidateMaturityDays(bundle, resolvedTraits)
+            if (primaryInstance != null && dtmDays == null) {
+                factors.add(
+                    EvaluatedFactor(
+                        dimension = SuitabilityDimension.TIMING,
+                        result = RecommendationFactorResult.UNKNOWN,
+                        confidence = Confidence.LOW,
+                        weight = WEIGHT_LOW,
+                        reasonType = RecommendationReasonType.MISSING_INFORMATION,
+                        shortSummary = "Growth stage estimated (${RecommendationSiteEvaluators.label(resolvedStage.id)})",
+                        detailExplanation = "Days to maturity missing for ${bundle.plant.canonicalName}; stage cannot be confirmed.",
+                        missingInfoHint = "Add days to maturity for ${bundle.plant.canonicalName}",
+                        ruleId = RecommendationRuleRegistry.RULE_GROWTH_STAGE,
+                    ),
+                )
+            }
             evaluateStageSpecificRisks(resolvedStage, primaryInstance, context, bundle, condition, factors, conditions)
         }
         return GrowthStageOutcome(resolvedStage)
@@ -88,12 +101,13 @@ internal object RecommendationGrowthStageEvaluator {
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
         condition: SpaceConditionSummary,
+        resolvedTraits: ResolvedCultivarTraits?,
     ): GrowthStage =
         when (instance.lifecycle) {
             PlantInstanceLifecycle.DORMANT -> GrowthStage.DORMANCY
             PlantInstanceLifecycle.PLANNED ->
                 if (instance.plantingStock == PlantingStockType.SEED) GrowthStage.SEED else GrowthStage.ESTABLISHMENT
-            else -> inferElapsedGrowthStage(instance, context, bundle, condition)
+            else -> inferElapsedGrowthStage(instance, context, bundle, condition, resolvedTraits)
         }
 
     private fun inferElapsedGrowthStage(
@@ -101,21 +115,22 @@ internal object RecommendationGrowthStageEvaluator {
         context: GardenContextInput,
         bundle: PlantKnowledgeBundle,
         condition: SpaceConditionSummary,
+        resolvedTraits: ResolvedCultivarTraits?,
     ): GrowthStage {
         val plantedDate = instance.plantedDate?.date ?: return GrowthStage.UNKNOWN
-        val nowDate = Instant.ofEpochMilli(context.nowMillis).atZone(context.garden.resolvedZoneId()).toLocalDate()
-        val daysElapsed = ChronoUnit.DAYS.between(plantedDate, nowDate).coerceAtLeast(0L)
+        val targetDate = RecommendationSuccessionAndTimingEvaluator.resolveEvaluationStartDate(context)
+        val daysElapsed = ChronoUnit.DAYS.between(plantedDate, targetDate).coerceAtLeast(0L)
         if (instance.plantingStock == PlantingStockType.SEED) {
             inferSeedlingStage(daysElapsed, bundle)?.let { return it }
         }
-        return inferMaturityOrSeasonalStage(daysElapsed, bundle, context, condition)
+        return inferMaturityOrSeasonalStage(daysElapsed, bundle, context, condition, resolvedTraits)
     }
 
     private fun inferSeedlingStage(
         daysElapsed: Long,
         bundle: PlantKnowledgeBundle,
     ): GrowthStage? {
-        val germDays = factDays(bundle, PlantNumericFactKind.GERMINATION_TIME) ?: DEFAULT_GERMINATION_DAYS
+        val germDays = factDays(bundle, PlantNumericFactKind.GERMINATION_TIME) ?: return null
         return when {
             daysElapsed <= germDays -> GrowthStage.GERMINATION
             daysElapsed <= germDays + SEEDLING_WINDOW_DAYS -> GrowthStage.SEEDLING
@@ -128,19 +143,27 @@ internal object RecommendationGrowthStageEvaluator {
         bundle: PlantKnowledgeBundle,
         context: GardenContextInput,
         condition: SpaceConditionSummary,
+        resolvedTraits: ResolvedCultivarTraits?,
     ): GrowthStage {
-        val dtmDays = factDays(bundle, PlantNumericFactKind.DAYS_TO_MATURITY)?.toDouble() ?: DEFAULT_MATURITY_DAYS
-        return when {
-            daysElapsed <= ESTABLISHMENT_DAYS -> GrowthStage.ESTABLISHMENT
-            daysElapsed >= dtmDays.toLong() ||
-                isMonthInTemporalKind(bundle, context, condition, PlantTemporalFactKind.HARVEST_PERIOD) ->
-                GrowthStage.HARVESTABLE
-            daysElapsed >= (dtmDays * REPRODUCTIVE_RATIO).toLong() ||
-                isMonthInTemporalKind(bundle, context, condition, PlantTemporalFactKind.FRUITING_PERIOD) ->
-                GrowthStage.FRUITING
-            isMonthInTemporalKind(bundle, context, condition, PlantTemporalFactKind.FLOWERING_PERIOD) ->
-                GrowthStage.FLOWERING
-            else -> GrowthStage.VEGETATIVE
+        val dtmDays =
+            RecommendationSuccessionAndTimingEvaluator
+                .resolveCandidateMaturityDays(bundle, resolvedTraits)
+                ?.toDouble()
+        if (daysElapsed <= ESTABLISHMENT_DAYS) return GrowthStage.ESTABLISHMENT
+        return if (dtmDays != null && dtmDays > 0.0) {
+            when {
+                daysElapsed >= dtmDays.toLong() -> GrowthStage.HARVESTABLE
+                daysElapsed >= (dtmDays * REPRODUCTIVE_RATIO).toLong() -> GrowthStage.FRUITING
+                isMonthInTemporalKind(bundle, context, condition, PlantTemporalFactKind.FLOWERING_PERIOD) ->
+                    GrowthStage.FLOWERING
+                else -> GrowthStage.VEGETATIVE
+            }
+        } else {
+            when {
+                isMonthInTemporalKind(bundle, context, condition, PlantTemporalFactKind.FLOWERING_PERIOD) ->
+                    GrowthStage.FLOWERING
+                else -> GrowthStage.VEGETATIVE
+            }
         }
     }
 
@@ -171,8 +194,9 @@ internal object RecommendationGrowthStageEvaluator {
         factors: MutableList<EvaluatedFactor>,
     ) {
         val stageSusceptibilities = bundle.problemRelationships.any { it.growthStage != null }
-        val dryOrUnmeasured = (condition.moisturePercent.value ?: 0.0) < DRY_ESTABLISHMENT_MOISTURE
-        if (!condition.frostRiskActive && !dryOrUnmeasured && !stageSusceptibilities) return
+        val measuredMoisture = condition.moisturePercent.value
+        val isMeasuredDry = measuredMoisture != null && measuredMoisture < DRY_ESTABLISHMENT_MOISTURE
+        if (!condition.frostRiskActive && !isMeasuredDry && !stageSusceptibilities) return
         factors.add(
             EvaluatedFactor(
                 dimension = SuitabilityDimension.TIMING,
@@ -214,7 +238,7 @@ internal object RecommendationGrowthStageEvaluator {
             addDormancyStageFactor(bundle, evidence, factors)
             return
         }
-        evaluateDryAndFrostStageRisks(stage, context, condition, evidence, factors, conditions)
+        evaluateDryAndFrostStageRisks(stage, instance, context, condition, evidence, factors, conditions)
         evaluateStageProblemSusceptibility(stage, bundle, evidence, factors)
     }
 
@@ -241,6 +265,7 @@ internal object RecommendationGrowthStageEvaluator {
     @Suppress("LongParameterList")
     private fun evaluateDryAndFrostStageRisks(
         stage: GrowthStage,
+        instance: PlantInstance?,
         context: GardenContextInput,
         condition: SpaceConditionSummary,
         evidence: List<EvidenceRef>,
@@ -248,7 +273,17 @@ internal object RecommendationGrowthStageEvaluator {
         conditions: MutableList<ConditionRequirement>,
     ) {
         val moisture = condition.moisturePercent.value
-        val hasDryUnirrigatedSoil = moisture != null && moisture < DRY_ESTABLISHMENT_MOISTURE && !hasWaterSupport(context)
+        val hasWaterDemandWarning =
+            instance == null &&
+                factors.any {
+                    it.ruleId == RecommendationRuleRegistry.RULE_WATER_DEMAND &&
+                        (it.result == RecommendationFactorResult.MARGINAL || it.result == RecommendationFactorResult.POOR)
+                }
+        val hasDryUnirrigatedSoil =
+            moisture != null &&
+                moisture < DRY_ESTABLISHMENT_MOISTURE &&
+                !RecommendationSiteEvaluators.hasWaterSupport(context) &&
+                !hasWaterDemandWarning
         val stageLabel = RecommendationSiteEvaluators.label(stage.id)
         if (stage in EARLY_STAGES && hasDryUnirrigatedSoil) {
             factors.add(
@@ -269,6 +304,7 @@ internal object RecommendationGrowthStageEvaluator {
                     title = "Consistent moisture at $stageLabel",
                     detail = "Keep topsoil evenly damp during germination and early establishment.",
                     mitigatesDimension = SuitabilityDimension.TIMING,
+                    mitigatesRuleId = RecommendationRuleRegistry.RULE_GROWTH_STAGE,
                 ),
             )
         }
@@ -354,26 +390,9 @@ internal object RecommendationGrowthStageEvaluator {
         bundle.temporalFacts
             .filter { it.factKind == kind }
             .any { fact ->
-                val adapted = SeasonResolver.adaptWindow(fact, context.garden.hemisphere)
+                val adapted = SeasonResolver.adaptWindow(fact, context.garden.effectiveHemisphere())
                 val start = adapted.startMonth ?: return@any false
                 val end = adapted.endMonth ?: return@any false
                 SeasonResolver.isMonthInWindow(condition.evaluatedMonth, start, end)
             }
-
-    private fun hasWaterSupport(context: GardenContextInput): Boolean {
-        val hasIrrigation =
-            context.spatialObjects.any { obj ->
-                obj.status == RecordStatus.ACTIVE &&
-                    obj.objectType in WATER_INFRASTRUCTURE &&
-                    (obj.areaId == null || obj.areaId == context.space.areaId)
-            }
-        val hasRecentWatering =
-            context.activities.any { act ->
-                act.status == RecordStatus.ACTIVE &&
-                    act.activityType == ActivityType.WATERING &&
-                    (act.growingSpaceId == context.space.id || (act.growingSpaceId == null && act.areaId == context.space.areaId)) &&
-                    SoilProfileInference.daysSinceEpochMillis(act.occurredAt, context.nowMillis) <= RECENT_WATERING_DAYS
-            }
-        return hasIrrigation || hasRecentWatering
-    }
 }

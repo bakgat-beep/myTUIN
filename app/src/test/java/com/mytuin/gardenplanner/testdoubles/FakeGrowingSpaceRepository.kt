@@ -58,6 +58,7 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
         newGeometry: Geometry?,
         effectiveAt: Long,
         reason: String?,
+        preserveDimensions: Boolean,
     ) {
         if (store.value.none { it.id == id }) {
             throw NotFoundError("GrowingSpace", id)
@@ -66,22 +67,38 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
         store.value =
             store.value.map { space ->
                 if (space.id == id) {
-                    val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
-                    val newArea = dims?.areaSquareMetres ?: space.areaSquareMetres
-                    val newVolume =
-                        if (newGeometry is Geometry.Polygon && newArea != null && space.heightMetres != null) {
-                            newArea * space.heightMetres
-                        } else {
-                            space.volumeCubicMetres
-                        }
-                    space.copy(
-                        geometry = newGeometry,
-                        lengthMetres = dims?.lengthMetres ?: space.lengthMetres,
-                        widthMetres = dims?.widthMetres ?: space.widthMetres,
-                        areaSquareMetres = newArea,
-                        volumeCubicMetres = newVolume,
-                        updatedAt = effectiveAt,
-                    )
+                    if (preserveDimensions) {
+                        space.copy(geometry = newGeometry, updatedAt = effectiveAt)
+                    } else {
+                        val dims = newGeometry?.let(GeometryDimensionsCalculator::computeDimensions)
+                        val newArea = dims?.areaSquareMetres ?: space.areaSquareMetres
+                        val newVolume =
+                            if (newGeometry is Geometry.Polygon && newArea != null && space.heightMetres != null) {
+                                newArea * space.heightMetres
+                            } else {
+                                space.volumeCubicMetres
+                            }
+                        val newDiameter =
+                            when (newGeometry) {
+                                is Geometry.Polygon ->
+                                    if (space.diameterMetres != null) {
+                                        GeometryDimensionsCalculator.approximateDiameterMetres(newGeometry.ring)
+                                    } else {
+                                        null
+                                    }
+                                is Geometry.LineString -> null
+                                is Geometry.Point, null -> space.diameterMetres
+                            }
+                        space.copy(
+                            geometry = newGeometry,
+                            lengthMetres = dims?.lengthMetres ?: space.lengthMetres,
+                            widthMetres = dims?.widthMetres ?: space.widthMetres,
+                            diameterMetres = newDiameter,
+                            areaSquareMetres = newArea,
+                            volumeCubicMetres = newVolume,
+                            updatedAt = effectiveAt,
+                        )
+                    }
                 } else {
                     space
                 }
@@ -94,6 +111,7 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
         updatedAt: Long,
         lengthMetres: Double?,
         widthMetres: Double?,
+        diameterMetres: Double?,
         areaSquareMetres: Double?,
         volumeCubicMetres: Double?,
         preserveDimensions: Boolean,
@@ -111,6 +129,7 @@ class FakeGrowingSpaceRepository : GrowingSpaceRepository {
                             geometry = geometry,
                             lengthMetres = lengthMetres,
                             widthMetres = widthMetres,
+                            diameterMetres = diameterMetres,
                             areaSquareMetres = areaSquareMetres,
                             volumeCubicMetres = volumeCubicMetres,
                             updatedAt = updatedAt,

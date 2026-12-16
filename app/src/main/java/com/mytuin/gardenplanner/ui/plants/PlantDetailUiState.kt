@@ -114,6 +114,9 @@ data class PlantDetailUiState(
     val isSavingCultivar: Boolean = false,
     val cultivarSaveError: String? = null,
     val cultivarSaveErrorRes: Int? = null,
+    val isDeleting: Boolean = false,
+    val deleteError: String? = null,
+    val deleteErrorRes: Int? = null,
     val loadError: Boolean = false,
     val activeGardenId: String? = null,
 )

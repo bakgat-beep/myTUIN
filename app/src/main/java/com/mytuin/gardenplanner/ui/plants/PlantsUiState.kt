@@ -9,8 +9,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 
 enum class PlantsTab {
-    LIBRARY,
     MY_PLANTS,
+    LIBRARY,
 }
 
 enum class PlantCategory {
@@ -80,7 +80,7 @@ data class UserPlantSummaryItem(
 )
 
 data class PlantsUiState(
-    val selectedTab: PlantsTab = PlantsTab.LIBRARY,
+    val selectedTab: PlantsTab = PlantsTab.MY_PLANTS,
     val isLoading: Boolean = true,
     val hasError: Boolean = false,
     val searchQuery: String = "",
@@ -97,4 +97,7 @@ data class PlantsUiState(
     val selectedMyPlantsFilter: MyPlantsFilter = MyPlantsFilter.ALL,
     val myPlants: List<UserPlantSummaryItem> = emptyList(),
     val filteredMyPlants: List<UserPlantSummaryItem> = emptyList(),
+    val isSavingCultivar: Boolean = false,
+    val cultivarSaveError: String? = null,
+    val cultivarSaveErrorRes: Int? = null,
 )

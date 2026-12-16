@@ -205,6 +205,16 @@ class FakePlantRepository(
 
     override fun observeAllCultivars(): Flow<List<Cultivar>> = cultivars
 
+    override fun observeAllMultiValues(): Flow<List<PlantMultiValue>> = multiValues
+
+    override fun observeAllNumericFacts(): Flow<List<PlantNumericFact>> = numericFacts
+
+    override fun observeAllTemporalFacts(): Flow<List<PlantTemporalFact>> = temporalFacts
+
+    override fun observeAllRelationships(): Flow<List<PlantRelationship>> = relationships
+
+    override fun observeAllProblemRelationships(): Flow<List<PlantProblemRelationship>> = problemRelationships
+
     override suspend fun getAllCultivars(): List<Cultivar> = cultivars.value
 
     override suspend fun getAllMultiValues(): List<PlantMultiValue> = multiValues.value

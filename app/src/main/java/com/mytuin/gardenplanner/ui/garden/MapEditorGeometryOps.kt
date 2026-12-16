@@ -32,6 +32,7 @@ private const val CELL_CENTER_OFFSET = 0.5
 private const val NUDGE_STEPS = 4
 private const val NUDGE_DENOMINATOR = 5.0
 private const val MIN_POLYGON_VERTICES = 3
+private const val MIN_CIRCLE_SEGMENTS = 8
 private const val BOUNDARY_EPSILON = 1e-6
 
 data class BoundingBox(
@@ -49,6 +50,7 @@ data class BoundingBox(
  *
  * No MapLibre types. No Android. Testable in src/test.
  */
+@Suppress("TooManyFunctions")
 object MapEditorGeometryOps {
     fun translate(
         geometry: Geometry,
@@ -66,6 +68,44 @@ object MapEditorGeometryOps {
                 )
         }
 
+    fun rotate(
+        geometry: Geometry,
+        pivot: Coordinate,
+        angleRadians: Double,
+    ): Geometry {
+        if (!angleRadians.isFinite() || angleRadians == 0.0) return geometry
+        val cosA = cos(angleRadians)
+        val sinA = sin(angleRadians)
+
+        fun rotatePoint(c: Coordinate): Coordinate {
+            val dx = c.x - pivot.x
+            val dy = c.y - pivot.y
+            return Coordinate(
+                x = pivot.x + dx * cosA - dy * sinA,
+                y = pivot.y + dx * sinA + dy * cosA,
+            )
+        }
+        return when (geometry) {
+            is Geometry.Point -> geometry
+            is Geometry.LineString -> Geometry.LineString(geometry.vertices.map(::rotatePoint))
+            is Geometry.Polygon -> {
+                val rotatedRing = geometry.ring.map(::rotatePoint).toMutableList()
+                if (rotatedRing.isNotEmpty()) {
+                    rotatedRing[rotatedRing.lastIndex] = rotatedRing[0]
+                }
+                Geometry.Polygon(rotatedRing)
+            }
+        }
+    }
+
+    fun rotateByDegrees(
+        geometry: Geometry,
+        degrees: Double,
+    ): Geometry {
+        val pivot = centroidOf(geometry) ?: return geometry
+        return rotate(geometry, pivot, Math.toRadians(degrees))
+    }
+
     fun replaceVertex(
         polygon: Geometry.Polygon?,
         index: Int,
@@ -81,6 +121,46 @@ object MapEditorGeometryOps {
             newRing[0] = newRing[newRing.lastIndex]
         }
         return GeometryValidator.tryPolygon(newRing)
+    }
+
+    fun replaceLineStringVertex(
+        line: Geometry.LineString?,
+        index: Int,
+        delta: Coordinate,
+    ): Geometry.LineString? {
+        if (line == null || index !in line.vertices.indices) return null
+        val newVertices = line.vertices.toMutableList()
+        val orig = newVertices[index]
+        newVertices[index] = Coordinate(orig.x + delta.x, orig.y + delta.y)
+        return GeometryValidator.tryLineString(newVertices)
+    }
+
+    /**
+     * Removes vertices[index] from a LineString, preserving at least 2 vertices.
+     * Returns null if out of range or would leave fewer than 2 vertices.
+     */
+    fun deleteLineStringVertex(
+        line: Geometry.LineString,
+        index: Int,
+    ): Geometry.LineString? {
+        if (index !in line.vertices.indices || line.vertices.size <= 2) return null
+        val newVertices = line.vertices.toMutableList().apply { removeAt(index) }
+        return GeometryValidator.tryLineString(newVertices)
+    }
+
+    /**
+     * Inserts a midpoint vertex on the segment starting at vertices[segmentStartIndex].
+     */
+    fun insertLineStringVertexAtSegmentMidpoint(
+        line: Geometry.LineString,
+        segmentStartIndex: Int,
+    ): Geometry.LineString? {
+        if (segmentStartIndex < 0 || segmentStartIndex >= line.vertices.lastIndex) return null
+        val a = line.vertices[segmentStartIndex]
+        val b = line.vertices[segmentStartIndex + 1]
+        val midpoint = Coordinate((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+        val newVertices = line.vertices.toMutableList().apply { add(segmentStartIndex + 1, midpoint) }
+        return GeometryValidator.tryLineString(newVertices)
     }
 
     /**
@@ -117,32 +197,7 @@ object MapEditorGeometryOps {
         return GeometryValidator.tryPolygon(newRing)
     }
 
-    fun centroidOf(geometry: Geometry): Coordinate? =
-        when (geometry) {
-            is Geometry.Point -> geometry.at
-            is Geometry.LineString -> {
-                val verts = geometry.vertices
-                if (verts.isEmpty()) {
-                    null
-                } else {
-                    Coordinate(verts.map { it.x }.average(), verts.map { it.y }.average())
-                }
-            }
-            is Geometry.Polygon -> {
-                val ring = geometry.ring
-                if (ring.isEmpty()) {
-                    null
-                } else {
-                    val uniqueVerts =
-                        if (ring.size > 1 && ring.first() == ring.last()) {
-                            ring.dropLast(1)
-                        } else {
-                            ring
-                        }
-                    Coordinate(uniqueVerts.map { it.x }.average(), uniqueVerts.map { it.y }.average())
-                }
-            }
-        }
+    fun centroidOf(geometry: Geometry): Coordinate? = GeometryDimensionsCalculator.centroidOf(geometry)
 
     fun boundingBoxOf(geometry: Geometry): BoundingBox? {
         val coords =
@@ -207,6 +262,16 @@ object MapEditorGeometryOps {
             .sortedBy { (_, distance) -> distance }
             .map { (shape, _) -> shape }
     }
+
+    fun findExactGrowingSpacesForPoint(
+        point: Coordinate,
+        spaces: List<GrowingSpace>,
+    ): List<GrowingSpace> =
+        spaces
+            .mapNotNull { space -> space.geometry?.let { space to it } }
+            .filter { (_, geometry) -> containsPoint(geometry, point) }
+            .sortedBy { (_, geometry) -> geometryAreaOrderKey(geometry) }
+            .map { (space, _) -> space }
 
     fun findGrowingSpacesForPoint(
         point: Coordinate,
@@ -273,6 +338,23 @@ object MapEditorGeometryOps {
         val halfW = width.coerceAtLeast(MIN_BOX_SIZE_M) / 2.0
         val halfL = length.coerceAtLeast(MIN_BOX_SIZE_M) / 2.0
         return rectangle(centerX - halfW, centerY - halfL, centerX + halfW, centerY + halfL)
+    }
+
+    fun circlePolygon(
+        centerX: Double,
+        centerY: Double,
+        diameterMetres: Double,
+        segments: Int = 16,
+    ): Geometry.Polygon {
+        val safeSegments = segments.coerceAtLeast(MIN_CIRCLE_SEGMENTS)
+        val radius = (diameterMetres.coerceAtLeast(MIN_BOX_SIZE_M)) / 2.0
+        val ring =
+            MutableList(safeSegments + 1) { i ->
+                val angle = (2.0 * Math.PI * (i % safeSegments)) / safeSegments
+                Coordinate(centerX + radius * cos(angle), centerY + radius * sin(angle))
+            }
+        ring[ring.lastIndex] = ring.first()
+        return Geometry.Polygon(ring)
     }
 
     fun nextNonOverlappingRect(
@@ -380,7 +462,8 @@ object MapEditorGeometryOps {
         point: Coordinate,
     ): Boolean {
         if (ring.size < MIN_POLYGON_VERTICES) return false
-        if (distanceToLineString(ring, point) <= BOUNDARY_EPSILON) return true
+        val closedRing = if (ring.first() == ring.last()) ring else ring + ring.first()
+        if (distanceToLineString(closedRing, point) <= BOUNDARY_EPSILON) return true
         var inside = false
         var j = ring.lastIndex
         for (i in ring.indices) {

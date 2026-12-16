@@ -3,13 +3,16 @@ package com.mytuin.gardenplanner.ui.plants
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.files.FileAccess
+import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.transfer.ImportConflictChoice
 import com.mytuin.gardenplanner.domain.transfer.PlantCsvCodec
 import com.mytuin.gardenplanner.domain.transfer.PlantImportFormat
 import com.mytuin.gardenplanner.domain.transfer.PlantPackSerializer
+import com.mytuin.gardenplanner.domain.transfer.PlantSchemaGuide
 import com.mytuin.gardenplanner.domain.usecases.transfer.ExportPlantKnowledge
 import com.mytuin.gardenplanner.domain.usecases.transfer.ImportPlantKnowledge
 import com.mytuin.gardenplanner.domain.usecases.transfer.PlantExportScope
@@ -21,6 +24,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -31,6 +35,7 @@ class PlantImportExportViewModel
     constructor(
         private val importPlantKnowledge: ImportPlantKnowledge,
         private val exportPlantKnowledge: ExportPlantKnowledge,
+        private val rotationGroupRepository: RotationGroupRepository,
         private val fileAccess: FileAccess,
         private val clock: Clock,
     ) : ViewModel() {
@@ -68,11 +73,11 @@ class PlantImportExportViewModel
                         )
                     }
                 } catch (e: IOException) {
-                    handleFailure("Plant inspect failed", e, "Unable to read plant file.")
+                    handleFailure("Plant inspect failed", e, R.string.plant_transfer_error_read_file)
                 } catch (e: SecurityException) {
-                    handleFailure("Plant inspect failed", e, "Unable to read plant file.")
+                    handleFailure("Plant inspect failed", e, R.string.plant_transfer_error_read_file)
                 } catch (e: IllegalArgumentException) {
-                    handleFailure("Plant inspect failed", e, "Unable to parse plant file.")
+                    handleFailure("Plant inspect failed", e, R.string.plant_transfer_error_parse_file)
                 }
             }
         }
@@ -118,15 +123,19 @@ class PlantImportExportViewModel
                             preview = null,
                             conflictChoices = emptyMap(),
                             lastReport = report,
-                            statusMessage = "Processed $totalAdded plant(s), ${report.importedCultivars} cultivar(s).",
+                            statusMessage =
+                                TransferMessage.Resource(
+                                    R.string.plant_transfer_status_processed_format,
+                                    listOf(totalAdded, report.importedCultivars),
+                                ),
                         )
                     }
                 } catch (e: DomainError) {
-                    handleFailure("Plant import failed", e, "Plant import failed.")
+                    handleFailure("Plant import failed", e, R.string.plant_transfer_error_import_failed)
                 } catch (e: IllegalArgumentException) {
-                    handleFailure("Plant import failed", e, "Plant import failed.")
+                    handleFailure("Plant import failed", e, R.string.plant_transfer_error_import_failed)
                 } catch (e: IllegalStateException) {
-                    handleFailure("Plant import failed", e, "Plant import failed.")
+                    handleFailure("Plant import failed", e, R.string.plant_transfer_error_import_failed)
                 }
             }
         }
@@ -144,17 +153,21 @@ class PlantImportExportViewModel
                     _uiState.update {
                         it.copy(
                             isBusy = false,
-                            statusMessage = "Exported ${pack.entries.size} custom plant(s).",
+                            statusMessage =
+                                TransferMessage.Resource(
+                                    R.string.plant_transfer_status_exported_format,
+                                    listOf(pack.entries.size),
+                                ),
                         )
                     }
                 } catch (e: IOException) {
-                    handleFailure("Plant export failed", e, "Plant export failed.")
+                    handleFailure("Plant export failed", e, R.string.plant_transfer_error_export_failed)
                 } catch (e: SecurityException) {
-                    handleFailure("Plant export failed", e, "Plant export failed.")
+                    handleFailure("Plant export failed", e, R.string.plant_transfer_error_export_failed)
                 } catch (e: DomainError) {
-                    handleFailure("Plant export failed", e, "Plant export failed.")
+                    handleFailure("Plant export failed", e, R.string.plant_transfer_error_export_failed)
                 } catch (e: IllegalStateException) {
-                    handleFailure("Plant export failed", e, "Plant export failed.")
+                    handleFailure("Plant export failed", e, R.string.plant_transfer_error_export_failed)
                 }
             }
         }
@@ -174,12 +187,37 @@ class PlantImportExportViewModel
                         }
                     fileAccess.writeText(uri, text)
                     _uiState.update {
-                        it.copy(isBusy = false, statusMessage = "Starter template saved.")
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = TransferMessage.Resource(R.string.plant_transfer_status_template_saved),
+                        )
                     }
                 } catch (e: IOException) {
-                    handleFailure("Template export failed", e, "Could not save starter template.")
+                    handleFailure("Template export failed", e, R.string.plant_transfer_error_template_failed)
                 } catch (e: SecurityException) {
-                    handleFailure("Template export failed", e, "Could not save starter template.")
+                    handleFailure("Template export failed", e, R.string.plant_transfer_error_template_failed)
+                }
+            }
+        }
+
+        fun exportSchemaGuide(uri: String) {
+            if (_uiState.value.isBusy) return
+            viewModelScope.launch {
+                _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+                try {
+                    val rotationIds = rotationGroupRepository.observeSystemGroups().first().map { it.id }
+                    val guide = PlantSchemaGuide.generateMarkdown(rotationIds)
+                    fileAccess.writeText(uri, guide)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = TransferMessage.Resource(R.string.plant_transfer_status_guide_saved),
+                        )
+                    }
+                } catch (e: IOException) {
+                    handleFailure("Schema guide export failed", e, R.string.plant_transfer_error_guide_failed)
+                } catch (e: SecurityException) {
+                    handleFailure("Schema guide export failed", e, R.string.plant_transfer_error_guide_failed)
                 }
             }
         }
@@ -191,13 +229,17 @@ class PlantImportExportViewModel
         private fun handleFailure(
             logMsg: String,
             error: Throwable,
-            fallback: String,
+            fallbackResId: Int,
         ) {
             Log.w(TAG, logMsg, error)
-            _uiState.update { it.copy(isBusy = false, errorMessage = error.message ?: fallback) }
+            val msg =
+                error.message?.takeIf { it.isNotBlank() }?.let { TransferMessage.Raw(it) }
+                    ?: TransferMessage.Resource(fallbackResId)
+            _uiState.update { it.copy(isBusy = false, errorMessage = msg) }
         }
 
-        private companion object {
-            const val TAG = "PlantTransferVM"
+        companion object {
+            const val SCHEMA_GUIDE_FILE_NAME = "mytuin-plant-schema-guide.md"
+            private const val TAG = "PlantTransferVM"
         }
     }

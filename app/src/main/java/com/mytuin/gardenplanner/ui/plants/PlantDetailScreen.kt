@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -32,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +65,6 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
-import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.ui.components.ErrorState
@@ -131,9 +133,20 @@ fun PlantDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedCultivarId by remember { mutableStateOf<String?>(null) }
     var editingCultivarId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteCultivar by remember { mutableStateOf<ResolvedCultivarTraits?>(null) }
     var showCultivarEditor by remember { mutableStateOf(false) }
+    var showDeletePlantDialog by remember { mutableStateOf(false) }
     var inspectedSpaceId by remember { mutableStateOf<String?>(null) }
     var initialHandled by rememberSaveable(uiState.initialCultivarId) { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val deleteErrorText = uiState.deleteErrorRes?.let { stringResource(it) } ?: uiState.deleteError
+
+    LaunchedEffect(deleteErrorText) {
+        if (deleteErrorText != null) {
+            snackbarHostState.showSnackbar(deleteErrorText)
+            viewModel.clearDeleteError()
+        }
+    }
 
     LaunchedEffect(uiState.initialCultivarId, uiState.cultivarDetails) {
         val targetId = uiState.initialCultivarId
@@ -145,7 +158,16 @@ fun PlantDetailScreen(
 
     Scaffold(
         modifier = modifier,
-        topBar = { PlantDetailTopBar(plant = uiState.plant, onNavigateBack = onNavigateBack, onEditPlantClick = onEditPlantClick) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            PlantDetailTopBar(
+                plant = uiState.plant,
+                isDeleting = uiState.isDeleting,
+                onNavigateBack = onNavigateBack,
+                onEditPlantClick = onEditPlantClick,
+                onDeletePlantClick = { showDeletePlantDialog = true },
+            )
+        },
         bottomBar = { uiState.plant?.let { PlantDetailBottomBar(onAddClick = { onAddPlant(it.id, null) }) } },
     ) { innerPadding ->
         PlantDetailScaffoldBody(
@@ -170,7 +192,9 @@ fun PlantDetailScreen(
         uiState = uiState,
         selectedCultivarId = selectedCultivarId,
         editingCultivarId = editingCultivarId,
+        pendingDeleteCultivar = pendingDeleteCultivar,
         showCultivarEditor = showCultivarEditor,
+        showDeletePlantDialog = showDeletePlantDialog,
         inspectedSpaceId = inspectedSpaceId,
         onDismissSheet = { selectedCultivarId = null },
         onEditCultivar = { id ->
@@ -179,6 +203,21 @@ fun PlantDetailScreen(
             selectedCultivarId = null
             showCultivarEditor = true
         },
+        onRequestDeleteCultivar = { resolved ->
+            selectedCultivarId = null
+            showCultivarEditor = false
+            pendingDeleteCultivar = resolved
+        },
+        onConfirmDeleteCultivar = { resolved ->
+            pendingDeleteCultivar = null
+            viewModel.deleteCultivar(resolved.cultivar.id)
+        },
+        onDismissDeleteCultivar = { pendingDeleteCultivar = null },
+        onConfirmDeletePlant = {
+            showDeletePlantDialog = false
+            viewModel.deletePlant(onDeleted = onNavigateBack)
+        },
+        onDismissDeletePlant = { showDeletePlantDialog = false },
         onAddCultivar = { plantId, cultivarId ->
             selectedCultivarId = null
             onAddPlant(plantId, cultivarId)
@@ -202,8 +241,10 @@ fun PlantDetailScreen(
 @Composable
 private fun PlantDetailTopBar(
     plant: Plant?,
+    isDeleting: Boolean,
     onNavigateBack: () -> Unit,
     onEditPlantClick: (String) -> Unit,
+    onDeletePlantClick: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(plant?.canonicalName ?: stringResource(R.string.plant_detail_title)) },
@@ -214,18 +255,24 @@ private fun PlantDetailTopBar(
         },
         actions = {
             if (plant != null) {
+                IconButton(
+                    onClick = onDeletePlantClick,
+                    enabled = !isDeleting,
+                    modifier = Modifier.testTag("plant_detail_delete_button"),
+                ) {
+                    Icon(
+                        Icons.Filled.DeleteOutline,
+                        contentDescription = stringResource(R.string.plant_delete_action),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
                 TextButton(
                     onClick = { onEditPlantClick(plant.id) },
+                    enabled = !isDeleting,
                     modifier = Modifier.testTag("plant_detail_edit_button"),
                 ) {
                     Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
-                    val labelRes =
-                        if (plant.dataOrigin == DataOrigin.BUILT_IN) {
-                            R.string.plant_detail_copy_custom_action
-                        } else {
-                            R.string.plant_detail_edit_action
-                        }
-                    Text(stringResource(labelRes))
+                    Text(stringResource(R.string.plant_detail_edit_action))
                 }
             }
         },
@@ -277,10 +324,17 @@ private fun PlantDetailDialogs(
     uiState: PlantDetailUiState,
     selectedCultivarId: String?,
     editingCultivarId: String?,
+    pendingDeleteCultivar: ResolvedCultivarTraits?,
     showCultivarEditor: Boolean,
+    showDeletePlantDialog: Boolean,
     inspectedSpaceId: String?,
     onDismissSheet: () -> Unit,
     onEditCultivar: (String) -> Unit,
+    onRequestDeleteCultivar: (ResolvedCultivarTraits) -> Unit,
+    onConfirmDeleteCultivar: (ResolvedCultivarTraits) -> Unit,
+    onDismissDeleteCultivar: () -> Unit,
+    onConfirmDeletePlant: () -> Unit,
+    onDismissDeletePlant: () -> Unit,
     onAddCultivar: (plantId: String, cultivarId: String) -> Unit,
     onSaveCultivar: (com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft) -> Unit,
     onDismissEditor: () -> Unit,
@@ -299,6 +353,7 @@ private fun PlantDetailDialogs(
             onDismiss = onDismissSheet,
             onEditCultivar = { onEditCultivar(activeResolved.cultivar.id) },
             onAddCultivar = { onAddCultivar(currentPlant.id, activeResolved.cultivar.id) },
+            onDeleteCultivar = { onRequestDeleteCultivar(activeResolved) },
         )
     }
     if (showCultivarEditor) {
@@ -311,33 +366,95 @@ private fun PlantDetailDialogs(
             errorMessage = uiState.cultivarSaveErrorRes?.let { stringResource(it) } ?: uiState.cultivarSaveError,
             onSave = onSaveCultivar,
             onDismiss = onDismissEditor,
+            onDelete = editingResolved?.let { target -> { onRequestDeleteCultivar(target) } },
         )
     }
-    val inspectedSpot = inspectedSpaceId?.let { id -> uiState.spaceSuitabilities.firstOrNull { it.spaceId == id } }
-    val evaluation = inspectedSpot?.evaluation
-    if (inspectedSpot != null && evaluation != null) {
-        RecommendationDetailSheet(
-            evaluation = evaluation,
-            onDismiss = onDismissSpaceSheet,
-            onPlanCrop = { _ ->
-                onDismissSpaceSheet()
-                onOpenPlannerForSpace(inspectedSpot.spaceId)
-            },
-            onPlantNow = { cultivar ->
-                onDismissSpaceSheet()
-                onPlantCultivarInSpace(currentPlant.id, inspectedSpot.spaceId, cultivar?.id)
-            },
-            onRequestOverride = { cultivar ->
-                onDismissSpaceSheet()
-                onPlantCultivarInSpace(currentPlant.id, inspectedSpot.spaceId, cultivar?.id)
-            },
-            onRecordSoilConditions = {
-                onDismissSpaceSheet()
-                onOpenSoilDialog(inspectedSpot.spaceId)
-            },
-            onSelectCultivar = { cultivar -> onSelectSpaceCultivar(inspectedSpot.spaceId, cultivar.id) },
+    PlantDetailDeleteDialogs(
+        plantName = currentPlant.canonicalName,
+        activeInstanceCount = uiState.userInstances.size,
+        pendingDeleteCultivar = pendingDeleteCultivar,
+        showDeletePlantDialog = showDeletePlantDialog,
+        onConfirmDeleteCultivar = onConfirmDeleteCultivar,
+        onDismissDeleteCultivar = onDismissDeleteCultivar,
+        onConfirmDeletePlant = onConfirmDeletePlant,
+        onDismissDeletePlant = onDismissDeletePlant,
+    )
+    PlantDetailSpaceSheet(
+        plantId = currentPlant.id,
+        spaceSuitabilities = uiState.spaceSuitabilities,
+        inspectedSpaceId = inspectedSpaceId,
+        onDismissSpaceSheet = onDismissSpaceSheet,
+        onPlantCultivarInSpace = onPlantCultivarInSpace,
+        onOpenPlannerForSpace = onOpenPlannerForSpace,
+        onOpenSoilDialog = onOpenSoilDialog,
+        onSelectSpaceCultivar = onSelectSpaceCultivar,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantDetailDeleteDialogs(
+    plantName: String,
+    activeInstanceCount: Int,
+    pendingDeleteCultivar: ResolvedCultivarTraits?,
+    showDeletePlantDialog: Boolean,
+    onConfirmDeleteCultivar: (ResolvedCultivarTraits) -> Unit,
+    onDismissDeleteCultivar: () -> Unit,
+    onConfirmDeletePlant: () -> Unit,
+    onDismissDeletePlant: () -> Unit,
+) {
+    if (pendingDeleteCultivar != null) {
+        DeleteCultivarConfirmationDialog(
+            cultivarName = pendingDeleteCultivar.cultivar.name,
+            onConfirm = { onConfirmDeleteCultivar(pendingDeleteCultivar) },
+            onDismiss = onDismissDeleteCultivar,
         )
     }
+    if (showDeletePlantDialog) {
+        DeletePlantConfirmationDialog(
+            plantName = plantName,
+            activeInstanceCount = activeInstanceCount,
+            onConfirm = onConfirmDeletePlant,
+            onDismiss = onDismissDeletePlant,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantDetailSpaceSheet(
+    plantId: String,
+    spaceSuitabilities: List<SpaceSuitabilityUi>,
+    inspectedSpaceId: String?,
+    onDismissSpaceSheet: () -> Unit,
+    onPlantCultivarInSpace: (plantId: String, spaceId: String, cultivarId: String?) -> Unit,
+    onOpenPlannerForSpace: (spaceId: String) -> Unit,
+    onOpenSoilDialog: (spaceId: String) -> Unit,
+    onSelectSpaceCultivar: (spaceId: String, cultivarId: String) -> Unit,
+) {
+    val inspectedSpot = inspectedSpaceId?.let { id -> spaceSuitabilities.firstOrNull { it.spaceId == id } } ?: return
+    val evaluation = inspectedSpot.evaluation ?: return
+    RecommendationDetailSheet(
+        evaluation = evaluation,
+        onDismiss = onDismissSpaceSheet,
+        onPlanCrop = { _ ->
+            onDismissSpaceSheet()
+            onOpenPlannerForSpace(inspectedSpot.spaceId)
+        },
+        onPlantNow = { cultivar ->
+            onDismissSpaceSheet()
+            onPlantCultivarInSpace(plantId, inspectedSpot.spaceId, cultivar?.id)
+        },
+        onRequestOverride = { cultivar ->
+            onDismissSpaceSheet()
+            onPlantCultivarInSpace(plantId, inspectedSpot.spaceId, cultivar?.id)
+        },
+        onRecordSoilConditions = {
+            onDismissSpaceSheet()
+            onOpenSoilDialog(inspectedSpot.spaceId)
+        },
+        onSelectCultivar = { cultivar -> onSelectSpaceCultivar(inspectedSpot.spaceId, cultivar.id) },
+    )
 }
 
 @Composable
@@ -1076,6 +1193,11 @@ private fun SourcesCard(
                 }
             }
             if (expanded) {
+                Text(
+                    text = stringResource(R.string.plant_detail_sources_scope_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 sources.forEachIndexed { index, src ->
                     if (index > 0) HorizontalDivider()
                     PlantDetailSourceRow(src = src, onSourceClick = onSourceClick)

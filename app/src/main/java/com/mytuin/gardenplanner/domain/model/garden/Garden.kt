@@ -85,3 +85,16 @@ fun Garden?.resolvedZoneId(): ZoneId {
     val raw = this?.timezone?.trim()?.takeIf { it.isNotEmpty() } ?: return ZoneOffset.UTC
     return runCatching { ZoneId.of(raw) }.getOrDefault(ZoneOffset.UTC)
 }
+
+fun Garden.effectiveHemisphere(): Hemisphere {
+    if (hemisphere != Hemisphere.UNKNOWN) return hemisphere
+    val lat = latitude ?: return Hemisphere.UNKNOWN
+    if (!lat.isFinite() || lat !in MIN_LATITUDE..MAX_LATITUDE) return Hemisphere.UNKNOWN
+    return when {
+        kotlin.math.abs(lat) < EQUATORIAL_BAND_DEG -> Hemisphere.EQUATORIAL
+        lat > 0.0 -> Hemisphere.NORTHERN
+        else -> Hemisphere.SOUTHERN
+    }
+}
+
+private const val EQUATORIAL_BAND_DEG = 10.0

@@ -229,14 +229,16 @@ internal object PlantJsonDecoder {
         path: String,
         issues: MutableList<ValidationIssue>,
         defaultCultivarId: String? = null,
+        fallbackOrigin: DataOrigin = DataOrigin.USER_IMPORTED,
     ): CultivarTraitOverride? {
         val cultivarId = obj.fields["cultivarId"].asStringOrNull() ?: defaultCultivarId
         if (cultivarId.isNullOrBlank()) {
             issues += ValidationIssue(IssueSeverity.ERROR, "$path.cultivarId", "Cultivar override requires cultivarId.")
             return null
         }
-        val minDays = obj.fields["daysToMaturityMin"].asIntOrNull()
-        val maxDays = obj.fields["daysToMaturityMax"].asIntOrNull()
+        val minDays = validatePositiveInt(obj, "daysToMaturityMin", path, issues)
+        val maxDays = validatePositiveInt(obj, "daysToMaturityMax", path, issues)
+        val typicalDays = validatePositiveInt(obj, "daysToMaturityTypical", path, issues)
         if (minDays != null && maxDays != null && minDays > maxDays) {
             issues += ValidationIssue(IssueSeverity.ERROR, "$path.daysToMaturityMin", "daysToMaturityMin cannot exceed daysToMaturityMax.")
         }
@@ -244,17 +246,43 @@ internal object PlantJsonDecoder {
             cultivarId = cultivarId,
             daysToMaturityMin = minDays,
             daysToMaturityMax = maxDays,
-            daysToMaturityTypical = obj.fields["daysToMaturityTypical"].asIntOrNull(),
-            spacingCm = obj.fields["spacingCm"].asDoubleOrNull(),
-            matureHeightCm = obj.fields["matureHeightCm"].asDoubleOrNull(),
-            matureWidthCm = obj.fields["matureWidthCm"].asDoubleOrNull(),
+            daysToMaturityTypical = typicalDays,
+            spacingCm = validateNonNegativeDouble(obj, "spacingCm", path, issues),
+            matureHeightCm = validateNonNegativeDouble(obj, "matureHeightCm", path, issues),
+            matureWidthCm = validateNonNegativeDouble(obj, "matureWidthCm", path, issues),
             frostSensitivity = validateOptionalVocab(obj, "frostSensitivity", path, FrostSensitivity.entries, issues),
             lightRequirement = validateOptionalVocab(obj, "lightRequirement", path, LightRequirement.entries, issues),
             growthHabit = validateOptionalVocab(obj, "growthHabit", path, GrowthHabit.entries, issues),
             containerSuitable = obj.fields["containerSuitable"].asBooleanOrNull(),
             diseaseResistanceNotes = obj.fields["diseaseResistanceNotes"].asStringOrNull(),
-            dataOrigin = validateOptionalVocab(obj, "dataOrigin", path, DataOrigin.entries, issues) ?: DataOrigin.USER_IMPORTED,
+            dataOrigin = validateOptionalVocab(obj, "dataOrigin", path, DataOrigin.entries, issues) ?: fallbackOrigin,
         )
+    }
+
+    private fun validatePositiveInt(
+        obj: JsonValue.JsonObject,
+        key: String,
+        path: String,
+        issues: MutableList<ValidationIssue>,
+    ): Int? {
+        val value = obj.fields[key].asIntOrNull()
+        if (value != null && value <= 0) {
+            issues += ValidationIssue(IssueSeverity.ERROR, "$path.$key", "Value $value must be a positive integer.")
+        }
+        return value
+    }
+
+    private fun validateNonNegativeDouble(
+        obj: JsonValue.JsonObject,
+        key: String,
+        path: String,
+        issues: MutableList<ValidationIssue>,
+    ): Double? {
+        val value = obj.fields[key].asDoubleOrNull()
+        if (value != null && (!value.isFinite() || value < 0.0)) {
+            issues += ValidationIssue(IssueSeverity.ERROR, "$path.$key", "Value $value must be a non-negative finite number.")
+        }
+        return value
     }
 
     fun parseMultiValue(

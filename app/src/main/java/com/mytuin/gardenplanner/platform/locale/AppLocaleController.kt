@@ -19,6 +19,19 @@ import java.util.Locale
 object AppLocaleController {
     fun normalizeLanguageTags(languageCode: String): String = AppLanguage.fromCode(languageCode).code
 
+    /**
+     * Resolves a system BCP-47 language tag to a language supported by the app.
+     * Falls back to English ("en") when the system language isn't supported.
+     */
+    fun resolveSupportedLanguageTag(systemLanguageTag: String): String {
+        val normalized = systemLanguageTag.trim().lowercase(Locale.ROOT)
+        return if (normalized == "af" || normalized.startsWith("af-")) {
+            AppLanguage.AFRIKAANS.code
+        } else {
+            AppLanguage.ENGLISH.code
+        }
+    }
+
     fun applyLocale(
         context: Context,
         languageCode: String,
@@ -54,10 +67,12 @@ object AppLocaleController {
                 .get(0)
         val targetLocale =
             if (targetTags.isEmpty()) {
-                Resources
-                    .getSystem()
-                    .configuration.locales
-                    .get(0) ?: Locale.getDefault()
+                val systemLocale =
+                    Resources
+                        .getSystem()
+                        .configuration.locales
+                        .get(0) ?: Locale.getDefault()
+                Locale.forLanguageTag(resolveSupportedLanguageTag(systemLocale.toLanguageTag()))
             } else {
                 Locale.forLanguageTag(targetTags)
             }

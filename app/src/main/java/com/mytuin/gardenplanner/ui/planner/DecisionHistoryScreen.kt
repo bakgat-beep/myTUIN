@@ -60,6 +60,9 @@ import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.personalFindingCategoryLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recommendationStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recommendationSubjectTypeLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.resolveFindingDetail
+import com.mytuin.gardenplanner.ui.components.labels.resolveFindingStatement
+import com.mytuin.gardenplanner.ui.components.labels.resolveFindingSupportLabel
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -345,8 +348,8 @@ private fun PersonalFindingCard(
                 )
             }
             Text(text = finding.subjectLabel, style = MaterialTheme.typography.titleMedium)
-            Text(text = finding.statement, style = MaterialTheme.typography.bodyMedium)
-            finding.detailSummary?.takeIf { it.isNotBlank() }?.let { detail ->
+            Text(text = resolveFindingStatement(finding), style = MaterialTheme.typography.bodyMedium)
+            resolveFindingDetail(finding)?.takeIf { it.isNotBlank() }?.let { detail ->
                 Text(
                     text = detail,
                     style = MaterialTheme.typography.bodySmall,
@@ -365,7 +368,7 @@ private fun PersonalFindingCard(
                 finding.supportingRecords.forEach { support ->
                     AssistChip(
                         onClick = { onSupportClick(support) },
-                        label = { Text(support.label) },
+                        label = { Text(resolveFindingSupportLabel(support)) },
                         modifier = Modifier.testTag("finding_support_${support.sourceId}"),
                     )
                 }

@@ -58,6 +58,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
 import javax.inject.Inject
 
 enum class BuiltInSaveMode {
+    EDIT_IN_PLACE,
     CLONE_AS_CUSTOM,
     ATTACH_PERSONAL_OVERLAY,
 }
@@ -104,7 +105,7 @@ data class PlantSourceDraft(
 
 data class PlantDraft(
     val plantId: String? = null,
-    val builtInSaveMode: BuiltInSaveMode = BuiltInSaveMode.CLONE_AS_CUSTOM,
+    val builtInSaveMode: BuiltInSaveMode = BuiltInSaveMode.EDIT_IN_PLACE,
     val canonicalName: String,
     val scientificName: String? = null,
     val genus: String? = null,
@@ -151,11 +152,10 @@ data class PlantDraft(
  * its aliases, traits, facts, notes, relationships, problem associations, and sources
  * inside a single database transaction.
  *
- * System-seeded ([DataOrigin.BUILT_IN]) records are never overwritten in place:
- * - [BuiltInSaveMode.CLONE_AS_CUSTOM] creates a new [DataOrigin.USER_CREATED] copy.
- * - [BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY] attaches personal notes, numeric preferences,
- *   companion links, problem associations, and provenance sources onto the canonical plant
- *   without modifying the built-in [Plant] row.
+ * System-seeded ([DataOrigin.BUILT_IN]) records can be edited directly in place
+ * ([BuiltInSaveMode.EDIT_IN_PLACE]), cloned into a new [DataOrigin.USER_CREATED]
+ * copy ([BuiltInSaveMode.CLONE_AS_CUSTOM]), or annotated with personal notes and
+ * links ([BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY]).
  */
 @Suppress("TooManyFunctions")
 class SaveCustomPlant
@@ -177,7 +177,8 @@ class SaveCustomPlant
                 if (existing?.dataOrigin == DataOrigin.BUILT_IN && draft.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY) {
                     return@runCatching applyPersonalOverlay(existing, draft, now)
                 }
-                val isCloningBuiltIn = existing?.dataOrigin == DataOrigin.BUILT_IN
+                val isCloningBuiltIn =
+                    existing?.dataOrigin == DataOrigin.BUILT_IN && draft.builtInSaveMode == BuiltInSaveMode.CLONE_AS_CUSTOM
                 val targetId =
                     when {
                         existing == null -> idGenerator.newPlantId()
@@ -309,8 +310,8 @@ class SaveCustomPlant
                 id = targetId,
                 canonicalName = draft.canonicalName.trim(),
                 scientificName = draft.scientificName?.trim()?.takeIf { it.isNotEmpty() },
-                genus = draft.genus?.trim()?.takeIf { it.isNotEmpty() },
-                species = draft.species?.trim()?.takeIf { it.isNotEmpty() },
+                genus = draft.genus?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.genus,
+                species = draft.species?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.species,
                 family = draft.family?.trim()?.takeIf { it.isNotEmpty() },
                 lifecycle = draft.lifecycle,
                 description = draft.description?.trim()?.takeIf { it.isNotEmpty() },
@@ -327,9 +328,9 @@ class SaveCustomPlant
                 droughtTolerance = existing?.droughtTolerance,
                 salinityTolerance = existing?.salinityTolerance,
                 waterloggingTolerance = existing?.waterloggingTolerance,
-                maturity = draft.maturity,
-                maintenanceDemand = draft.maintenanceDemand,
-                pollinationRequirement = draft.pollinationRequirement,
+                maturity = draft.maturity ?: existing?.maturity,
+                maintenanceDemand = draft.maintenanceDemand ?: existing?.maintenanceDemand,
+                pollinationRequirement = draft.pollinationRequirement ?: existing?.pollinationRequirement,
                 containerSuitable = draft.containerSuitable,
                 fertilityRequirement = existing?.fertilityRequirement,
                 toxicity = draft.toxicity,

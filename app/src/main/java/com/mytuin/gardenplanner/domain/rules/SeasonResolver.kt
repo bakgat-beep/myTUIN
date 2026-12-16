@@ -37,7 +37,7 @@ object SeasonResolver {
             Hemisphere.NORTHERN -> northernSeasonForMonth(month)
             Hemisphere.SOUTHERN -> southernSeasonForMonth(month)
             Hemisphere.EQUATORIAL -> Season.YEAR_ROUND
-            Hemisphere.GLOBAL, Hemisphere.UNKNOWN -> northernSeasonForMonth(month)
+            Hemisphere.GLOBAL, Hemisphere.UNKNOWN -> Season.UNKNOWN
         }
 
     fun adaptWindow(

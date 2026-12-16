@@ -21,6 +21,8 @@ import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
+import com.mytuin.gardenplanner.domain.usecases.plant.DeleteCultivar
+import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObserveCultivarsForPlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
@@ -110,6 +112,7 @@ class PlantDetailViewModelTest {
     ): EvaluateSpaceRecommendations =
         EvaluateSpaceRecommendations(
             gardenRepository = gardenRepo,
+            areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
             growingSpaceRepository = spaceRepo,
             plantRepository = plantRepo,
             plantKnowledgeWriteRepository = writeRepo,
@@ -273,6 +276,8 @@ class PlantDetailViewModelTest {
                     plantRepository = plantRepo,
                     writeRepository = writeRepo,
                     saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     sourceRepository = sourceRepo,
                     problemRepository = problemRepo,
@@ -362,6 +367,8 @@ class PlantDetailViewModelTest {
                     plantRepository = plantRepo,
                     writeRepository = writeRepo,
                     saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     sourceRepository = FakeSourceRepository(),
                     problemRepository = problemRepo,
@@ -512,6 +519,8 @@ class PlantDetailViewModelTest {
                     plantRepository = plantRepo,
                     writeRepository = writeRepo,
                     saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     sourceRepository = FakeSourceRepository(),
                     problemRepository = problemRepo,
@@ -628,6 +637,8 @@ class PlantDetailViewModelTest {
                     plantRepository = plantRepo,
                     writeRepository = writeRepo,
                     saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     sourceRepository = FakeSourceRepository(),
                     problemRepository = problemRepo,
@@ -729,6 +740,8 @@ class PlantDetailViewModelTest {
                     plantRepository = plantRepo,
                     writeRepository = writeRepo,
                     saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
                     rotationGroupRepository = FakeRotationGroupRepository(),
                     sourceRepository = FakeSourceRepository(),
                     problemRepository = problemRepo,
@@ -752,6 +765,85 @@ class PlantDetailViewModelTest {
 
             assertEquals(UnitSystem.IMPERIAL, vm.uiState.value.unitSystem)
             assertEquals(initialLookups, measurementLookupCount)
+        }
+
+    @Test
+    fun `deleting built-in cultivar and plant archives them from detail view while preserving lookups`() =
+        runTest(dispatcher) {
+            val clock = FakeClock(7_000L)
+            val gardenRepo = FakeGardenRepository()
+            val spaceRepo = FakeGrowingSpaceRepository()
+            val piRepo = FakePlantInstanceRepository()
+            val problemRepo = FakeProblemRepository()
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("plant_tomato", "Tomato").copy(dataOrigin = DataOrigin.BUILT_IN)),
+                    initialCultivars =
+                        listOf(
+                            Cultivar("cv_roma", "plant_tomato", "Roma", "Paste", null, RecordStatus.ACTIVE, 1L, 0L, DataOrigin.BUILT_IN),
+                            Cultivar(
+                                "cv_sungold",
+                                "plant_tomato",
+                                "Sungold",
+                                "Cherry",
+                                null,
+                                RecordStatus.ACTIVE,
+                                1L,
+                                0L,
+                                DataOrigin.BUILT_IN,
+                            ),
+                        ),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val txRunner =
+                object : com.mytuin.gardenplanner.domain.database.TransactionRunner {
+                    override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
+                }
+            val vm =
+                PlantDetailViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_DETAIL_ARG_PLANT_ID to "plant_tomato")),
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    sourceRepository = FakeSourceRepository(),
+                    problemRepository = problemRepo,
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    evaluateSpaceRecommendations = buildEvaluator(gardenRepo, spaceRepo, plantRepo, writeRepo, piRepo, problemRepo, clock),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("cv_roma", "cv_sungold"),
+                vm.uiState.value.cultivars
+                    .map { it.id },
+            )
+
+            var cultivarDeleted = false
+            vm.deleteCultivar("cv_roma") { cultivarDeleted = true }
+            testScheduler.advanceUntilIdle()
+            assertTrue(cultivarDeleted)
+            assertEquals(
+                listOf("cv_sungold"),
+                vm.uiState.value.cultivars
+                    .map { it.id },
+            )
+            assertEquals("Roma", plantRepo.getCultivar("cv_roma")?.name)
+            assertEquals(RecordStatus.ARCHIVED, plantRepo.getCultivar("cv_roma")?.status)
+
+            var plantDeleted = false
+            vm.deletePlant { plantDeleted = true }
+            testScheduler.advanceUntilIdle()
+            assertTrue(plantDeleted)
+            assertTrue(vm.uiState.value.loadError)
+            assertEquals("Tomato", plantRepo.getPlant("plant_tomato")?.canonicalName)
+            assertEquals(RecordStatus.ARCHIVED, plantRepo.getPlant("plant_tomato")?.status)
         }
 
     private fun samplePlant(

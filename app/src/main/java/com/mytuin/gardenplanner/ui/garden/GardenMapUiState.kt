@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.ui.garden
 
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 
 /**
@@ -39,6 +40,8 @@ sealed interface GardenMapUiState {
         val overlayLegend: List<MapOverlayLegendItem> = emptyList(),
         val gardens: List<Garden> = emptyList(),
         val filterOptions: MapFilterOptions = MapFilterOptions(),
+        val suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
+        val occupiedGeometries: List<Geometry> = emptyList(),
     ) : GardenMapUiState
 
     data object Error : GardenMapUiState

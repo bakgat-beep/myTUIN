@@ -179,6 +179,8 @@ object Routes {
 
     fun plannerForSpace(growingSpaceId: String): String = "planner/${encodeArg(growingSpaceId)}"
 
+    const val SETTINGS: String = "settings"
+    const val HELP: String = "help"
     const val GARDEN_PREFERENCES: String = "garden_preferences"
     const val IMPORT_EXPORT: String = "import_export"
     const val EXPERIMENTS: String = "experiments"

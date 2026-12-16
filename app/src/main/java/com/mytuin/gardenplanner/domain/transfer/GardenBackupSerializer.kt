@@ -310,6 +310,7 @@ object GardenBackupSerializer {
             "notes" to p.notes.toJson(),
             "createdAt" to p.createdAt.toJson(),
             "updatedAt" to p.updatedAt.toJson(),
+            "resolvedAt" to p.resolvedAt.toJson(),
         )
 
     private fun encodePlan(p: Plan): JsonValue =
@@ -422,7 +423,7 @@ object GardenBackupSerializer {
             "updatedAt" to e.updatedAt.toJson(),
         )
 
-    private fun encodeSource(s: Source): JsonValue =
+    internal fun encodeSource(s: Source): JsonValue =
         jsonObj(
             "id" to s.id.toJson(),
             "sourceType" to s.sourceType.id.toJson(),

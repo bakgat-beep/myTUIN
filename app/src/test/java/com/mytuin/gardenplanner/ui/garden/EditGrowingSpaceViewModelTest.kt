@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
+import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +56,7 @@ class EditGrowingSpaceViewModelTest {
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    transactionRunner = FakeTransactionRunner(),
                 )
             advanceUntilIdle()
         }
@@ -85,6 +87,7 @@ class EditGrowingSpaceViewModelTest {
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(repository, clock),
                     updateGrowingSpaceGeometry = UpdateGrowingSpaceGeometry(repository, clock),
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    transactionRunner = FakeTransactionRunner(),
                 )
             advanceUntilIdle()
 

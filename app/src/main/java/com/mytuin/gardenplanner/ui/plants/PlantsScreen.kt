@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
@@ -85,7 +87,64 @@ fun PlantsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showFilterSheet by remember { mutableStateOf(false) }
+    var showParentPicker by remember { mutableStateOf(false) }
+    var newCultivarParentId by remember { mutableStateOf<String?>(null) }
 
+    val onAddCultivarClick = {
+        viewModel.clearCultivarSaveError()
+        showParentPicker = true
+    }
+    PlantsScaffoldContent(
+        uiState = uiState,
+        viewModel = viewModel,
+        onPlantClick = onPlantClick,
+        onCultivarClick = onCultivarClick,
+        onPlantInstanceClick = onPlantInstanceClick,
+        onAddPlantClick = onAddPlantClick,
+        onCreateCustomPlantClick = onCreateCustomPlantClick,
+        onAddCultivarClick = onAddCultivarClick,
+        onPlantImportExportClick = onPlantImportExportClick,
+        onSourcesClick = onSourcesClick,
+        onOpenAllFilters = { showFilterSheet = true },
+        modifier = modifier,
+    )
+    PlantsOverlays(
+        uiState = uiState,
+        viewModel = viewModel,
+        showFilterSheet = showFilterSheet,
+        showParentPicker = showParentPicker,
+        newCultivarParentId = newCultivarParentId,
+        onDismissFilterSheet = { showFilterSheet = false },
+        onSelectParentPlant = { parent ->
+            showParentPicker = false
+            viewModel.clearCultivarSaveError()
+            newCultivarParentId = parent.id
+        },
+        onDismissParentPicker = { showParentPicker = false },
+        onCultivarSaved = { saved ->
+            newCultivarParentId = null
+            onCultivarClick(saved.plantId, saved.id)
+        },
+        onDismissCultivarEditor = { newCultivarParentId = null },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantsScaffoldContent(
+    uiState: PlantsUiState,
+    viewModel: PlantsViewModel,
+    onPlantClick: (plantId: String) -> Unit,
+    onCultivarClick: (plantId: String, cultivarId: String) -> Unit,
+    onPlantInstanceClick: (instanceId: String) -> Unit,
+    onAddPlantClick: () -> Unit,
+    onCreateCustomPlantClick: () -> Unit,
+    onAddCultivarClick: () -> Unit,
+    onPlantImportExportClick: () -> Unit,
+    onSourcesClick: () -> Unit,
+    onOpenAllFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Scaffold(
         modifier = modifier.testTag("plants_screen"),
         containerColor = Color.Transparent,
@@ -112,12 +171,28 @@ fun PlantsScreen(
                 onPlantInstanceClick = onPlantInstanceClick,
                 onAddPlantClick = onAddPlantClick,
                 onCreateCustomPlantClick = onCreateCustomPlantClick,
-                onOpenAllFilters = { showFilterSheet = true },
+                onAddCultivarClick = onAddCultivarClick,
+                onOpenAllFilters = onOpenAllFilters,
                 modifier = Modifier.weight(1f),
             )
         }
     }
+}
 
+@Suppress("LongParameterList")
+@Composable
+private fun PlantsOverlays(
+    uiState: PlantsUiState,
+    viewModel: PlantsViewModel,
+    showFilterSheet: Boolean,
+    showParentPicker: Boolean,
+    newCultivarParentId: String?,
+    onDismissFilterSheet: () -> Unit,
+    onSelectParentPlant: (Plant) -> Unit,
+    onDismissParentPicker: () -> Unit,
+    onCultivarSaved: (Cultivar) -> Unit,
+    onDismissCultivarEditor: () -> Unit,
+) {
     if (showFilterSheet) {
         PlantFilterBottomSheet(
             filters = uiState.filters,
@@ -132,7 +207,27 @@ fun PlantsScreen(
             onToggleContainerOnly = viewModel::onToggleContainerOnly,
             onToggleSuitableNowOnly = viewModel::onToggleSuitableNowOnly,
             onResetAll = viewModel::onResetFilters,
-            onDismiss = { showFilterSheet = false },
+            onDismiss = onDismissFilterSheet,
+        )
+    }
+
+    if (showParentPicker) {
+        SelectParentPlantForCultivarDialog(
+            plants = uiState.allPlants,
+            onPlantSelected = onSelectParentPlant,
+            onDismiss = onDismissParentPicker,
+        )
+    }
+
+    if (newCultivarParentId != null) {
+        CultivarEditorDialog(
+            plantId = newCultivarParentId,
+            initial = null,
+            initialOverride = null,
+            isSaving = uiState.isSavingCultivar,
+            errorMessage = uiState.cultivarSaveErrorRes?.let { stringResource(it) } ?: uiState.cultivarSaveError,
+            onSave = { draft -> viewModel.saveCultivar(draft, onCultivarSaved) },
+            onDismiss = onDismissCultivarEditor,
         )
     }
 }
@@ -197,12 +292,6 @@ private fun PlantsTabRow(
             modifier = Modifier.testTag("plants_tab_row"),
         ) {
             Tab(
-                selected = selectedTab == PlantsTab.LIBRARY,
-                onClick = { onSelectTab(PlantsTab.LIBRARY) },
-                text = { Text(stringResource(R.string.tab_plant_library)) },
-                modifier = Modifier.testTag("tab_plant_library"),
-            )
-            Tab(
                 selected = selectedTab == PlantsTab.MY_PLANTS,
                 onClick = { onSelectTab(PlantsTab.MY_PLANTS) },
                 text = {
@@ -210,6 +299,12 @@ private fun PlantsTabRow(
                     Text(text = if (myPlantsCount > 0) "$baseLabel ($myPlantsCount)" else baseLabel)
                 },
                 modifier = Modifier.testTag("tab_my_plants"),
+            )
+            Tab(
+                selected = selectedTab == PlantsTab.LIBRARY,
+                onClick = { onSelectTab(PlantsTab.LIBRARY) },
+                text = { Text(stringResource(R.string.tab_plant_library)) },
+                modifier = Modifier.testTag("tab_plant_library"),
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -226,6 +321,7 @@ private fun PlantsScreenBody(
     onPlantInstanceClick: (String) -> Unit,
     onAddPlantClick: () -> Unit,
     onCreateCustomPlantClick: () -> Unit,
+    onAddCultivarClick: () -> Unit,
     onOpenAllFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -247,6 +343,7 @@ private fun PlantsScreenBody(
                 onCultivarClick = onCultivarClick,
                 onPlantInstanceClick = onPlantInstanceClick,
                 onCreateCustomPlantClick = onCreateCustomPlantClick,
+                onAddCultivarClick = onAddCultivarClick,
                 onOpenAllFilters = onOpenAllFilters,
                 modifier = modifier,
             )
@@ -274,10 +371,16 @@ internal fun PlantLibraryContent(
     onCultivarClick: (String, String) -> Unit,
     onPlantInstanceClick: (String) -> Unit,
     onCreateCustomPlantClick: () -> Unit,
+    onAddCultivarClick: () -> Unit = {},
     onOpenAllFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = Spacing.screenMargin)) {
+        PlantLibraryActionRow(
+            canAddCultivar = uiState.allPlants.isNotEmpty(),
+            onAddPlantClick = onCreateCustomPlantClick,
+            onAddCultivarClick = onAddCultivarClick,
+        )
         OutlinedTextField(
             value = uiState.searchQuery,
             onValueChange = viewModel::onSearchQueryChange,
@@ -320,6 +423,34 @@ internal fun PlantLibraryContent(
             onPlantInstanceClick = onPlantInstanceClick,
             onCreateCustomPlantClick = onCreateCustomPlantClick,
         )
+    }
+}
+
+@Composable
+private fun PlantLibraryActionRow(
+    canAddCultivar: Boolean,
+    onAddPlantClick: () -> Unit,
+    onAddCultivarClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
+        OutlinedButton(
+            onClick = onAddPlantClick,
+            modifier = Modifier.weight(1f).testTag("library_add_plant_button"),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+            Text(stringResource(R.string.plants_library_add_plant_action))
+        }
+        OutlinedButton(
+            onClick = onAddCultivarClick,
+            enabled = canAddCultivar,
+            modifier = Modifier.weight(1f).testTag("library_add_cultivar_button"),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+            Text(stringResource(R.string.plants_library_add_cultivar_action))
+        }
     }
 }
 
