@@ -8,11 +8,13 @@ import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.GardenPlantPreference
 import com.mytuin.gardenplanner.domain.model.garden.GardenPreference
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceHistory
 import com.mytuin.gardenplanner.domain.model.garden.Harvest
+import com.mytuin.gardenplanner.domain.model.garden.InboxItem
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
@@ -26,7 +28,14 @@ import com.mytuin.gardenplanner.domain.model.garden.SpatialObjectHistory
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
+import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantSource
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
+import com.mytuin.gardenplanner.domain.usecases.inbox.RefreshInboxItems
 import com.mytuin.gardenplanner.domain.usecases.transfer.ExportGardenBackup
 import com.mytuin.gardenplanner.domain.usecases.transfer.ImportGardenBackup
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
@@ -34,10 +43,14 @@ import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
+import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPreferenceKey
 import com.mytuin.gardenplanner.domain.vocabulary.GardenPriority
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemStatus
+import com.mytuin.gardenplanner.domain.vocabulary.InboxItemType
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.InterventionType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
@@ -45,12 +58,18 @@ import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemEvidenceDirection
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RotationGroupType
+import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
@@ -73,6 +92,7 @@ import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
 import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectHistoryRepository
@@ -80,6 +100,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -438,6 +459,337 @@ class GardenBackupTransferTest {
             assertTrue(report.warnings.any { it.contains("space-missing") })
         }
 
+    @Test
+    fun malformed_known_date_and_geometry_emit_error_issues_and_fail_preview() =
+        runTest {
+            val source = Env(listOf(samplePlant("plant_tomato")))
+            seedSourceGarden(source)
+            val (_, validJson) = source.exporter("garden-1").getOrThrow()
+
+            val badDateJson = validJson.replace("\"2026-05-01\"", "\"2026-13-40\"")
+            assertNotEquals(validJson, badDateJson)
+            val datePreview = source.importer.inspect(badDateJson)
+            assertFalse(datePreview.isValid)
+            assertEquals(null, datePreview.bundle)
+            assertTrue(datePreview.issues.any { it.severity == IssueSeverity.ERROR })
+
+            val badGeomJson =
+                validJson.replace(
+                    "\"type\": \"point\"",
+                    "\"type\": \"triangle\"",
+                )
+            assertNotEquals(validJson, badGeomJson)
+            val geomPreview = source.importer.inspect(badGeomJson)
+            assertFalse(geomPreview.isValid)
+            assertEquals(null, geomPreview.bundle)
+            assertTrue(geomPreview.issues.any { it.severity == IssueSeverity.ERROR })
+        }
+
+    @Test
+    fun complete_backup_round_trips_rotation_groups_relationships_problem_links_and_plant_sources() =
+        runTest {
+            val customPlantA = samplePlant("plant_custom_1", origin = DataOrigin.USER_CREATED)
+            val customPlantB = samplePlant("plant_custom_2", origin = DataOrigin.USER_CREATED).copy(canonicalName = "Companion Herb")
+            val userGroup =
+                RotationGroup(
+                    id = "rotgrp-custom-1",
+                    name = "Nightshades Custom",
+                    groupType = RotationGroupType.USER_DEFINED,
+                    status = RecordStatus.ACTIVE,
+                    gardenId = "garden-1",
+                    description = "Custom rotation group",
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                )
+            val source =
+                Env(
+                    plants = listOf(customPlantA, customPlantB),
+                    multiValues = listOf(PlantMultiValue.Rotation("plant_custom_1", "rotgrp-custom-1", "Rotate 3 yrs")),
+                    relationships =
+                        listOf(
+                            PlantRelationship(
+                                plantId = "plant_custom_1",
+                                relatedPlantId = "plant_custom_2",
+                                relationshipType = PlantRelationshipType.COMPANION,
+                                strength = "strong",
+                                reason = "Pest deterrence",
+                                sourceId = "src-1",
+                                confidence = Confidence.HIGH,
+                                notes = null,
+                            ),
+                        ),
+                    problemRelationships =
+                        listOf(
+                            PlantProblemRelationship(
+                                plantId = "plant_custom_1",
+                                cultivarId = null,
+                                problemId = "prob-1",
+                                relationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                                responseCharacteristic = null,
+                                growthStage = null,
+                                severity = null,
+                                reason = "Observed curl",
+                                sourceId = "src-1",
+                                confidence = Confidence.MODERATE,
+                                notes = null,
+                            ),
+                        ),
+                    plantSources =
+                        listOf(
+                            PlantSource(
+                                plantId = "plant_custom_1",
+                                sourceId = "src-1",
+                                sourceRelationship = SourceRelationship.ADAPTED,
+                                notes = "Local manual",
+                            ),
+                        ),
+                )
+            source.rotationGroupRepo.upsertGroup(userGroup)
+            seedSourceGarden(source)
+            source.plantInstanceRepo.insert(
+                PlantInstance(
+                    id = "inst-custom-rot",
+                    gardenId = "garden-1",
+                    plantId = "plant_custom_1",
+                    status = RecordStatus.ACTIVE,
+                    cultivarId = null,
+                    growingSpaceId = "space-1",
+                    spatialObjectId = null,
+                    name = "Custom Tomato",
+                    quantity = 1,
+                    plannedDate = null,
+                    plantedDate = KnownDate(LocalDate.of(2026, 5, 1)),
+                    expectedEndDate = null,
+                    removedDate = null,
+                    plantingStock = null,
+                    lifecycle = null,
+                    geometry = null,
+                    notes = null,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                ),
+            )
+
+            val (bundle, json) = source.exporter("garden-1").getOrThrow()
+            assertEquals(listOf("rotgrp-custom-1"), bundle.customRotationGroups.map { it.id })
+            assertEquals(1, bundle.customPlantRelationships.size)
+            assertEquals(1, bundle.customPlantProblemRelationships.size)
+            assertEquals(1, bundle.customPlantSources.size)
+
+            val target = Env(plants = listOf(samplePlant("plant_tomato")))
+            val preview = target.importer.inspect(json)
+            assertTrue(preview.isValid)
+            target.importer.apply(preview.bundle!!, ConflictPolicy.SKIP_EXISTING)
+
+            assertEquals(listOf("rotgrp-custom-1"), target.rotationGroupRepo.getAllGroups().map { it.id })
+            assertEquals(1, target.plantRepo.getAllRelationships().size)
+            assertEquals(
+                "plant_custom_2",
+                target.plantRepo
+                    .getAllRelationships()
+                    .single()
+                    .relatedPlantId,
+            )
+            assertEquals(1, target.plantRepo.getAllProblemRelationships().size)
+            assertEquals(
+                "prob-1",
+                target.plantRepo
+                    .getAllProblemRelationships()
+                    .single()
+                    .problemId,
+            )
+            val plantSources = target.plantRepo.observeSourcesForPlant("plant_custom_1").first()
+            assertEquals(1, plantSources.size)
+            assertEquals(SourceRelationship.ADAPTED, plantSources.single().sourceRelationship)
+        }
+
+    @Test
+    fun import_as_new_copy_remaps_rotation_groups_contexts_and_inbox_rule_ids() =
+        runTest {
+            val customPlant = samplePlant("plant_custom_1", origin = DataOrigin.USER_CREATED)
+            val userGroup =
+                RotationGroup(
+                    id = "rotgrp-custom-1",
+                    name = "Nightshades Custom",
+                    groupType = RotationGroupType.USER_DEFINED,
+                    status = RecordStatus.ACTIVE,
+                    gardenId = "garden-1",
+                    description = null,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                )
+            val source =
+                Env(
+                    plants = listOf(samplePlant("plant_tomato"), customPlant),
+                    multiValues = listOf(PlantMultiValue.Rotation("plant_custom_1", "rotgrp-custom-1", null)),
+                )
+            source.rotationGroupRepo.upsertGroup(userGroup)
+            seedSourceGarden(source)
+            source.plantInstanceRepo.insert(
+                PlantInstance(
+                    id = "inst-custom-copy",
+                    gardenId = "garden-1",
+                    plantId = "plant_custom_1",
+                    status = RecordStatus.ACTIVE,
+                    cultivarId = null,
+                    growingSpaceId = "space-1",
+                    spatialObjectId = null,
+                    name = "Custom Tomato",
+                    quantity = 1,
+                    plannedDate = null,
+                    plantedDate = null,
+                    expectedEndDate = null,
+                    removedDate = null,
+                    plantingStock = null,
+                    lifecycle = null,
+                    geometry = null,
+                    notes = null,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                ),
+            )
+            source.recRepo.insertRecommendation(
+                Recommendation(
+                    id = "rec-1",
+                    gardenId = "garden-1",
+                    createdAt = 1000L,
+                    subjectType = RecommendationSubjectType.PLANT,
+                    subjectId = "plant_custom_1",
+                    recommendationType = ActivityType.PLANTING,
+                    status = RecommendationStatus.RECOMMENDED,
+                    confidence = Confidence.HIGH,
+                    overallResult = "recommended",
+                    expiresAt = null,
+                    context = "growing_space:space-1",
+                    notes = null,
+                ),
+            )
+            val ruleIds =
+                listOf(
+                    RefreshInboxItems.spaceConditionsRuleId("space-1"),
+                    RefreshInboxItems.planOverdueRuleId("plan-1"),
+                    RefreshInboxItems.rotationRuleId("space-1", "Solanaceae"),
+                    RefreshInboxItems.companionConflictRuleId("space-1", "plant_custom_1", "plant_tomato"),
+                    RefreshInboxItems.plantingWindowRuleId("plant_custom_1", 6),
+                )
+            ruleIds.forEachIndexed { idx, ruleId ->
+                source.inboxRepo.insert(
+                    InboxItem(
+                        id = "inbox-$idx",
+                        gardenId = "garden-1",
+                        itemType = InboxItemType.ACTION,
+                        priority = PlanningPriority.NORMAL,
+                        status = InboxItemStatus.PENDING,
+                        createdAt = 1000L,
+                        updatedAt = 1000L,
+                        title = "Rule $idx",
+                        description = null,
+                        relatedEntityType = InboxItemRelatedEntityType.RECOMMENDATION,
+                        relatedEntityId = ruleId,
+                        dueAt = null,
+                        mutedUntil = null,
+                    ),
+                )
+            }
+
+            val (_, json) = source.exporter("garden-1").getOrThrow()
+            val preview = source.importer.inspect(json)
+            val report = source.importer.apply(preview.bundle!!, ConflictPolicy.IMPORT_AS_NEW_COPY)
+            val newGardenId = report.importedGardenId!!
+
+            val groups = source.rotationGroupRepo.getAllGroups()
+            assertEquals(2, groups.size)
+            val copiedGroup = groups.first { it.id != "rotgrp-custom-1" }
+            assertEquals(newGardenId, copiedGroup.gardenId)
+
+            val copiedPlant =
+                source.plantRepo
+                    .observePlants()
+                    .first()
+                    .first { it.id != "plant_tomato" && it.id != "plant_custom_1" }
+            val copiedRotMv =
+                source.plantRepo
+                    .getAllMultiValues()
+                    .filterIsInstance<PlantMultiValue.Rotation>()
+                    .first { it.plantId == copiedPlant.id }
+            assertEquals(copiedGroup.id, copiedRotMv.rotationGroupId)
+
+            val newSpaceId =
+                source.growingSpaceRepo
+                    .snapshot()
+                    .first { it.gardenId == newGardenId }
+                    .id
+            val newPlanId =
+                source.planRepo
+                    .snapshot()
+                    .first { it.gardenId == newGardenId }
+                    .id
+            val copiedRec = source.recRepo.recommendationsSnapshot().first { it.gardenId == newGardenId }
+            assertEquals(copiedPlant.id, copiedRec.subjectId)
+            assertEquals("growing_space:$newSpaceId", copiedRec.context)
+
+            val copiedInboxRuleIds =
+                source.inboxRepo
+                    .snapshot()
+                    .filter { it.gardenId == newGardenId }
+                    .map { it.relatedEntityId }
+                    .toSet()
+            assertEquals(
+                setOf(
+                    RefreshInboxItems.spaceConditionsRuleId(newSpaceId),
+                    RefreshInboxItems.planOverdueRuleId(newPlanId),
+                    RefreshInboxItems.rotationRuleId(newSpaceId, "Solanaceae"),
+                    RefreshInboxItems.companionConflictRuleId(newSpaceId, copiedPlant.id, "plant_tomato"),
+                    RefreshInboxItems.plantingWindowRuleId(copiedPlant.id, 6),
+                ),
+                copiedInboxRuleIds,
+            )
+        }
+
+    @Test
+    fun skip_existing_preserves_existing_garden_and_plant_preferences() =
+        runTest {
+            val env = Env(listOf(samplePlant("plant_tomato")))
+            seedSourceGarden(env)
+            env.prefRepo.setPreference(
+                GardenPreference("garden-1", GardenPreferenceKey.FOOD_PRODUCTION_PRIORITY, GardenPriority.LOW),
+            )
+            env.prefRepo.addPlantPreference(
+                GardenPlantPreference("garden-1", "plant_tomato", GardenPlantPreferenceKind.AVOID),
+            )
+
+            val (_, baseJson) = env.exporter("garden-1").getOrThrow()
+            val incoming =
+                GardenBackupParser.parse(baseJson).bundle!!.copy(
+                    preferences =
+                        listOf(
+                            GardenPreference("garden-1", GardenPreferenceKey.FOOD_PRODUCTION_PRIORITY, GardenPriority.CRITICAL),
+                        ),
+                    plantPreferences =
+                        listOf(
+                            GardenPlantPreference("garden-1", "plant_tomato", GardenPlantPreferenceKind.FAVOURITE),
+                        ),
+                )
+
+            val report = env.importer.apply(incoming, ConflictPolicy.SKIP_EXISTING)
+            assertEquals(1, report.skippedCounts["Preferences"])
+            assertEquals(1, report.skippedCounts["Plant preferences"])
+            assertEquals(
+                GardenPriority.LOW,
+                env.prefRepo.getPreference("garden-1", GardenPreferenceKey.FOOD_PRODUCTION_PRIORITY)?.priority,
+            )
+            assertTrue(
+                env.prefRepo
+                    .getPlantPreferences("garden-1", GardenPlantPreferenceKind.AVOID)
+                    .any { it.plantId == "plant_tomato" },
+            )
+            assertTrue(
+                env.prefRepo
+                    .getPlantPreferences("garden-1", GardenPlantPreferenceKind.FAVOURITE)
+                    .none { it.plantId == "plant_tomato" },
+            )
+        }
+
     private suspend fun seedSourceGarden(env: Env) {
         env.gardenRepo.insert(
             Garden(
@@ -756,9 +1108,22 @@ class GardenBackupTransferTest {
         cultivars: List<Cultivar> = emptyList(),
         notes: List<PlantNote> = emptyList(),
         overrides: List<CultivarTraitOverride> = emptyList(),
+        multiValues: List<PlantMultiValue> = emptyList(),
+        relationships: List<PlantRelationship> = emptyList(),
+        problemRelationships: List<PlantProblemRelationship> = emptyList(),
+        plantSources: List<PlantSource> = emptyList(),
     ) {
         val gardenRepo = FakeGardenRepository()
-        val plantRepo = FakePlantRepository(initialPlants = plants, initialCultivars = cultivars, initialNotes = notes)
+        val plantRepo =
+            FakePlantRepository(
+                initialPlants = plants,
+                initialCultivars = cultivars,
+                initialMultiValues = multiValues,
+                initialRelationships = relationships,
+                initialProblemRelationships = problemRelationships,
+                initialSources = plantSources,
+                initialNotes = notes,
+            )
         val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo, initialOverrides = overrides)
         val prefRepo = FakeGardenPreferenceRepository()
         val areaRepo = FakeAreaRepository()
@@ -781,6 +1146,7 @@ class GardenBackupTransferTest {
         val inboxRepo = FakeInboxItemRepository()
         val experimentRepo = FakeExperimentRepository()
         val sourceRepo = FakeSourceRepository()
+        val rotationGroupRepo = FakeRotationGroupRepository()
         private val txRunner =
             object : TransactionRunner {
                 override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
@@ -841,6 +1207,8 @@ class GardenBackupTransferTest {
                 override fun newPlantAliasId() = next("alias")
 
                 override fun newCultivarId() = next("cult")
+
+                override fun newRotationGroupId() = next("rotgrp")
             }
 
         val exporter =
@@ -869,6 +1237,7 @@ class GardenBackupTransferTest {
                 inboxRepo,
                 experimentRepo,
                 sourceRepo,
+                rotationGroupRepo,
                 clock,
             )
 
@@ -898,6 +1267,7 @@ class GardenBackupTransferTest {
                 inboxRepo,
                 experimentRepo,
                 sourceRepo,
+                rotationGroupRepo,
                 idGen,
                 clock,
                 txRunner,

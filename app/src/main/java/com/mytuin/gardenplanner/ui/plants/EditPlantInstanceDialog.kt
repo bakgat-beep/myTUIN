@@ -34,7 +34,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,12 +45,14 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun EditPlantInstanceDialog(
@@ -69,15 +71,23 @@ internal fun EditPlantInstanceDialog(
         notes: String,
     ) -> Unit,
     defaultDate: LocalDate = LocalDate.now(ZoneOffset.UTC),
+    currentCultivar: Cultivar? = null,
 ) {
-    var name by remember(instance.id) { mutableStateOf(instance.name.orEmpty()) }
-    var quantityText by remember(instance.id) { mutableStateOf(instance.quantity?.toString().orEmpty()) }
-    var selectedCultivarId by remember(instance.id) { mutableStateOf(instance.cultivarId) }
-    var isPlanted by remember(instance.id) { mutableStateOf(instance.isInitiallyPlanted()) }
-    var date by remember(instance.id) { mutableStateOf(instance.initialEditableDate(defaultDate)) }
-    var selectedStock by remember(instance.id) { mutableStateOf(instance.plantingStock) }
-    var notes by remember(instance.id) { mutableStateOf(instance.notes.orEmpty()) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var name by rememberSaveable(instance.id) { mutableStateOf(instance.name.orEmpty()) }
+    var quantityText by rememberSaveable(instance.id) { mutableStateOf(instance.quantity?.toString().orEmpty()) }
+    var selectedCultivarId by rememberSaveable(instance.id) { mutableStateOf(instance.cultivarId) }
+    var isPlanted by rememberSaveable(instance.id) { mutableStateOf(instance.isInitiallyPlanted()) }
+    var date by rememberSaveable(instance.id) { mutableStateOf(instance.initialEditableDate(defaultDate)) }
+    var selectedStock by rememberSaveable(instance.id) { mutableStateOf(instance.plantingStock) }
+    var notes by rememberSaveable(instance.id) { mutableStateOf(instance.notes.orEmpty()) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+
+    val displayedCultivars =
+        if (currentCultivar != null && availableCultivars.none { it.id == currentCultivar.id }) {
+            listOf(currentCultivar) + availableCultivars
+        } else {
+            availableCultivars
+        }
 
     if (showDatePicker) {
         EditPlantDatePickerModal(
@@ -99,7 +109,7 @@ internal fun EditPlantInstanceDialog(
                 onNameChange = { name = it },
                 quantityText = quantityText,
                 onQuantityChange = { quantityText = it },
-                availableCultivars = availableCultivars,
+                availableCultivars = displayedCultivars,
                 selectedCultivarId = selectedCultivarId,
                 onSelectCultivar = { selectedCultivarId = it },
                 isPlanted = isPlanted,
@@ -268,11 +278,13 @@ private fun EditCultivarDropdown(
     selectedCultivarId: String?,
     onSelectCultivar: (String?) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val selected = cultivars.firstOrNull { it.id == selectedCultivarId }
+    val selectedLabel =
+        selected?.let { cultivarLabel(it) } ?: stringResource(R.string.create_plant_cultivar_none)
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }, modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = selected?.name ?: stringResource(R.string.create_plant_cultivar_none),
+            value = selectedLabel,
             onValueChange = {},
             readOnly = true,
             label = { Text(stringResource(R.string.create_plant_cultivar_label)) },
@@ -289,7 +301,7 @@ private fun EditCultivarDropdown(
             )
             cultivars.forEach { cultivar ->
                 DropdownMenuItem(
-                    text = { Text(cultivar.name) },
+                    text = { Text(cultivarLabel(cultivar)) },
                     onClick = {
                         onSelectCultivar(cultivar.id)
                         expanded = false
@@ -299,6 +311,14 @@ private fun EditCultivarDropdown(
         }
     }
 }
+
+@Composable
+private fun cultivarLabel(cultivar: Cultivar): String =
+    if (cultivar.status == RecordStatus.ARCHIVED) {
+        stringResource(R.string.cultivar_archived_suffix_format, cultivar.name)
+    } else {
+        cultivar.name
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

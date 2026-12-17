@@ -4,20 +4,25 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.display.DisplayPreferences
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Activity
+import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Harvest
 import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.NewPlantInstanceLocation
 import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
@@ -37,6 +42,7 @@ import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceLocatio
 import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
+import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -51,7 +57,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -59,7 +64,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 @HiltViewModel
 class PlantInstanceDetailViewModel
     @Inject
@@ -100,45 +105,79 @@ class PlantInstanceDetailViewModel
             observeHistoryFeed()
         }
 
+        private sealed interface InstanceLoadResult {
+            data object Missing : InstanceLoadResult
+
+            data class Archived(
+                val instance: PlantInstance,
+            ) : InstanceLoadResult
+
+            data class Loaded(
+                val instance: PlantInstance,
+                val plant: Plant?,
+                val allCultivars: List<Cultivar>,
+                val spaces: List<GrowingSpace>,
+            ) : InstanceLoadResult
+        }
+
         private fun loadInstance() {
             viewModelScope.launch {
                 observePlantInstance(instanceId)
-                    .catch { e ->
+                    .flatMapLatest { instance ->
+                        when {
+                            instance == null -> flowOf(InstanceLoadResult.Missing)
+                            instance.status == RecordStatus.ARCHIVED -> flowOf(InstanceLoadResult.Archived(instance))
+                            else ->
+                                combine(
+                                    plantRepository.observePlants().map { list -> list.firstOrNull { it.id == instance.plantId } },
+                                    plantRepository.observeCultivarsForPlant(instance.plantId),
+                                    observeGrowingSpacesInGarden(instance.gardenId),
+                                ) { plant, allCultivars, spaces ->
+                                    InstanceLoadResult.Loaded(
+                                        instance = instance,
+                                        plant = plant,
+                                        allCultivars = allCultivars,
+                                        spaces = spaces,
+                                    )
+                                }
+                        }
+                    }.catch { e ->
                         Log.w(TAG, "Failed to load plant instance $instanceId", e)
                         _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { instance ->
-                        if (instance == null) {
-                            _uiState.update { it.copy(isLoading = false, loadError = true) }
-                            return@collect
-                        }
-                        val plant = runCatching { plantRepository.getPlant(instance.plantId) }.getOrNull()
-                        val allCultivarsForPlant =
-                            runCatching {
-                                plantRepository
-                                    .observeCultivarsForPlant(instance.plantId)
-                                    .firstOrNull()
-                                    .orEmpty()
-                            }.getOrElse { emptyList() }
-                        val cultivars = allCultivarsForPlant.filter { it.isCatalogVisible() }
-                        val cultivar = allCultivarsForPlant.firstOrNull { it.id == instance.cultivarId }
-                        val spaces =
-                            runCatching {
-                                observeGrowingSpacesInGarden(instance.gardenId).firstOrNull().orEmpty()
-                            }.getOrElse { emptyList() }
-                        val space = spaces.firstOrNull { it.id == instance.growingSpaceId }
-
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                instance = instance,
-                                plant = plant,
-                                cultivar = cultivar,
-                                availableCultivars = cultivars,
-                                space = space,
-                                availableSpaces = spaces,
-                            )
-                        }
+                    }.collect { result ->
+                        handleInstanceLoadResult(result)
                     }
+            }
+        }
+
+        private fun handleInstanceLoadResult(result: InstanceLoadResult) {
+            when (result) {
+                InstanceLoadResult.Missing -> {
+                    _uiState.update { it.copy(isLoading = false, loadError = true, instance = null) }
+                }
+                is InstanceLoadResult.Archived -> {
+                    _uiState.update { state ->
+                        if (state.isArchived) state else state.copy(isLoading = false, loadError = true, instance = null)
+                    }
+                }
+                is InstanceLoadResult.Loaded -> {
+                    val cultivars = result.allCultivars.filter { it.isCatalogVisible() }
+                    val cultivar = result.allCultivars.firstOrNull { it.id == result.instance.cultivarId }
+                    val activeSpaces = result.spaces.filter { it.status == RecordStatus.ACTIVE }
+                    val space = result.spaces.firstOrNull { it.id == result.instance.growingSpaceId }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            loadError = false,
+                            instance = result.instance,
+                            plant = result.plant,
+                            cultivar = cultivar,
+                            availableCultivars = cultivars,
+                            space = space,
+                            availableSpaces = activeSpaces,
+                        )
+                    }
+                }
             }
         }
 
@@ -233,7 +272,7 @@ class PlantInstanceDetailViewModel
                         editableRecord = EditableLogRecord.ObservationRecord(obs),
                     )
             }
-            out += mapHarvestAndLossHistory(harvests, losses, unitSystem)
+            out += mapHarvestAndLossHistory(harvests, losses, unitSystem, zoneId)
             return out.sortedByDescending { it.timestampMillis }.take(MAX_HISTORY_ITEMS)
         }
 
@@ -241,15 +280,21 @@ class PlantInstanceDetailViewModel
             harvests: List<Harvest>,
             losses: List<HarvestLoss>,
             unitSystem: UnitSystem,
+            zoneId: ZoneId,
         ): List<PlantInstanceHistoryItem> {
             val harvestItems =
                 harvests.map { har ->
                     val qty = UnitConverter.formatMeasurement(har.quantity, har.unit, unitSystem)
+                    val eventMillis =
+                        har.date.date
+                            .atStartOfDay(zoneId)
+                            .toInstant()
+                            .toEpochMilli()
                     PlantInstanceHistoryItem(
                         id = "har_${har.id}",
                         title = qty,
                         subtitle = listOfNotNull(har.date.date.toString(), har.notes).joinToString(" · "),
-                        timestampMillis = har.createdAt,
+                        timestampMillis = eventMillis,
                         kind = PlantHistoryKind.HarvestEvent(qty, har.sizeCategory, har.preservationMethod),
                         editableRecord = EditableLogRecord.HarvestRecord(har),
                     )
@@ -257,11 +302,16 @@ class PlantInstanceDetailViewModel
             val lossItems =
                 losses.map { loss ->
                     val qty = UnitConverter.formatMeasurement(loss.quantity, loss.unit, unitSystem)
+                    val eventMillis =
+                        loss.date.date
+                            .atStartOfDay(zoneId)
+                            .toInstant()
+                            .toEpochMilli()
                     PlantInstanceHistoryItem(
                         id = "loss_${loss.id}",
                         title = qty,
                         subtitle = listOfNotNull(loss.date.date.toString(), loss.notes).joinToString(" · "),
-                        timestampMillis = loss.createdAt,
+                        timestampMillis = eventMillis,
                         kind = PlantHistoryKind.LossEvent(loss.cause, qty),
                         editableRecord = EditableLogRecord.HarvestLossRecord(loss),
                     )
@@ -280,11 +330,11 @@ class PlantInstanceDetailViewModel
                 .toString()
 
         fun clearDetailError() {
-            _uiState.update { it.copy(detailError = null) }
+            _uiState.update { it.copy(detailError = null, detailErrorRes = null) }
         }
 
         fun clearActionError() {
-            _uiState.update { it.copy(actionError = null) }
+            _uiState.update { it.copy(actionError = null, actionErrorRes = null) }
         }
 
         @Suppress("LongParameterList")
@@ -306,12 +356,14 @@ class PlantInstanceDetailViewModel
                 } else {
                     val qty = NumberInputParser.parsePositiveInt(trimmedQty)
                     if (qty == null) {
-                        _uiState.update { it.copy(detailError = "Quantity must be a positive whole number.") }
+                        _uiState.update {
+                            it.copy(detailError = null, detailErrorRes = R.string.create_plant_error_invalid_quantity)
+                        }
                         return
                     }
                     qty
                 }
-            _uiState.update { it.copy(isSavingDetails = true, detailError = null) }
+            _uiState.update { it.copy(isSavingDetails = true, detailError = null, detailErrorRes = null) }
             viewModelScope.launch {
                 try {
                     val knownDate = KnownDate(date)
@@ -331,18 +383,30 @@ class PlantInstanceDetailViewModel
                         )
                         syncLifecycleForTiming(isPlanted)
                     }
-                    _uiState.update { it.copy(isSavingDetails = false, detailError = null) }
+                    _uiState.update { it.copy(isSavingDetails = false, detailError = null, detailErrorRes = null) }
                     onSuccess()
                 } catch (e: DomainError) {
-                    Log.w(TAG, "Failed to update plant instance details", e)
-                    _uiState.update { it.copy(isSavingDetails = false, detailError = e.message ?: "Failed to save changes.") }
+                    onSaveDetailsError(e)
                 } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "Failed to update plant instance details", e)
-                    _uiState.update { it.copy(isSavingDetails = false, detailError = e.message ?: "Failed to save changes.") }
+                    onSaveDetailsError(e)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update plant instance details", e)
-                    _uiState.update { it.copy(isSavingDetails = false, detailError = "Failed to save changes.") }
+                    _uiState.update {
+                        it.copy(isSavingDetails = false, detailError = null, detailErrorRes = R.string.plant_instance_error_update_failed)
+                    }
                 }
+            }
+        }
+
+        private fun onSaveDetailsError(e: Exception) {
+            Log.w(TAG, "Failed to update plant instance details", e)
+            val msg = e.message?.takeIf { it.isNotBlank() }
+            _uiState.update {
+                it.copy(
+                    isSavingDetails = false,
+                    detailError = msg,
+                    detailErrorRes = if (msg == null) R.string.plant_instance_error_update_failed else null,
+                )
             }
         }
 
@@ -362,13 +426,23 @@ class PlantInstanceDetailViewModel
                     updatePlantInstanceLifecycle(instanceId, lifecycle)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update lifecycle", e)
-                    _uiState.update { it.copy(actionError = e.message) }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_lifecycle else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update lifecycle", e)
-                    _uiState.update { it.copy(actionError = e.message ?: "Failed to update lifecycle.") }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_lifecycle else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update lifecycle", e)
-                    _uiState.update { it.copy(actionError = "Failed to update lifecycle.") }
+                    _uiState.update { it.copy(actionError = null, actionErrorRes = R.string.plant_instance_error_update_lifecycle) }
                 }
             }
         }
@@ -394,13 +468,23 @@ class PlantInstanceDetailViewModel
                     )
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update location", e)
-                    _uiState.update { it.copy(actionError = e.message) }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_location else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update location", e)
-                    _uiState.update { it.copy(actionError = e.message ?: "Failed to update location.") }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_location else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update location", e)
-                    _uiState.update { it.copy(actionError = "Failed to update location.") }
+                    _uiState.update { it.copy(actionError = null, actionErrorRes = R.string.plant_instance_error_update_location) }
                 }
             }
         }
@@ -412,13 +496,23 @@ class PlantInstanceDetailViewModel
                     _uiState.update { it.copy(isArchived = true) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive plant instance", e)
-                    _uiState.update { it.copy(actionError = e.message) }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_archive else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to archive plant instance", e)
-                    _uiState.update { it.copy(actionError = e.message ?: "Failed to archive plant.") }
+                    _uiState.update {
+                        it.copy(
+                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
+                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_archive else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to archive plant instance", e)
-                    _uiState.update { it.copy(actionError = "Failed to archive plant.") }
+                    _uiState.update { it.copy(actionError = null, actionErrorRes = R.string.plant_instance_error_archive) }
                 }
             }
         }

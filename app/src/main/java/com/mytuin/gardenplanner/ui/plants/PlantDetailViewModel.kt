@@ -96,6 +96,8 @@ class PlantDetailViewModel
         private val _uiState = MutableStateFlow(PlantDetailUiState(initialCultivarId = initialCultivarId))
         val uiState: StateFlow<PlantDetailUiState> = _uiState.asStateFlow()
 
+        private val selectedCultivarBySpace = mutableMapOf<String, String>()
+
         init {
             observeDisplayPreferences()
             observePlantDetails()
@@ -137,6 +139,7 @@ class PlantDetailViewModel
             val instances: List<PlantInstance>,
             val spaces: List<GrowingSpace>,
             val problems: List<Problem>,
+            val evaluationTrigger: Long = 0L,
         )
 
         private fun observePlantDetails() {
@@ -177,8 +180,9 @@ class PlantDetailViewModel
                                 observePlantInstancesInGarden(garden.id),
                                 observeGrowingSpacesInGarden(garden.id),
                                 problemRepository.observeProblemsInGarden(garden.id),
-                            ) { instances, spaces, problems ->
-                                GardenInstancesBundle(garden, instances, spaces, problems)
+                                evaluateSpaceRecommendations.observeSpaceEvaluationTriggers(garden.id),
+                            ) { instances, spaces, problems, trigger ->
+                                GardenInstancesBundle(garden, instances, spaces, problems, trigger)
                             }
                         }
                     }
@@ -287,7 +291,11 @@ class PlantDetailViewModel
                 rotationGroupNames = rotationNames,
                 sources = resolveSources(assoc.sources),
                 seasonalGuidance = buildSeasonalGuidance(gardenData.garden, knowledge.temporalFacts),
-                spaceSuitabilities = buildSpaceSuitabilities(gardenData.garden),
+                spaceSuitabilities =
+                    buildSpaceSuitabilities(
+                        garden = gardenData.garden,
+                        visibleCultivarIds = knowledge.cultivars.map { it.id }.toSet(),
+                    ),
                 activeGardenId = gardenData.garden?.id,
                 commonProblems =
                     buildCommonProblems(
@@ -386,6 +394,7 @@ class PlantDetailViewModel
             spaceId: String,
             cultivarId: String,
         ) {
+            selectedCultivarBySpace[spaceId] = cultivarId
             val gardenId = _uiState.value.activeGardenId ?: return
             viewModelScope.launch {
                 val updated =
@@ -414,19 +423,35 @@ class PlantDetailViewModel
             }
         }
 
-        private suspend fun buildSpaceSuitabilities(garden: Garden?): List<SpaceSuitabilityUi> {
+        private suspend fun buildSpaceSuitabilities(
+            garden: Garden?,
+            visibleCultivarIds: Set<String>,
+        ): List<SpaceSuitabilityUi> {
             val activeGarden = garden ?: return emptyList()
+            selectedCultivarBySpace.entries.removeAll { it.value !in visibleCultivarIds }
             return evaluateSpaceRecommendations
                 .evaluatePlantAcrossSpaces(gardenId = activeGarden.id, plantId = plantId)
                 .map { item ->
+                    val chosenCultivarId = selectedCultivarBySpace[item.space.id]
+                    val resolvedEvaluation =
+                        if (chosenCultivarId != null) {
+                            evaluateSpaceRecommendations.evaluatePlantCultivarInSpace(
+                                gardenId = activeGarden.id,
+                                growingSpaceId = item.space.id,
+                                plantId = plantId,
+                                cultivarId = chosenCultivarId,
+                            ) ?: item.evaluation
+                        } else {
+                            item.evaluation
+                        }
                     SpaceSuitabilityUi(
                         spaceId = item.space.id,
                         spaceName = item.space.name,
                         spaceTypeLabel = item.space.spaceType.id,
-                        status = item.evaluation.status,
-                        summaryLine = item.evaluation.summaryLine,
+                        status = resolvedEvaluation.status,
+                        summaryLine = resolvedEvaluation.summaryLine,
                         spaceType = item.space.spaceType,
-                        evaluation = item.evaluation,
+                        evaluation = resolvedEvaluation,
                     )
                 }
         }
@@ -438,7 +463,11 @@ class PlantDetailViewModel
             spaces: List<GrowingSpace>,
         ): List<PlantCommonProblemUi> {
             val spacesById = spaces.associateBy { it.id }
-            val matchingInstanceIds = plantInstances.filter { it.plantId == plantId }.map { it.id }.toSet()
+            val matchingInstanceIds =
+                plantInstances
+                    .filter { it.plantId == plantId && it.status == RecordStatus.ACTIVE }
+                    .map { it.id }
+                    .toSet()
             val relUi = resolveProblemRelationships(problemRels, spacesById)
             val instanceProblems =
                 gardenProblems
@@ -514,11 +543,22 @@ class PlantDetailViewModel
             catalogUi: List<PlantCommonProblemUi>,
         ): List<PlantCommonProblemUi> {
             val combined = mutableListOf<PlantCommonProblemUi>()
-            val seenTitles = mutableSetOf<String>()
+            val indexByTitle = mutableMapOf<String, Int>()
             (instanceProblems + relUi + catalogUi).forEach { entry ->
                 val normalized = entry.title.trim().lowercase()
-                if (seenTitles.add(normalized)) {
+                val existingIndex = indexByTitle[normalized]
+                if (existingIndex == null) {
+                    indexByTitle[normalized] = combined.size
                     combined.add(entry)
+                } else {
+                    val existing = combined[existingIndex]
+                    combined[existingIndex] =
+                        existing.copy(
+                            description = existing.description.ifBlank { entry.description },
+                            prevention = existing.prevention?.takeIf { it.isNotBlank() } ?: entry.prevention,
+                            isReportedInGarden = existing.isReportedInGarden || entry.isReportedInGarden,
+                            spaceName = existing.spaceName ?: entry.spaceName,
+                        )
                 }
             }
             return combined
@@ -572,7 +612,7 @@ class PlantDetailViewModel
             temporalFacts: List<PlantTemporalFact>,
         ): SeasonalGuidanceUi? {
             if (activeGarden == null && temporalFacts.isEmpty()) return null
-            val hemisphere = activeGarden?.hemisphere ?: Hemisphere.NORTHERN
+            val hemisphere = activeGarden?.hemisphere ?: Hemisphere.SOUTHERN
             val month = SeasonResolver.currentMonth(clock.nowMillis(), activeGarden.resolvedZoneId())
             val season = SeasonResolver.resolveSeason(month, hemisphere)
             val seasonLabel = "${SeasonResolver.monthName(month)} · ${seasonDisplayFallback(season)}"
@@ -593,6 +633,10 @@ class PlantDetailViewModel
                 currentSeason = season,
                 activeWindows = buckets.active,
                 upcomingWindows = buckets.upcoming,
+                adaptationSourceHemisphere = buckets.adaptationSourceHemisphere,
+                adaptationTargetHemisphere = buckets.adaptationTargetHemisphere,
+                adaptedWindowStartMonth = buckets.adaptedStartMonth,
+                adaptedWindowEndMonth = buckets.adaptedEndMonth,
             )
         }
 
@@ -603,12 +647,22 @@ class PlantDetailViewModel
             buckets: SeasonalWindowBuckets,
         ) {
             val adapted = SeasonResolver.adaptWindow(fact, hemisphere)
-            if (buckets.hemisphereNote == null) {
+            if (buckets.hemisphereNote == null && adapted.adaptationSummary != null) {
                 buckets.hemisphereNote = adapted.adaptationSummary
+                buckets.adaptationSourceHemisphere = adapted.sourceHemisphere
+                buckets.adaptationTargetHemisphere = adapted.targetHemisphere
+                buckets.adaptedStartMonth = adapted.startMonth ?: 0
+                buckets.adaptedEndMonth = adapted.endMonth ?: 0
             }
             val start = adapted.startMonth ?: return
             val end = adapted.endMonth ?: return
-            val window = SeasonalWindowUi(factKind = fact.factKind, monthRangeLabel = SeasonResolver.monthRangeLabel(start, end))
+            val window =
+                SeasonalWindowUi(
+                    factKind = fact.factKind,
+                    monthRangeLabel = SeasonResolver.monthRangeLabel(start, end),
+                    startMonth = start,
+                    endMonth = end,
+                )
             if (SeasonResolver.isMonthInWindow(month, start, end)) {
                 buckets.active.add(window)
             } else if (SeasonResolver.monthDistanceToWindow(month, start, end) in 1..UPCOMING_MONTH_RANGE) {
@@ -620,6 +674,10 @@ class PlantDetailViewModel
             val active: MutableList<SeasonalWindowUi> = mutableListOf(),
             val upcoming: MutableList<SeasonalWindowUi> = mutableListOf(),
             var hemisphereNote: String? = null,
+            var adaptationSourceHemisphere: Hemisphere? = null,
+            var adaptationTargetHemisphere: Hemisphere? = null,
+            var adaptedStartMonth: Int = 0,
+            var adaptedEndMonth: Int = 0,
         ) {
             fun isEmpty(): Boolean = active.isEmpty() && upcoming.isEmpty() && hemisphereNote == null
         }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +65,7 @@ import com.mytuin.gardenplanner.ui.components.labels.frostSensitivityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthHabitLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.lightRequirementLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
 @Composable
 fun CultivarsCard(
@@ -115,6 +117,7 @@ private fun CultivarListRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = TouchTarget.minimum)
                 .clickable(onClick = onClick)
                 .padding(vertical = Spacing.xs)
                 .testTag("cultivar_row_${cultivar.id}"),
@@ -380,11 +383,12 @@ private fun CultivarTraitRow(
     }
 }
 
+@Composable
 private fun formatDaysRange(range: DaysToMaturityRange): String =
     when {
-        range.min != null && range.max != null -> "${range.min}–${range.max} days"
-        range.typical != null -> "${range.typical} days"
-        else -> "${range.min ?: range.max ?: 0} days"
+        range.min != null && range.max != null -> stringResource(R.string.cultivar_days_range_format, range.min, range.max)
+        range.typical != null -> stringResource(R.string.cultivar_days_single_format, range.typical)
+        else -> stringResource(R.string.cultivar_days_single_format, range.min ?: range.max ?: 0)
     }
 
 @Suppress("LongParameterList")
@@ -470,6 +474,7 @@ private data class CultivarEditorFormState(
         val minDtm = dtmMin.takeIf { it.isNotBlank() }?.let(NumberInputParser::parsePositiveInt)
         val maxDtm = dtmMax.takeIf { it.isNotBlank() }?.let(NumberInputParser::parsePositiveInt)
         return when {
+            name.isBlank() -> R.string.cultivar_error_name_required
             dtmMin.isNotBlank() && minDtm == null -> R.string.cultivar_error_dtm_min_positive
             dtmMax.isNotBlank() && maxDtm == null -> R.string.cultivar_error_dtm_max_positive
             minDtm != null && maxDtm != null && minDtm > maxDtm -> R.string.cultivar_error_dtm_order

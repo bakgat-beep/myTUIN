@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.mytuin.gardenplanner.data.entities.ProblemEntity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
@@ -109,4 +110,20 @@ interface ProblemDao {
         recordStatus: RecordStatus,
         updatedAt: Long,
     ): Int
+
+    @Transaction
+    suspend fun updateStatusAtomic(
+        id: String,
+        status: ProblemStatus,
+        updatedAt: Long,
+    ): Boolean {
+        val existing = getById(id) ?: return false
+        val nextResolvedAt =
+            if (status == ProblemStatus.RESOLVED) {
+                existing.resolved_at ?: updatedAt
+            } else {
+                null
+            }
+        return updateStatus(id, status, updatedAt, nextResolvedAt) > 0
+    }
 }

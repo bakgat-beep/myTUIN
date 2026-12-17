@@ -26,4 +26,10 @@ class FakeRotationGroupRepository(
     override fun observeGroup(id: String): Flow<RotationGroup?> = groups.map { list -> list.firstOrNull { it.id == id } }
 
     override suspend fun getGroup(id: String): RotationGroup? = groups.value.firstOrNull { it.id == id }
+
+    override suspend fun getAllGroups(): List<RotationGroup> = groups.value
+
+    override suspend fun upsertGroup(group: RotationGroup) {
+        groups.value = groups.value.filterNot { it.id == group.id } + group
+    }
 }

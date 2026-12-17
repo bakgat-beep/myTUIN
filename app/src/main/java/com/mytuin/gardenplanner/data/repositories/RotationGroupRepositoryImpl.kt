@@ -30,4 +30,10 @@ class RotationGroupRepositoryImpl
         override fun observeGroup(id: String): Flow<RotationGroup?> = rotationGroupDao.observeById(id).map { it?.toDomain() }
 
         override suspend fun getGroup(id: String): RotationGroup? = rotationGroupDao.getById(id)?.toDomain()
+
+        override suspend fun getAllGroups(): List<RotationGroup> = rotationGroupDao.getAll().map { it.toDomain() }
+
+        override suspend fun upsertGroup(group: RotationGroup) {
+            rotationGroupDao.upsert(group.toEntity())
+        }
     }

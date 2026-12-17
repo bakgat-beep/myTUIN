@@ -1,7 +1,12 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.annotation.StringRes
 import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
+import com.mytuin.gardenplanner.domain.model.plant.PlantNote
+import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
@@ -12,9 +17,12 @@ import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -58,6 +66,12 @@ data class EditableSourceItem(
     val status: SourceStatus = SourceStatus.UNVERIFIED,
     val geographicScope: GeographicScope? = null,
     val notes: String = "",
+)
+
+data class PlantEditorErrorSpec(
+    @StringRes val resId: Int,
+    @StringRes val labelResId: Int? = null,
+    val rawArgs: List<String> = emptyList(),
 )
 
 data class PlantEditorUiState(
@@ -113,6 +127,25 @@ data class PlantEditorUiState(
     val preservedRoles: List<PlantRole> = emptyList(),
     val preservedFoodProductionCategories: List<FoodProductionCategory> = emptyList(),
     val preservedTransplantingWindow: TemporalWindowDraft? = null,
+    val preservedNumericFacts: Map<PlantNumericFactKind, PlantNumericFact> = emptyMap(),
+    val preservedTemporalFacts: Map<PlantTemporalFactKind, PlantTemporalFact> = emptyMap(),
+    val preservedMultiValues: List<PlantMultiValue> = emptyList(),
+    val preservedNotes: Map<PlantNoteKind, PlantNote> = emptyMap(),
+    val initialSpacingText: String = "",
+    val initialMatureHeightText: String = "",
+    val initialDtmMinText: String = "",
+    val initialDtmMaxText: String = "",
+    val initialPhMinText: String = "",
+    val initialPhMaxText: String = "",
+    val initialTempMinText: String = "",
+    val initialTempMaxText: String = "",
+    val initialSowStartText: String = "",
+    val initialSowEndText: String = "",
+    val initialHarvestStartText: String = "",
+    val initialHarvestEndText: String = "",
+    val initialPrimaryWaterRequirement: WaterRequirement? = null,
+    val initialPrimaryRotationGroupId: String? = null,
     val hasUnsavedChanges: Boolean = false,
     val errorMessage: String? = null,
+    val errorMessageLocalized: PlantEditorErrorSpec? = null,
 )

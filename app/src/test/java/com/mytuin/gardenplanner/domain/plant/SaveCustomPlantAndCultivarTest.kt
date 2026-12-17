@@ -7,6 +7,7 @@ import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
@@ -22,15 +23,19 @@ import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
 import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
 import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantMultiValueKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PollinationRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
@@ -38,9 +43,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RootBehaviour
+import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
+import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
@@ -594,4 +603,271 @@ class SaveCustomPlantAndCultivarTest {
         assertTrue(resolved.spacingCm.isOverridden)
         assertEquals(45.0, resolved.spacingCm.value)
     }
+
+    @Test
+    fun `editing plant preserves metadata notes unedited facts and archives catalog problem records`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    problemRepo,
+                    FakeSourceRepository(),
+                    FakeIdGenerator(),
+                    FakeClock(50_000L),
+                    txRunner,
+                )
+
+            val saved =
+                savePlant(
+                    PlantDraft(
+                        canonicalName = "Cape Gooseberry",
+                        waterRequirement = WaterRequirement.MODERATE,
+                        rotationGroupId = "rot_solanaceae",
+                        spacingCm =
+                            NumericRangeDraft(
+                                minValue = 40.0,
+                                maxValue = 60.0,
+                                typicalValue = 50.0,
+                                notes = "Space widely for airflow",
+                            ),
+                        sowingWindow =
+                            TemporalWindowDraft(
+                                startMonth = 8,
+                                endMonth = 10,
+                                startDay = 15,
+                                endDay = 25,
+                                season = Season.SPRING,
+                                hemisphere = Hemisphere.SOUTHERN,
+                                geographicScope = GeographicScope.COUNTRY,
+                                notes = "Sow in warm seedbed",
+                            ),
+                        notes = mapOf(PlantNoteKind.FEEDING to "Light compost feed"),
+                        problemLinks =
+                            listOf(
+                                PlantProblemLinkDraft(
+                                    title = "Red Spider Mite",
+                                    category = ProblemCategory.PEST,
+                                    relationshipType = PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                                    severity = ProblemSeverity.MODERATE,
+                                    preventionNotes = "Mist foliage in dry spells",
+                                ),
+                            ),
+                        activeGardenId = "g_main",
+                        preservedMultiValueNotes =
+                            mapOf(
+                                (PlantMultiValueKind.WATER_REQUIREMENT to WaterRequirement.MODERATE.id) to
+                                    "Consistent moisture",
+                            ),
+                        preservedMultiValues =
+                            listOf(
+                                PlantMultiValue.Root("temp", RootBehaviour.SHALLOW, notes = "Shallow feeders"),
+                                PlantMultiValue.PreferredSoil("temp", SoilTexture.LOAM, notes = null),
+                            ),
+                        preservedNumericFacts =
+                            listOf(
+                                PlantNumericFact(
+                                    "temp",
+                                    PlantNumericFactKind.ROOT_DEPTH,
+                                    20.0,
+                                    35.0,
+                                    28.0,
+                                    QuantityUnit.CENTIMETRE,
+                                    "Raised beds ok",
+                                ),
+                            ),
+                        preservedTemporalFacts =
+                            listOf(
+                                PlantTemporalFact(
+                                    plantId = "temp",
+                                    factKind = PlantTemporalFactKind.FLOWERING_PERIOD,
+                                    startMonth = 11,
+                                    startDay = 1,
+                                    endMonth = 2,
+                                    endDay = 28,
+                                    season = Season.SUMMER,
+                                    hemisphere = Hemisphere.SOUTHERN,
+                                    geographicScope = GeographicScope.COUNTRY,
+                                    notes = "Warm bloom",
+                                ),
+                            ),
+                    ),
+                ).getOrThrow()
+
+            val catalogProblem = problemRepo.snapshot().single()
+            assertEquals(RecordStatus.ARCHIVED, catalogProblem.recordStatus)
+            val savedSpacing =
+                plantRepo
+                    .observeNumericFactsForPlant(saved.id)
+                    .first()
+                    .single { it.factKind == PlantNumericFactKind.SPACING }
+            assertEquals(50.0, savedSpacing.typicalValue)
+            assertEquals("Space widely for airflow", savedSpacing.notes)
+            val savedSowing =
+                plantRepo
+                    .observeTemporalFactsForPlant(saved.id)
+                    .first()
+                    .single { it.factKind == PlantTemporalFactKind.SOWING_PERIOD }
+            assertEquals(15, savedSowing.startDay)
+            assertEquals(25, savedSowing.endDay)
+            assertEquals(Season.SPRING, savedSowing.season)
+            assertEquals(Hemisphere.SOUTHERN, savedSowing.hemisphere)
+            assertEquals(GeographicScope.COUNTRY, savedSowing.geographicScope)
+            assertEquals("Sow in warm seedbed", savedSowing.notes)
+            val savedMulti = plantRepo.observeAllMultiValuesForPlant(saved.id).first()
+            assertTrue(
+                savedMulti.any {
+                    it is PlantMultiValue.Root &&
+                        it.behaviour == RootBehaviour.SHALLOW &&
+                        it.notes == "Shallow feeders"
+                },
+            )
+            assertTrue(savedMulti.any { it is PlantMultiValue.PreferredSoil && it.texture == SoilTexture.LOAM })
+            assertTrue(
+                savedMulti.any {
+                    it is PlantMultiValue.WaterRequirementLevel && it.notes == "Consistent moisture"
+                },
+            )
+            val savedRootDepth =
+                plantRepo
+                    .observeNumericFactsForPlant(saved.id)
+                    .first()
+                    .single { it.factKind == PlantNumericFactKind.ROOT_DEPTH }
+            assertEquals(28.0, savedRootDepth.typicalValue)
+            val savedFlowering =
+                plantRepo
+                    .observeTemporalFactsForPlant(saved.id)
+                    .first()
+                    .single { it.factKind == PlantTemporalFactKind.FLOWERING_PERIOD }
+            assertEquals(11, savedFlowering.startMonth)
+            assertEquals(
+                "Light compost feed",
+                plantRepo
+                    .observeNotesForPlant(saved.id)
+                    .first()
+                    .single()
+                    .text,
+            )
+        }
+
+    @Test
+    fun `rejects updating archived plant and clones active cultivars with overrides on clone_as_custom`() =
+        runTest {
+            val archivedPlant =
+                Plant(
+                    id = "plant_archived",
+                    canonicalName = "Old Parsley",
+                    scientificName = null,
+                    genus = null,
+                    species = null,
+                    family = null,
+                    lifecycle = PlantLifecycle.BIENNIAL,
+                    description = null,
+                    status = RecordStatus.ARCHIVED,
+                    createdAt = 1L,
+                    updatedAt = 2L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = null,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = null,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = null,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                    dataOrigin = DataOrigin.USER_CREATED,
+                )
+            val builtIn =
+                archivedPlant.copy(
+                    id = "plant_pepper",
+                    canonicalName = "Pepper",
+                    status = RecordStatus.ACTIVE,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val activeCultivar =
+                Cultivar(
+                    id = "cult_active",
+                    plantId = "plant_pepper",
+                    name = "Bell",
+                    description = "Sweet block pepper",
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val archivedCultivar =
+                Cultivar(
+                    id = "cult_archived",
+                    plantId = "plant_pepper",
+                    name = "Retired",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ARCHIVED,
+                    createdAt = 1L,
+                    updatedAt = 2L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(archivedPlant, builtIn),
+                    initialCultivars = listOf(activeCultivar, archivedCultivar),
+                )
+            val writeRepo =
+                FakePlantKnowledgeWriteRepository(
+                    plantRepository = plantRepo,
+                    initialOverrides =
+                        listOf(
+                            CultivarTraitOverride(cultivarId = "cult_active", spacingCm = 35.0, containerSuitable = true),
+                            CultivarTraitOverride(cultivarId = "cult_archived", spacingCm = 50.0),
+                        ),
+                )
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    FakeIdGenerator(),
+                    FakeClock(10_000L),
+                    txRunner,
+                )
+
+            val archivedAttempt =
+                savePlant(
+                    PlantDraft(
+                        plantId = "plant_archived",
+                        canonicalName = "Updated Parsley",
+                    ),
+                )
+            assertTrue(archivedAttempt.isFailure)
+            assertTrue(archivedAttempt.exceptionOrNull() is ValidationError)
+
+            val cloned =
+                savePlant(
+                    PlantDraft(
+                        plantId = "plant_pepper",
+                        builtInSaveMode = BuiltInSaveMode.CLONE_AS_CUSTOM,
+                        canonicalName = "Patio Pepper Clone",
+                    ),
+                ).getOrThrow()
+
+            val clonedCultivars = plantRepo.observeCultivarsForPlant(cloned.id).first()
+            assertEquals(1, clonedCultivars.size)
+            val clonedCv = clonedCultivars.single()
+            assertEquals("Bell", clonedCv.name)
+            assertNotEquals("cult_active", clonedCv.id)
+            assertEquals(35.0, writeRepo.getCultivarOverride(clonedCv.id)?.spacingCm)
+            assertEquals(true, writeRepo.getCultivarOverride(clonedCv.id)?.containerSuitable)
+        }
 }

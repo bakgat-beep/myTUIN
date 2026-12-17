@@ -25,6 +25,7 @@ import com.mytuin.gardenplanner.data.repositories.PlantKnowledgeWriteRepositoryI
 import com.mytuin.gardenplanner.data.repositories.PlantRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.ProblemRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.RecommendationRepositoryImpl
+import com.mytuin.gardenplanner.data.repositories.RotationGroupRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.SoilRecordRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.SourceRepositoryImpl
 import com.mytuin.gardenplanner.data.repositories.SpatialObjectHistoryRepositoryImpl
@@ -347,6 +348,7 @@ class GardenBackupAtomicityTest {
             inboxItemRepository = InboxItemRepositoryImpl(db.inboxItemDao(), db.gardenDao()),
             experimentRepository = ExperimentRepositoryImpl(db.experimentDao(), db.experimentLinkDao(), db.gardenDao()),
             sourceRepository = SourceRepositoryImpl(db.sourceDao()),
+            rotationGroupRepository = RotationGroupRepositoryImpl(db.rotationGroupDao()),
             idGenerator = idGen,
             clock = FakeClock(1000L),
             transactionRunner = RoomTransactionRunner(db),

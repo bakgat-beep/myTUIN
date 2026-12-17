@@ -30,7 +30,10 @@ internal class ExistenceCache(
 internal class BackupImportContext(
     val knownPlantIds: MutableSet<String>,
     val knownCultivarIds: MutableSet<String>,
+    val knownRotationGroupIds: MutableSet<String> = mutableSetOf(),
     val plantIdRemaps: MutableMap<String, String> = mutableMapOf(),
+    val cultivarIdRemaps: MutableMap<String, String> = mutableMapOf(),
+    val rotationGroupIdRemaps: MutableMap<String, String> = mutableMapOf(),
     val areaCache: ExistenceCache,
     val spaceCache: ExistenceCache,
     val objectCache: ExistenceCache,

@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.ui.garden
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
@@ -76,6 +77,7 @@ class GardenMapEditViewModel
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val updateGrowingSpaceFields: UpdateGrowingSpaceFields,
         private val areaRepository: AreaRepository,
+        private val transactionRunner: TransactionRunner,
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(GardenMapEditUiState())
         val uiState: StateFlow<GardenMapEditUiState> = _uiState.asStateFlow()
@@ -220,7 +222,7 @@ class GardenMapEditViewModel
                         reason = PLANT_MOVE_REASON,
                     )
                     if (previousLocation != null) {
-                        plantUndoHistory.getOrPut(plantInstanceId) { ArrayDeque() }.addLast(previousLocation)
+                        pushBoundedUndo(plantUndoHistory, plantInstanceId, previousLocation)
                     }
                     _uiState.update {
                         val updatedNotice =
@@ -254,20 +256,21 @@ class GardenMapEditViewModel
             viewModelScope.launch {
                 try {
                     when (shape.kind) {
-                        is MapShapeKind.GrowingSpace -> {
-                            updateGrowingSpaceGeometry(
-                                growingSpaceId = shape.id,
-                                newGeometry = geometry,
-                                reason = reason,
-                                preserveDimensions = preserveDimensions,
-                            )
-                            syncSpaceAreaId(shape.id, geometry)
-                        }
+                        is MapShapeKind.GrowingSpace ->
+                            transactionRunner.runInTransaction {
+                                updateGrowingSpaceGeometry(
+                                    growingSpaceId = shape.id,
+                                    newGeometry = geometry,
+                                    reason = reason,
+                                    preserveDimensions = preserveDimensions,
+                                )
+                                syncSpaceAreaId(shape.id, geometry)
+                            }
                         is MapShapeKind.SpatialObject ->
                             updateSpatialObjectGeometry(shape.id, geometry, reason)
                         is MapShapeKind.Area -> {
                             updateArea.updateGeometry(shape.id, geometry)
-                            areaUndoHistory.getOrPut(shape.id) { ArrayDeque() }.addLast(shape.geometry)
+                            pushBoundedUndo(areaUndoHistory, shape.id, shape.geometry)
                         }
                         is MapShapeKind.Plant -> Unit
                     }
@@ -291,13 +294,15 @@ class GardenMapEditViewModel
             _uiState.update { it.copy(isSaving = true, error = false) }
             viewModelScope.launch {
                 try {
-                    updateGrowingSpaceGeometry(
-                        growingSpaceId = spaceId,
-                        newGeometry = geometry,
-                        reason = SPACE_PLACED_REASON,
-                        preserveDimensions = preserveDimensions,
-                    )
-                    syncSpaceAreaId(spaceId, geometry)
+                    transactionRunner.runInTransaction {
+                        updateGrowingSpaceGeometry(
+                            growingSpaceId = spaceId,
+                            newGeometry = geometry,
+                            reason = SPACE_PLACED_REASON,
+                            preserveDimensions = preserveDimensions,
+                        )
+                        syncSpaceAreaId(spaceId, geometry)
+                    }
                     _uiState.update { it.copy(isSaving = false, selectedShapeId = spaceId) }
                 } catch (e: DomainError) {
                     handleSaveError("Failed to place growing space $spaceId", e)
@@ -318,14 +323,16 @@ class GardenMapEditViewModel
             widthMetres: Double? = null,
             lengthMetres: Double? = null,
             areaShapes: List<MapShape> = emptyList(),
+            defaultGardenName: String = DEFAULT_GARDEN_NAME,
         ) {
             if (_uiState.value.isSaving || name.isBlank()) return
             _uiState.update { it.copy(isSaving = true, error = false) }
             viewModelScope.launch {
                 try {
+                    val resolvedGardenName = defaultGardenName.ifBlank { DEFAULT_GARDEN_NAME }
                     val resolvedGardenId =
                         gardenId ?: observeActiveGarden().firstOrNull()?.id
-                            ?: createGarden(NewGarden(name = "My Garden")).also { newGardenId ->
+                            ?: createGarden(NewGarden(name = resolvedGardenName)).also { newGardenId ->
                                 setActiveGarden(newGardenId)
                             }
                     val inferredAreaId =
@@ -419,20 +426,23 @@ class GardenMapEditViewModel
             }
         }
 
+        @Suppress("LongParameterList")
         fun createAreaOnMap(
             gardenId: String?,
             name: String,
             areaType: AreaType,
             geometry: Geometry,
             description: String? = null,
+            defaultGardenName: String = DEFAULT_GARDEN_NAME,
         ) {
             if (_uiState.value.isSaving || name.isBlank()) return
             _uiState.update { it.copy(isSaving = true, error = false) }
             viewModelScope.launch {
                 try {
+                    val resolvedGardenName = defaultGardenName.ifBlank { DEFAULT_GARDEN_NAME }
                     val resolvedGardenId =
                         gardenId ?: observeActiveGarden().firstOrNull()?.id
-                            ?: createGarden(NewGarden(name = "My Garden")).also { newGardenId ->
+                            ?: createGarden(NewGarden(name = resolvedGardenName)).also { newGardenId ->
                                 setActiveGarden(newGardenId)
                             }
                     val newId =
@@ -476,16 +486,18 @@ class GardenMapEditViewModel
             viewModelScope.launch {
                 try {
                     val occupied = occupiedGeometries.toMutableList()
-                    unplacedSpaces.forEach { space ->
-                        val geometry = MapPlacementHelper.resolveAutoPlaceGeometry(space, occupied)
-                        updateGrowingSpaceGeometry(
-                            growingSpaceId = space.id,
-                            newGeometry = geometry,
-                            reason = SPACE_PLACED_REASON,
-                            preserveDimensions = hasManualDimensions(space),
-                        )
-                        syncSpaceAreaId(space.id, geometry)
-                        occupied += geometry
+                    transactionRunner.runInTransaction {
+                        unplacedSpaces.forEach { space ->
+                            val geometry = MapPlacementHelper.resolveAutoPlaceGeometry(space, occupied)
+                            updateGrowingSpaceGeometry(
+                                growingSpaceId = space.id,
+                                newGeometry = geometry,
+                                reason = SPACE_PLACED_REASON,
+                                preserveDimensions = hasManualDimensions(space),
+                            )
+                            syncSpaceAreaId(space.id, geometry)
+                            occupied += geometry
+                        }
                     }
                     _uiState.update { it.copy(isSaving = false) }
                 } catch (e: DomainError) {
@@ -519,6 +531,10 @@ class GardenMapEditViewModel
                     _uiState.update { it.copy(isSaving = false, selectedShapeId = null, lastArchived = notice) }
                 } catch (e: DomainError) {
                     handleSaveError("Failed to archive ${shape.id}", e)
+                } catch (e: IllegalArgumentException) {
+                    handleSaveError("Failed to archive ${shape.id}", e)
+                } catch (e: IllegalStateException) {
+                    handleSaveError("Failed to archive ${shape.id}", e)
                 }
             }
         }
@@ -537,6 +553,10 @@ class GardenMapEditViewModel
                     _uiState.update { it.copy(isSaving = false, selectedShapeId = notice.shapeId) }
                 } catch (e: DomainError) {
                     handleSaveError("Failed to undo archive for ${notice.shapeId}", e)
+                } catch (e: IllegalArgumentException) {
+                    handleSaveError("Failed to undo archive for ${notice.shapeId}", e)
+                } catch (e: IllegalStateException) {
+                    handleSaveError("Failed to undo archive for ${notice.shapeId}", e)
                 }
             }
         }
@@ -554,38 +574,67 @@ class GardenMapEditViewModel
             }
 
         fun undoLastEdit(shape: MapShape) {
-            if (_uiState.value.isSaving) return
-            when (shape.kind) {
-                is MapShapeKind.Plant -> if (plantUndoHistory[shape.id].isNullOrEmpty()) return
-                is MapShapeKind.Area -> if (areaUndoHistory[shape.id].isNullOrEmpty()) return
-                is MapShapeKind.GrowingSpace, is MapShapeKind.SpatialObject -> Unit
-            }
+            if (_uiState.value.isSaving || !canUndoShape(shape)) return
             _uiState.update { it.copy(isSaving = true, error = false) }
             viewModelScope.launch {
                 try {
-                    when (shape.kind) {
-                        is MapShapeKind.GrowingSpace -> undoGrowingSpaceGeometry(shape.id)
-                        is MapShapeKind.SpatialObject -> undoSpatialObjectGeometry(shape.id)
-                        is MapShapeKind.Area -> {
-                            val previous = areaUndoHistory[shape.id]?.removeLastOrNull()
-                            if (previous != null) updateArea.updateGeometry(shape.id, previous)
-                        }
-                        is MapShapeKind.Plant -> {
-                            val previous = plantUndoHistory[shape.id]?.removeLastOrNull()
-                            if (previous != null) {
-                                updatePlantInstanceLocation(shape.id, previous, UNDO_REASON)
-                            }
-                        }
+                    applyUndoOperation(shape)
+                    _uiState.update { state ->
+                        val clearDetached =
+                            shape.kind is MapShapeKind.Plant && state.lastDetachedPlant?.plantInstanceId == shape.id
+                        state.copy(
+                            isSaving = false,
+                            lastDetachedPlant = if (clearDetached) null else state.lastDetachedPlant,
+                        )
                     }
-                    _uiState.update { it.copy(isSaving = false) }
                 } catch (e: DomainError) {
                     handleSaveError("Failed to undo edit for ${shape.id}", e)
+                } catch (e: IllegalArgumentException) {
+                    handleSaveError("Failed to undo edit for ${shape.id}", e)
+                } catch (e: IllegalStateException) {
+                    handleSaveError("Failed to undo edit for ${shape.id}", e)
+                }
+            }
+        }
+
+        private fun canUndoShape(shape: MapShape): Boolean =
+            when (shape.kind) {
+                is MapShapeKind.Plant -> !plantUndoHistory[shape.id].isNullOrEmpty()
+                is MapShapeKind.Area -> !areaUndoHistory[shape.id].isNullOrEmpty()
+                is MapShapeKind.GrowingSpace, is MapShapeKind.SpatialObject -> true
+            }
+
+        private suspend fun applyUndoOperation(shape: MapShape) {
+            when (shape.kind) {
+                is MapShapeKind.GrowingSpace -> undoGrowingSpaceGeometry(shape.id)
+                is MapShapeKind.SpatialObject -> undoSpatialObjectGeometry(shape.id)
+                is MapShapeKind.Area -> {
+                    val previous = areaUndoHistory[shape.id]?.removeLastOrNull()
+                    if (previous != null) updateArea.updateGeometry(shape.id, previous)
+                }
+                is MapShapeKind.Plant -> {
+                    val previous = plantUndoHistory[shape.id]?.removeLastOrNull()
+                    if (previous != null) {
+                        updatePlantInstanceLocation(shape.id, previous, UNDO_REASON)
+                    }
                 }
             }
         }
 
         fun onErrorHandled() {
             _uiState.update { it.copy(error = false) }
+        }
+
+        private fun <T> pushBoundedUndo(
+            history: MutableMap<String, ArrayDeque<T>>,
+            id: String,
+            entry: T,
+        ) {
+            val deque = history.getOrPut(id) { ArrayDeque() }
+            while (deque.size >= MAX_UNDO_HISTORY) {
+                deque.removeFirst()
+            }
+            deque.addLast(entry)
         }
 
         private fun handleSaveError(
@@ -598,6 +647,8 @@ class GardenMapEditViewModel
 
         companion object {
             private const val TAG = "GardenMapEditVM"
+            private const val MAX_UNDO_HISTORY = 20
+            private const val DEFAULT_GARDEN_NAME = "My Garden"
             private const val MAP_EDIT_REASON = "Edited on map"
             private const val PLANT_MOVE_REASON = "Moved on map"
             private const val UNDO_REASON = "Undo map edit"

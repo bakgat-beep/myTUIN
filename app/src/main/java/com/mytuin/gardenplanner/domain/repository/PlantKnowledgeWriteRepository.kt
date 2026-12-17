@@ -58,9 +58,19 @@ interface PlantKnowledgeWriteRepository {
         values: List<PlantMultiValue>,
     )
 
+    suspend fun replaceMultiValuesForPlant(
+        plantId: String,
+        values: List<PlantMultiValue>,
+    )
+
     suspend fun upsertMultiValue(value: PlantMultiValue)
 
     suspend fun upsertNumericFact(fact: PlantNumericFact)
+
+    suspend fun replaceNumericFactsForPlant(
+        plantId: String,
+        facts: List<PlantNumericFact>,
+    )
 
     suspend fun deleteNumericFact(
         plantId: String,
@@ -69,12 +79,22 @@ interface PlantKnowledgeWriteRepository {
 
     suspend fun upsertTemporalFact(fact: PlantTemporalFact)
 
+    suspend fun replaceTemporalFactsForPlant(
+        plantId: String,
+        facts: List<PlantTemporalFact>,
+    )
+
     suspend fun deleteTemporalFact(
         plantId: String,
         kind: PlantTemporalFactKind,
     )
 
     suspend fun upsertNote(note: PlantNote)
+
+    suspend fun replaceNotesForPlant(
+        plantId: String,
+        notes: List<PlantNote>,
+    )
 
     suspend fun deleteNote(
         plantId: String,

@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.Harvest
+import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
@@ -15,8 +17,10 @@ import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceDetails
 import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.usecases.plant.UpdatePlantInstanceLocation
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
+import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
@@ -41,7 +45,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -56,13 +59,18 @@ class PlantInstanceDetailViewModelTest {
     private lateinit var piRepo: FakePlantInstanceRepository
     private lateinit var plantRepo: FakePlantRepository
     private lateinit var spaceRepo: FakeGrowingSpaceRepository
+    private lateinit var harRepo: FakeHarvestRepository
+    private lateinit var lossRepo: FakeHarvestLossRepository
+    private lateinit var clock: FakeClock
     private lateinit var viewModel: PlantInstanceDetailViewModel
 
     @Before
     fun setUp() =
         runTest(testDispatcher) {
             Dispatchers.setMain(testDispatcher)
-            val clock = FakeClock(1_700_000_000_000L)
+            clock = FakeClock(1_700_000_000_000L)
+            harRepo = FakeHarvestRepository()
+            lossRepo = FakeHarvestLossRepository()
             piRepo = FakePlantInstanceRepository()
             plantRepo =
                 FakePlantRepository(
@@ -115,8 +123,8 @@ class PlantInstanceDetailViewModelTest {
                     historyRepository = FakePlantInstanceHistoryRepository(),
                     activityRepository = FakeActivityRepository(),
                     observationRepository = FakeObservationRepository(),
-                    harvestRepository = FakeHarvestRepository(),
-                    harvestLossRepository = FakeHarvestLossRepository(),
+                    harvestRepository = harRepo,
+                    harvestLossRepository = lossRepo,
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     transactionRunner = FakeTransactionRunner(),
                     clock = clock,
@@ -175,7 +183,7 @@ class PlantInstanceDetailViewModelTest {
             advanceUntilIdle()
 
             assertEquals(false, succeeded)
-            assertNotNull(viewModel.uiState.value.detailError)
+            assertTrue(viewModel.uiState.value.detailError != null || viewModel.uiState.value.detailErrorRes != null)
             assertEquals(2, piRepo.snapshot().single().quantity)
         }
 
@@ -282,4 +290,125 @@ class PlantInstanceDetailViewModelTest {
         createdAt = 1L,
         updatedAt = 1L,
     )
+
+    @Test
+    fun archive_sets_isArchived_cleanly_while_opening_pre_archived_instance_sets_loadError() =
+        runTest(testDispatcher) {
+            viewModel.archive()
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.isArchived)
+            assertEquals(false, viewModel.uiState.value.loadError)
+
+            piRepo.insert(
+                PlantInstance(
+                    id = "pi_already_archived",
+                    gardenId = gardenId,
+                    plantId = "plant_tom",
+                    status = RecordStatus.ARCHIVED,
+                    cultivarId = null,
+                    growingSpaceId = null,
+                    spatialObjectId = null,
+                    name = null,
+                    quantity = 1,
+                    plannedDate = null,
+                    plantedDate = null,
+                    expectedEndDate = null,
+                    removedDate = null,
+                    plantingStock = null,
+                    lifecycle = PlantInstanceLifecycle.REMOVED,
+                    geometry = null,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 2L,
+                ),
+            )
+            val preArchivedVm =
+                PlantInstanceDetailViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_INSTANCE_DETAIL_ARG_ID to "pi_already_archived")),
+                    observePlantInstance = ObservePlantInstance(piRepo),
+                    plantRepository = plantRepo,
+                    gardenRepository = FakeGardenRepository(),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    archivePlantInstance = ArchivePlantInstance(piRepo, clock),
+                    updatePlantInstanceLocation = UpdatePlantInstanceLocation(piRepo, clock),
+                    updatePlantInstanceLifecycle = UpdatePlantInstanceLifecycle(piRepo, clock),
+                    updatePlantInstanceDetails = UpdatePlantInstanceDetails(piRepo, clock),
+                    historyRepository = FakePlantInstanceHistoryRepository(),
+                    activityRepository = FakeActivityRepository(),
+                    observationRepository = FakeObservationRepository(),
+                    harvestRepository = harRepo,
+                    harvestLossRepository = lossRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            advanceUntilIdle()
+            assertTrue(preArchivedVm.uiState.value.loadError)
+        }
+
+    @Test
+    fun history_sorts_harvest_and_loss_by_event_date_and_reacts_to_space_updates() =
+        runTest(testDispatcher) {
+            // Backdated harvest with later createdAt vs newer loss with earlier createdAt
+            harRepo.insert(
+                Harvest(
+                    id = "h_old_event",
+                    activityId = "act_1",
+                    gardenId = gardenId,
+                    date = KnownDate(LocalDate.of(2026, 2, 1)),
+                    quantity = 2.0,
+                    unit = QuantityUnit.KILOGRAM,
+                    createdAt = 9_999L,
+                    sizeCategory = null,
+                    plantInstanceId = instanceId,
+                    growingSpaceId = "space_a",
+                    notes = "Backdated harvest",
+                ),
+            )
+            lossRepo.insert(
+                HarvestLoss(
+                    id = "l_new_event",
+                    gardenId = gardenId,
+                    date = KnownDate(LocalDate.of(2026, 3, 10)),
+                    quantity = 1.0,
+                    unit = QuantityUnit.KILOGRAM,
+                    createdAt = 100L,
+                    activityId = null,
+                    cause = HarvestLossCause.PEST,
+                    severity = null,
+                    plantInstanceId = instanceId,
+                    growingSpaceId = "space_a",
+                    notes = "Later event",
+                ),
+            )
+            spaceRepo.updateFields(
+                id = "space_a",
+                fields =
+                    com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields(
+                        name = "Renamed North Bed",
+                        spaceType = GrowingSpaceType.RAISED_BED,
+                        description = null,
+                        lengthMetres = null,
+                        widthMetres = null,
+                        heightMetres = null,
+                        diameterMetres = null,
+                        areaSquareMetres = null,
+                        volumeCubicMetres = null,
+                        notes = null,
+                    ),
+                updatedAt = 2L,
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                "Renamed North Bed",
+                viewModel.uiState.value.space
+                    ?.name,
+            )
+            assertEquals(
+                listOf("loss_l_new_event", "har_h_old_event"),
+                viewModel.uiState.value.historyItems
+                    .map { it.id },
+            )
+        }
 }

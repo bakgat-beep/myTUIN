@@ -7,10 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Area
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
+import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 
 @Suppress("LongParameterList")
 @Composable
@@ -136,8 +141,9 @@ private fun rememberScreenCallbacks(
     onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit,
     onNavigateToAreaDetail: (areaId: String) -> Unit,
-): GardenMapScreenCallbacks =
-    remember(
+): GardenMapScreenCallbacks {
+    val defaultGardenName = stringResource(R.string.garden_default_name)
+    return remember(
         viewModel,
         editViewModel,
         filterCallbacks,
@@ -152,6 +158,7 @@ private fun rememberScreenCallbacks(
         onNavigateToAreaDetail,
         pendingPlaceSpace,
         pendingPlaceArea,
+        defaultGardenName,
     ) {
         createGardenMapScreenCallbacks(
             viewModel = viewModel,
@@ -170,8 +177,10 @@ private fun rememberScreenCallbacks(
             onNavigateToPlantInstanceDetail = onNavigateToPlantInstanceDetail,
             onNavigateToSpatialObjectDetail = onNavigateToSpatialObjectDetail,
             onNavigateToAreaDetail = onNavigateToAreaDetail,
+            defaultGardenName = defaultGardenName,
         )
     }
+}
 
 @Suppress("LongParameterList")
 private fun createGardenMapScreenCallbacks(
@@ -191,6 +200,7 @@ private fun createGardenMapScreenCallbacks(
     onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit,
     onNavigateToAreaDetail: (areaId: String) -> Unit,
+    defaultGardenName: String,
 ): GardenMapScreenCallbacks =
     GardenMapScreenCallbacks(
         onSelectShape = editViewModel::selectShape,
@@ -212,11 +222,9 @@ private fun createGardenMapScreenCallbacks(
         onPlaceExistingSpace = { spaceId, geometry, preserveDimensions ->
             editViewModel.placeExistingSpace(spaceId, geometry, preserveDimensions)
         },
-        onCreateSpaceOnMap = { gardenId, name, type, geometry, w, l, areaShapes ->
-            editViewModel.createSpaceOnMap(gardenId, name, type, geometry, w, l, areaShapes)
-        },
+        onCreateSpaceOnMap = createSpaceOnMapHandler(editViewModel, defaultGardenName),
         onPlaceExistingArea = editViewModel::placeExistingArea,
-        onCreateAreaOnMap = editViewModel::createAreaOnMap,
+        onCreateAreaOnMap = createAreaOnMapHandler(editViewModel, defaultGardenName),
         onAutoPlaceUnplacedSpaces = editViewModel::autoPlaceUnplacedSpaces,
         onAutoPlaceUnplacedGeometries = editViewModel::autoPlaceUnplacedGeometries,
         onErrorHandled = editViewModel::onErrorHandled,
@@ -237,3 +245,49 @@ private fun createGardenMapScreenCallbacks(
         onConsumePendingMoveMode = editViewModel::consumePendingMoveMode,
         filterCallbacks = filterCallbacks,
     )
+
+private fun createSpaceOnMapHandler(
+    editViewModel: GardenMapEditViewModel,
+    defaultGardenName: String,
+): (
+    String?,
+    String,
+    GrowingSpaceType,
+    Geometry,
+    Double,
+    Double,
+    List<MapShape>,
+) -> Unit =
+    { gardenId, name, type, geometry, w, l, areaShapes ->
+        editViewModel.createSpaceOnMap(
+            gardenId = gardenId,
+            name = name,
+            spaceType = type,
+            geometry = geometry,
+            widthMetres = w,
+            lengthMetres = l,
+            areaShapes = areaShapes,
+            defaultGardenName = defaultGardenName,
+        )
+    }
+
+private fun createAreaOnMapHandler(
+    editViewModel: GardenMapEditViewModel,
+    defaultGardenName: String,
+): (
+    String?,
+    String,
+    AreaType,
+    Geometry,
+    String?,
+) -> Unit =
+    { gardenId, name, type, geometry, description ->
+        editViewModel.createAreaOnMap(
+            gardenId = gardenId,
+            name = name,
+            areaType = type,
+            geometry = geometry,
+            description = description,
+            defaultGardenName = defaultGardenName,
+        )
+    }

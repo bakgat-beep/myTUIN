@@ -87,6 +87,8 @@ fun GardenMapScreen(
 
     GardenMapFeedbackEffects(
         editState = editState,
+        suitabilityEvaluationFailed = (uiState as? GardenMapUiState.Ready)?.suitabilityEvaluationFailed == true,
+        selectedSuitabilityPlantId = filterState.selectedSuitabilityPlantId,
         rejectedDragNonce = rejectedDragNonce,
         snackbarHostState = snackbarHostState,
         callbacks = callbacks,
@@ -137,9 +139,12 @@ fun GardenMapScreen(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun GardenMapFeedbackEffects(
     editState: GardenMapEditUiState,
+    suitabilityEvaluationFailed: Boolean,
+    selectedSuitabilityPlantId: String?,
     rejectedDragNonce: Int,
     snackbarHostState: SnackbarHostState,
     callbacks: GardenMapScreenCallbacks,
@@ -156,6 +161,8 @@ private fun GardenMapFeedbackEffects(
     )
     EditFeedbackSnackbarEffects(
         hasError = editState.error,
+        suitabilityEvaluationFailed = suitabilityEvaluationFailed,
+        selectedSuitabilityPlantId = selectedSuitabilityPlantId,
         rejectedDragNonce = rejectedDragNonce,
         snackbarHostState = snackbarHostState,
         onErrorHandled = callbacks.onErrorHandled,
@@ -220,19 +227,28 @@ private fun DetachedPlantNoticeSnackbarEffect(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun EditFeedbackSnackbarEffects(
     hasError: Boolean,
+    suitabilityEvaluationFailed: Boolean,
+    selectedSuitabilityPlantId: String?,
     rejectedDragNonce: Int,
     snackbarHostState: SnackbarHostState,
     onErrorHandled: () -> Unit,
 ) {
     val saveErrorMsg = stringResource(R.string.map_edit_save_error)
+    val suitabilityErrorMsg = stringResource(R.string.map_suitability_evaluation_error)
     val dragRejectedMsg = stringResource(R.string.map_edit_drag_rejected)
     LaunchedEffect(hasError) {
         if (hasError) {
             snackbarHostState.showSnackbar(saveErrorMsg)
             onErrorHandled()
+        }
+    }
+    LaunchedEffect(suitabilityEvaluationFailed, selectedSuitabilityPlantId) {
+        if (suitabilityEvaluationFailed) {
+            snackbarHostState.showSnackbar(suitabilityErrorMsg)
         }
     }
     LaunchedEffect(rejectedDragNonce) {
@@ -1149,9 +1165,14 @@ private fun androidx.compose.foundation.layout.BoxScope.ReadyMapOverlayLegendAnd
                 .padding(start = Spacing.l, end = MAP_BOTTOM_END_CLEARANCE, bottom = Spacing.l),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
+        val selectedSuitabilityName =
+            filterState.selectedSuitabilityPlantId?.let { id ->
+                suitabilityPlantOptions.firstOrNull { it.id == id }?.label
+            }
         MapThematicLegendCard(
             overlay = filterState.activeOverlay,
             items = overlayLegend,
+            selectedSuitabilityPlantName = selectedSuitabilityName,
             onClearOverlay = { filterCallbacks.onSelectOverlay(MapThematicOverlay.NONE) },
         )
         if (!filterState.isDefault) {

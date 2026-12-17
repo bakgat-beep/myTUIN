@@ -61,6 +61,14 @@ object MapShapeStyle {
             strokeWidth = STROKE_WIDTH_NORMAL,
         )
 
+    val overlayPossibleStyle =
+        ShapeStyle(
+            fillColor = "#89A882",
+            fillOpacity = FILL_OPACITY_MEDIUM,
+            strokeColor = "#567A5A",
+            strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
     val overlayModerateStyle =
         ShapeStyle(
             fillColor = "#CFA052",
@@ -83,6 +91,14 @@ object MapShapeStyle {
             fillOpacity = FILL_OPACITY_STRONG,
             strokeColor = "#3B4C56",
             strokeWidth = STROKE_WIDTH_NORMAL,
+        )
+
+    val overlayExpiredStyle =
+        ShapeStyle(
+            fillColor = "#A6998C",
+            fillOpacity = FILL_OPACITY_LIGHT,
+            strokeColor = "#73685D",
+            strokeWidth = STROKE_WIDTH_THIN,
         )
 
     val overlayUnknownStyle =

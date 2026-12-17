@@ -43,4 +43,10 @@ class MapShapeStyleTest {
         assertEquals(0.0f, fence.fillOpacity)
         assertEquals(0.0f, wall.fillOpacity)
     }
+
+    @Test
+    fun `suitability overlay styles distinguish recommended vs possible and expired vs unknown`() {
+        assertNotEquals(MapShapeStyle.overlayGoodStyle, MapShapeStyle.overlayPossibleStyle)
+        assertNotEquals(MapShapeStyle.overlayExpiredStyle, MapShapeStyle.overlayUnknownStyle)
+    }
 }

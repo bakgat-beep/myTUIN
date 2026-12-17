@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Agriculture
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCut
@@ -50,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +68,7 @@ import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.ui.activity.EditLogDialog
@@ -84,12 +89,14 @@ import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
 import com.mytuin.gardenplanner.ui.problem.ProblemListSection
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
 fun PlantInstanceDetailScreen(
     onNavigateBack: () -> Unit,
+    onPlantClick: (plantId: String) -> Unit = {},
     onProblemClick: (problemId: String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PlantInstanceDetailViewModel = hiltViewModel(),
@@ -97,9 +104,9 @@ fun PlantInstanceDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var showArchiveDialog by remember { mutableStateOf(false) }
-    var showLocationDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
+    var showArchiveDialog by rememberSaveable { mutableStateOf(false) }
+    var showLocationDialog by rememberSaveable { mutableStateOf(false) }
+    var showEditDialog by rememberSaveable { mutableStateOf(false) }
     var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
     var editingLogRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
 
@@ -135,6 +142,7 @@ fun PlantInstanceDetailScreen(
         onQuickLog = { activeQuickLogMode = it },
         onEditLogRecord = { editingLogRecord = it },
         onFeedbackMessage = { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } },
+        onPlantClick = onPlantClick,
         onProblemClick = onProblemClick,
     )
 }
@@ -153,6 +161,7 @@ private fun PlantInstanceDetailScaffold(
     onQuickLog: (QuickLogMode) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
     onFeedbackMessage: (String) -> Unit,
+    onPlantClick: (String) -> Unit,
     onProblemClick: (String) -> Unit,
 ) {
     Scaffold(
@@ -175,6 +184,7 @@ private fun PlantInstanceDetailScaffold(
             onQuickLog = onQuickLog,
             onEditLogRecord = onEditLogRecord,
             onFeedbackMessage = onFeedbackMessage,
+            onPlantClick = onPlantClick,
             onProblemClick = onProblemClick,
             modifier = Modifier.padding(innerPadding),
         )
@@ -203,8 +213,9 @@ private fun PlantInstanceOverlays(
     val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
 
-    LaunchedEffect(uiState.actionError) {
-        val message = uiState.actionError ?: return@LaunchedEffect
+    val actionErrorMessage = uiState.actionErrorRes?.let { stringResource(it) } ?: uiState.actionError
+    LaunchedEffect(actionErrorMessage) {
+        val message = actionErrorMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.clearActionError()
     }
@@ -276,11 +287,13 @@ private fun PlantInstanceDialogs(
     }
     val loadedInstance = uiState.instance
     if (showEditDialog && loadedInstance != null) {
+        val detailErrorMessage = uiState.detailErrorRes?.let { stringResource(it) } ?: uiState.detailError
         EditPlantInstanceDialog(
             instance = loadedInstance,
             availableCultivars = uiState.availableCultivars,
+            currentCultivar = uiState.cultivar,
             isSaving = uiState.isSavingDetails,
-            errorMessage = uiState.detailError,
+            errorMessage = detailErrorMessage,
             onDismiss = {
                 viewModel.clearDetailError()
                 onEditDismiss()
@@ -344,6 +357,7 @@ private fun PlantInstanceScreenBody(
     onQuickLog: (QuickLogMode) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
     onFeedbackMessage: (String) -> Unit,
+    onPlantClick: (String) -> Unit,
     onProblemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -361,6 +375,7 @@ private fun PlantInstanceScreenBody(
                 onQuickLog = onQuickLog,
                 onEditLogRecord = onEditLogRecord,
                 onFeedbackMessage = onFeedbackMessage,
+                onPlantClick = onPlantClick,
                 onProblemClick = onProblemClick,
                 modifier = modifier,
             )
@@ -377,6 +392,7 @@ private fun PlantInstanceDetailContent(
     onQuickLog: (QuickLogMode) -> Unit,
     onEditLogRecord: (EditableLogRecord) -> Unit,
     onFeedbackMessage: (String) -> Unit,
+    onPlantClick: (String) -> Unit,
     onProblemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -387,7 +403,12 @@ private fun PlantInstanceDetailContent(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        PlantInstanceHeader(primaryTitle = primaryTitle, state = state, instance = instance)
+        PlantInstanceHeader(
+            primaryTitle = primaryTitle,
+            state = state,
+            instance = instance,
+            onPlantClick = onPlantClick,
+        )
         QuickLogActionsSection(onQuickLog = onQuickLog)
         LifecyclePickerSection(currentLifecycle = instance.lifecycle, onUpdateLifecycle = onUpdateLifecycle)
         PlantLocationCard(
@@ -426,6 +447,7 @@ private fun PlantInstanceHeader(
     primaryTitle: String,
     state: PlantInstanceDetailUiState,
     instance: PlantInstance,
+    onPlantClick: (String) -> Unit,
 ) {
     Text(text = primaryTitle, style = MaterialTheme.typography.headlineMedium)
     val subtext = listOfNotNull(state.plant?.canonicalName.takeIf { instance.name != null }, state.cultivar?.name).joinToString(" · ")
@@ -445,6 +467,15 @@ private fun PlantInstanceHeader(
         }
         instance.plantingStock?.let { stock ->
             StatusPill(text = stringResource(plantingStockTypeLabelRes(stock)))
+        }
+    }
+    state.plant?.takeIf { it.isCatalogVisible() }?.let { plant ->
+        TextButton(
+            onClick = { onPlantClick(plant.id) },
+            modifier = Modifier.testTag("plant_instance_view_species_button"),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
+            Text(stringResource(R.string.plant_instance_view_species_action))
         }
     }
 }
@@ -715,8 +746,8 @@ private fun ChangeLocationDialog(
     onDismiss: () -> Unit,
     onSelectLocation: (String?, Boolean) -> Unit,
 ) {
-    var selectedId by remember { mutableStateOf(currentSpaceId) }
-    var clearCoordinates by remember { mutableStateOf(false) }
+    var selectedId by rememberSaveable(currentSpaceId) { mutableStateOf(currentSpaceId) }
+    var clearCoordinates by rememberSaveable(currentSpaceId) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plant_instance_change_location)) },
@@ -734,29 +765,13 @@ private fun ChangeLocationDialog(
                         onSelect = { selectedId = space.id },
                     )
                 }
-                if (hasCoordinates && selectedId != null && selectedId == currentSpaceId) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = clearCoordinates,
-                            onCheckedChange = { clearCoordinates = it },
-                            modifier = Modifier.testTag("clear_spot_coordinates_checkbox"),
-                        )
-                        Text(
-                            text = stringResource(R.string.plant_instance_clear_coordinates_option),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                } else if (hasCoordinates && selectedId != currentSpaceId) {
-                    Text(
-                        text = stringResource(R.string.plant_instance_location_move_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = Spacing.s),
-                    )
-                }
+                ClearCoordinatesNoticeRow(
+                    hasCoordinates = hasCoordinates,
+                    sameAsCurrentSpace = selectedId == currentSpaceId,
+                    hasSpaceSelected = selectedId != null,
+                    clearCoordinates = clearCoordinates,
+                    onClearCoordinatesChange = { clearCoordinates = it },
+                )
             }
         },
         confirmButton = {
@@ -774,13 +789,56 @@ private fun ChangeLocationDialog(
 }
 
 @Composable
+private fun ClearCoordinatesNoticeRow(
+    hasCoordinates: Boolean,
+    sameAsCurrentSpace: Boolean,
+    hasSpaceSelected: Boolean,
+    clearCoordinates: Boolean,
+    onClearCoordinatesChange: (Boolean) -> Unit,
+) {
+    if (hasCoordinates && hasSpaceSelected && sameAsCurrentSpace) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = TouchTarget.minimum)
+                    .clickable { onClearCoordinatesChange(!clearCoordinates) }
+                    .padding(top = Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = clearCoordinates,
+                onCheckedChange = onClearCoordinatesChange,
+                modifier = Modifier.testTag("clear_spot_coordinates_checkbox"),
+            )
+            Text(
+                text = stringResource(R.string.plant_instance_clear_coordinates_option),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    } else if (hasCoordinates && !sameAsCurrentSpace) {
+        Text(
+            text = stringResource(R.string.plant_instance_location_move_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.s),
+        )
+    }
+}
+
+@Composable
 private fun LocationOptionRow(
     selected: Boolean,
     label: String,
     onSelect: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = TouchTarget.minimum)
+                .clickable(onClick = onSelect)
+                .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = onSelect)

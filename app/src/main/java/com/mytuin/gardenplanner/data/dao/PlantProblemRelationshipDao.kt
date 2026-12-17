@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.mytuin.gardenplanner.data.entities.PlantProblemRelationshipEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -26,4 +27,13 @@ interface PlantProblemRelationshipDao {
 
     @Query("DELETE FROM plant_problem_relationship WHERE plant_id = :plantId")
     suspend fun deleteForPlant(plantId: String)
+
+    @Transaction
+    suspend fun replaceForPlant(
+        plantId: String,
+        relationships: List<PlantProblemRelationshipEntity>,
+    ) {
+        deleteForPlant(plantId)
+        relationships.forEach { upsert(it) }
+    }
 }

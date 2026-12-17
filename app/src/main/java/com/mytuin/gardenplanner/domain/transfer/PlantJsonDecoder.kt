@@ -8,6 +8,7 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
@@ -36,6 +37,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RootBehaviour
+import com.mytuin.gardenplanner.domain.vocabulary.RotationGroupType
 import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Season
 import com.mytuin.gardenplanner.domain.vocabulary.ShadeTolerance
@@ -459,6 +461,43 @@ internal object PlantJsonDecoder {
             PlantNote(plantId = plantId, noteKind = kind, text = text)
         } else {
             null
+        }
+    }
+
+    fun parseRotationGroup(
+        obj: JsonValue.JsonObject,
+        path: String,
+        issues: MutableList<ValidationIssue>,
+    ): RotationGroup? {
+        val id = BackupParseHelpers.reqString(obj, "id", path, issues)
+        val name = BackupParseHelpers.reqString(obj, "name", path, issues)
+        val groupType =
+            BackupParseHelpers.reqVocabField(obj, "groupType", path, RotationGroupType::fromId, issues)
+        val status =
+            validateVocab(obj.fields["status"].asStringOrNull() ?: RecordStatus.ACTIVE.id, RecordStatus.entries, "$path.status", issues)
+        val gardenId = obj.fields["gardenId"].asStringOrNull()
+        if (groupType == RotationGroupType.SYSTEM && gardenId != null) {
+            issues += ValidationIssue(IssueSeverity.ERROR, "$path.gardenId", "System rotation group must have null gardenId.")
+            return null
+        }
+        if (groupType == RotationGroupType.USER_DEFINED && gardenId.isNullOrBlank()) {
+            issues +=
+                ValidationIssue(IssueSeverity.ERROR, "$path.gardenId", "User-defined rotation group requires gardenId.")
+            return null
+        }
+        return if (listOf(id, name, groupType, status).any { it == null }) {
+            null
+        } else {
+            RotationGroup(
+                id = id!!,
+                name = name!!,
+                groupType = groupType!!,
+                status = status!!,
+                gardenId = gardenId,
+                description = obj.fields["description"].asStringOrNull(),
+                createdAt = obj.fields["createdAt"].asLongOrNull() ?: 0L,
+                updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,
+            )
         }
     }
 

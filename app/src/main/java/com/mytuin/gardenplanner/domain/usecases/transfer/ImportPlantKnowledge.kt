@@ -5,6 +5,7 @@ import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
@@ -59,7 +60,7 @@ class ImportPlantKnowledge
                 } else {
                     PlantImportFormat.CSV_SPREADSHEET
                 }
-            val existingPlants = plantRepository.observePlants().first()
+            val existingPlants = plantRepository.observePlants().first().filter { it.isCatalogVisible() }
             val parsed =
                 when (format) {
                     PlantImportFormat.JSON_PACK -> PlantPackParser.parse(rawText)
@@ -108,11 +109,12 @@ class ImportPlantKnowledge
             preview: PlantImportPreview,
             choices: Map<String, ImportConflictChoice>,
         ): PlantImportReport {
-            val existingCultivars = plantRepository.getAllCultivars().toMutableList()
+            val allCultivars = plantRepository.getAllCultivars()
+            val existingCultivars = allCultivars.filter { it.isCatalogVisible() }.toMutableList()
             val ctx =
                 ApplyContext(
                     existingCultivars = existingCultivars,
-                    existingCultivarIds = existingCultivars.mapTo(HashSet()) { it.id },
+                    existingCultivarIds = allCultivars.mapTo(HashSet()) { it.id },
                     knownPlantIds = plantRepository.observePlants().first().mapTo(HashSet()) { it.id },
                     knownSourceIds = sourceRepository.observeAllSources().first().mapTo(HashSet()) { it.id },
                     now = clock.nowMillis(),
@@ -153,8 +155,21 @@ class ImportPlantKnowledge
         ) {
             when {
                 candidate.existingPlant == null -> {
-                    val result = writeNewPlant(candidate.entry, ctx.existingCultivarIds, ctx.now, ctx.warnings)
+                    val result =
+                        writeNewPlant(
+                            entry = candidate.entry,
+                            knownPlantIds = ctx.knownPlantIds,
+                            existingCultivarIds = ctx.existingCultivarIds,
+                            now = ctx.now,
+                            warnings = ctx.warnings,
+                        )
                     ctx.knownPlantIds += result.targetPlantId
+                    if (result.targetPlantId != candidate.entry.plant.id &&
+                        candidate.entry.plant.id
+                            .isNotBlank()
+                    ) {
+                        ctx.plantIdRemap[candidate.entry.plant.id] = result.targetPlantId
+                    }
                     ctx.deferredLinks += result
                     ctx.importedPlants++
                     ctx.importedCultivars += candidate.entry.cultivars.size
@@ -289,11 +304,15 @@ class ImportPlantKnowledge
 
         private suspend fun writeNewPlant(
             entry: PlantPackEntry,
+            knownPlantIds: Set<String>,
             existingCultivarIds: MutableSet<String>,
             now: Long,
             warnings: MutableList<String>,
         ): DeferredPlantLinks {
-            val targetId = entry.plant.id.ifBlank { idGenerator.newPlantId() }
+            val targetId =
+                entry.plant.id.takeIf { it.isNotBlank() && it !in knownPlantIds }
+                    ?: idGenerator.newPlantId()
+            val remapChildren = targetId != entry.plant.id
             val plant =
                 entry.plant.copy(
                     id = targetId,
@@ -302,7 +321,7 @@ class ImportPlantKnowledge
                     dataOrigin = entry.plant.dataOrigin.takeIf { it != DataOrigin.BUILT_IN } ?: DataOrigin.USER_IMPORTED,
                 )
             writeRepository.upsertPlant(plant)
-            val cultivarMap = writeChildrenForPlant(entry, targetId, false, existingCultivarIds, now, warnings)
+            val cultivarMap = writeChildrenForPlant(entry, targetId, remapChildren, existingCultivarIds, now, warnings)
             return DeferredPlantLinks(entry, targetId, preserveExisting = false, cultivarMap = cultivarMap)
         }
 
@@ -464,7 +483,12 @@ class ImportPlantKnowledge
         ): Map<String, String> {
             val cultivarMap = mutableMapOf<String, String>()
             entry.cultivars.forEach { cv ->
-                val newCid = if (remapIds || cv.id.isBlank()) idGenerator.newCultivarId() else cv.id
+                val newCid =
+                    if (remapIds || cv.id.isBlank() || cv.id in existingCultivarIds) {
+                        idGenerator.newCultivarId()
+                    } else {
+                        cv.id
+                    }
                 cultivarMap[cv.id] = newCid
                 existingCultivarIds += newCid
                 writeRepository.upsertCultivar(

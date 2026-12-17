@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.NewSource
 import com.mytuin.gardenplanner.domain.model.garden.Source
@@ -149,8 +150,14 @@ class PlantEditorViewModel
             catalogPlants: List<Plant>,
         ) {
             val plant = plantRepository.getPlant(plantId)
-            if (plant == null) {
-                _uiState.update { it.copy(isLoading = false, errorMessage = "Plant not found.") }
+            if (plant == null || plant.status == RecordStatus.ARCHIVED) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Plant not found.",
+                        errorMessageLocalized = PlantEditorErrorSpec(R.string.plant_editor_error_not_found),
+                    )
+                }
                 return
             }
             val aliases = plantRepository.observeAliasesForPlant(plantId).first()
@@ -245,63 +252,115 @@ class PlantEditorViewModel
             problemLinks: List<EditableProblemItem>,
             sources: List<EditableSourceItem>,
         ): PlantEditorUiState {
+            val loadedCore =
+                base.copy(
+                    isLoading = false,
+                    isBuiltInCopy = plant.dataOrigin == DataOrigin.BUILT_IN,
+                    builtInSaveMode = BuiltInSaveMode.EDIT_IN_PLACE,
+                    isEditingExisting = true,
+                    plantId = plant.id,
+                    canonicalName = plant.canonicalName,
+                    scientificName = plant.scientificName.orEmpty(),
+                    family = plant.family.orEmpty(),
+                    aliasesText = aliases.joinToString(", ") { a -> a.alias },
+                    description = plant.description.orEmpty(),
+                    lightRequirement = plant.lightRequirement,
+                    lifecycle = plant.lifecycle,
+                    temperatureClass = plant.temperatureClass,
+                    frostSensitivity = plant.frostSensitivity,
+                    containerSuitable = plant.containerSuitable,
+                    growthRate = plant.growthRate,
+                    supportRequirement = plant.supportRequirement,
+                    toxicity = plant.toxicity,
+                    selectedToxicParts = multiValues.filterIsInstance<PlantMultiValue.Toxic>().map { t -> t.part }.toSet(),
+                    selectedHabits = multiValues.filterIsInstance<PlantMultiValue.Habit>().map { h -> h.habit }.toSet(),
+                    selectedPropagationMethods = multiValues.filterIsInstance<PlantMultiValue.Propagation>().map { p -> p.method }.toSet(),
+                    selectedPreservationMethods =
+                        multiValues.filterIsInstance<PlantMultiValue.Preservation>().map { p -> p.method }.toSet(),
+                    safetyNotes = notes[PlantNoteKind.SAFETY_NOTES]?.text.orEmpty(),
+                    careNotes = notes[PlantNoteKind.OTHER_MAINTENANCE]?.text.orEmpty(),
+                    culinaryNotes = notes[PlantNoteKind.CULINARY_USES]?.text.orEmpty(),
+                    relationships = relationships,
+                    problemLinks = problemLinks,
+                    sourceAttributions = sources,
+                    hasUnsavedChanges = false,
+                )
+            return withLoadedMetricsAndPreserved(loadedCore, multiValues, numericFacts, temporalFacts, notes)
+        }
+
+        private fun withLoadedMetricsAndPreserved(
+            state: PlantEditorUiState,
+            multiValues: List<PlantMultiValue>,
+            numericFacts: Map<PlantNumericFactKind, PlantNumericFact>,
+            temporalFacts: Map<PlantTemporalFactKind, PlantTemporalFact>,
+            notes: Map<PlantNoteKind, PlantNote>,
+        ): PlantEditorUiState {
             val dtm = numericFacts[PlantNumericFactKind.DAYS_TO_MATURITY]
             val ph = numericFacts[PlantNumericFactKind.PREFERRED_PH]
             val minTemp = numericFacts[PlantNumericFactKind.MINIMUM_TEMPERATURE]
             val maxTemp = numericFacts[PlantNumericFactKind.MAXIMUM_TEMPERATURE]
             val sow = temporalFacts[PlantTemporalFactKind.SOWING_PERIOD]
             val harvest = temporalFacts[PlantTemporalFactKind.HARVEST_PERIOD]
-            val transplant = temporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD]
-            return base.copy(
-                isLoading = false,
-                isBuiltInCopy = plant.dataOrigin == DataOrigin.BUILT_IN,
-                builtInSaveMode = BuiltInSaveMode.EDIT_IN_PLACE,
-                isEditingExisting = true,
-                plantId = plant.id,
-                canonicalName = plant.canonicalName,
-                scientificName = plant.scientificName.orEmpty(),
-                family = plant.family.orEmpty(),
-                aliasesText = aliases.joinToString(", ") { a -> a.alias },
-                description = plant.description.orEmpty(),
-                lightRequirement = plant.lightRequirement,
-                lifecycle = plant.lifecycle,
-                temperatureClass = plant.temperatureClass,
-                frostSensitivity = plant.frostSensitivity,
-                containerSuitable = plant.containerSuitable,
-                growthRate = plant.growthRate,
-                supportRequirement = plant.supportRequirement,
-                waterRequirement = multiValues.filterIsInstance<PlantMultiValue.WaterRequirementLevel>().firstOrNull()?.requirement,
-                toxicity = plant.toxicity,
-                selectedToxicParts = multiValues.filterIsInstance<PlantMultiValue.Toxic>().map { t -> t.part }.toSet(),
-                selectedHabits = multiValues.filterIsInstance<PlantMultiValue.Habit>().map { h -> h.habit }.toSet(),
-                selectedPropagationMethods = multiValues.filterIsInstance<PlantMultiValue.Propagation>().map { p -> p.method }.toSet(),
-                selectedPreservationMethods = multiValues.filterIsInstance<PlantMultiValue.Preservation>().map { p -> p.method }.toSet(),
-                selectedRotationGroupId = multiValues.filterIsInstance<PlantMultiValue.Rotation>().firstOrNull()?.rotationGroupId,
-                spacingCm = formatFactInput(numericFacts[PlantNumericFactKind.SPACING]),
-                matureHeightCm = formatFactInput(numericFacts[PlantNumericFactKind.MATURE_HEIGHT]),
-                daysToMaturityMin = formatIntFact(dtm?.minValue),
-                daysToMaturityMax = formatIntFact(dtm?.maxValue),
-                preferredPhMin = formatRawNumber(ph?.minValue),
-                preferredPhMax = formatRawNumber(ph?.maxValue),
-                temperatureMinC = formatRawNumber(minTemp?.minValue ?: minTemp?.typicalValue),
-                temperatureMaxC = formatRawNumber(maxTemp?.maxValue ?: maxTemp?.typicalValue),
-                sowingStartMonth = sow?.startMonth?.toString().orEmpty(),
-                sowingEndMonth = sow?.endMonth?.toString().orEmpty(),
-                harvestStartMonth = harvest?.startMonth?.toString().orEmpty(),
-                harvestEndMonth = harvest?.endMonth?.toString().orEmpty(),
-                safetyNotes = notes[PlantNoteKind.SAFETY_NOTES]?.text.orEmpty(),
-                careNotes = notes[PlantNoteKind.OTHER_MAINTENANCE]?.text.orEmpty(),
-                culinaryNotes = notes[PlantNoteKind.CULINARY_USES]?.text.orEmpty(),
-                relationships = relationships,
-                problemLinks = problemLinks,
-                sourceAttributions = sources,
-                preservedRoles = multiValues.filterIsInstance<PlantMultiValue.Role>().map { it.role },
-                preservedFoodProductionCategories = multiValues.filterIsInstance<PlantMultiValue.FoodProduction>().map { it.category },
-                preservedTransplantingWindow =
-                    transplant?.let { TemporalWindowDraft(startMonth = it.startMonth, endMonth = it.endMonth) },
-                hasUnsavedChanges = false,
-            )
+            val updated =
+                state.copy(
+                    waterRequirement = multiValues.filterIsInstance<PlantMultiValue.WaterRequirementLevel>().firstOrNull()?.requirement,
+                    selectedRotationGroupId = multiValues.filterIsInstance<PlantMultiValue.Rotation>().firstOrNull()?.rotationGroupId,
+                    spacingCm = formatFactInput(numericFacts[PlantNumericFactKind.SPACING]),
+                    matureHeightCm = formatFactInput(numericFacts[PlantNumericFactKind.MATURE_HEIGHT]),
+                    daysToMaturityMin = formatIntFact(dtm?.minValue),
+                    daysToMaturityMax = formatIntFact(dtm?.maxValue),
+                    preferredPhMin = formatRawNumber(ph?.minValue),
+                    preferredPhMax = formatRawNumber(ph?.maxValue),
+                    temperatureMinC = formatRawNumber(minTemp?.minValue ?: minTemp?.typicalValue),
+                    temperatureMaxC = formatRawNumber(maxTemp?.maxValue ?: maxTemp?.typicalValue),
+                    sowingStartMonth = sow?.startMonth?.toString().orEmpty(),
+                    sowingEndMonth = sow?.endMonth?.toString().orEmpty(),
+                    harvestStartMonth = harvest?.startMonth?.toString().orEmpty(),
+                    harvestEndMonth = harvest?.endMonth?.toString().orEmpty(),
+                    preservedRoles = multiValues.filterIsInstance<PlantMultiValue.Role>().map { it.role },
+                    preservedFoodProductionCategories =
+                        multiValues.filterIsInstance<PlantMultiValue.FoodProduction>().map { it.category },
+                    preservedTransplantingWindow =
+                        buildPreservedTransplantWindow(temporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD]),
+                    preservedNumericFacts = numericFacts,
+                    preservedTemporalFacts = temporalFacts,
+                    preservedMultiValues = multiValues,
+                    preservedNotes = notes,
+                )
+            return withInitialMetricSnapshots(updated)
         }
+
+        private fun buildPreservedTransplantWindow(transplant: PlantTemporalFact?): TemporalWindowDraft? =
+            transplant?.let {
+                TemporalWindowDraft(
+                    startMonth = it.startMonth,
+                    endMonth = it.endMonth,
+                    startDay = it.startDay,
+                    endDay = it.endDay,
+                    season = it.season,
+                    hemisphere = it.hemisphere,
+                    geographicScope = it.geographicScope,
+                    notes = it.notes,
+                )
+            }
+
+        private fun withInitialMetricSnapshots(state: PlantEditorUiState): PlantEditorUiState =
+            state.copy(
+                initialSpacingText = state.spacingCm,
+                initialMatureHeightText = state.matureHeightCm,
+                initialDtmMinText = state.daysToMaturityMin,
+                initialDtmMaxText = state.daysToMaturityMax,
+                initialPhMinText = state.preferredPhMin,
+                initialPhMaxText = state.preferredPhMax,
+                initialTempMinText = state.temperatureMinC,
+                initialTempMaxText = state.temperatureMaxC,
+                initialSowStartText = state.sowingStartMonth,
+                initialSowEndText = state.sowingEndMonth,
+                initialHarvestStartText = state.harvestStartMonth,
+                initialHarvestEndText = state.harvestEndMonth,
+                initialPrimaryWaterRequirement = state.waterRequirement,
+                initialPrimaryRotationGroupId = state.selectedRotationGroupId,
+            )
 
         private fun formatFactInput(fact: PlantNumericFact?): String =
             formatRawNumber(fact?.typicalValue ?: fact?.maxValue ?: fact?.minValue)
@@ -314,7 +373,7 @@ class PlantEditorViewModel
         }
 
         fun updateTextFields(transform: (PlantEditorUiState) -> PlantEditorUiState) {
-            _uiState.update { transform(it).copy(hasUnsavedChanges = true, errorMessage = null) }
+            _uiState.update { transform(it).copy(hasUnsavedChanges = true, errorMessage = null, errorMessageLocalized = null) }
         }
 
         fun setBuiltInSaveMode(mode: BuiltInSaveMode) {
@@ -531,9 +590,20 @@ class PlantEditorViewModel
             onCreated: (Source) -> Unit = {},
         ) {
             viewModelScope.launch {
-                val id = createSource(input)
-                val created = sourceRepository.getSource(id) ?: return@launch
-                onCreated(created)
+                try {
+                    val id = createSource(input)
+                    val created = sourceRepository.getSource(id) ?: return@launch
+                    onCreated(created)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to create source", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to create source.") }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to create source.") }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    _uiState.update { it.copy(errorMessage = "Failed to create source.") }
+                }
             }
         }
 
@@ -545,17 +615,22 @@ class PlantEditorViewModel
 
         fun save(onSaved: (Plant) -> Unit) {
             val state = _uiState.value
-            if (state.isSaving) return
+            if (state.isSaving || state.isDeleting || state.isLoading) return
             val draft =
                 when (val built = PlantEditorDraftMapper.buildDraft(state)) {
                     is DraftBuildResult.Valid -> built.draft
                     is DraftBuildResult.Invalid -> {
-                        _uiState.update { it.copy(errorMessage = built.errorMessage) }
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = built.errorMessage,
+                                errorMessageLocalized = built.localizedError,
+                            )
+                        }
                         return
                     }
                 }
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageLocalized = null) }
                 saveCustomPlant(draft).fold(
                     onSuccess = { saved ->
                         _uiState.update { it.copy(isSaving = false, hasUnsavedChanges = false) }
@@ -569,8 +644,14 @@ class PlantEditorViewModel
                             } else {
                                 "Failed to save plant."
                             }
+                        val localized =
+                            if (error is DomainError || error is IllegalArgumentException) {
+                                null
+                            } else {
+                                PlantEditorErrorSpec(R.string.plant_editor_error_save_failed)
+                            }
                         _uiState.update {
-                            it.copy(isSaving = false, errorMessage = safeMessage)
+                            it.copy(isSaving = false, errorMessage = safeMessage, errorMessageLocalized = localized)
                         }
                     },
                 )
@@ -580,9 +661,9 @@ class PlantEditorViewModel
         fun delete(onDeleted: () -> Unit) {
             val state = _uiState.value
             val targetId = state.plantId ?: return
-            if (state.isSaving || state.isDeleting) return
+            if (state.isSaving || state.isDeleting || state.isLoading) return
             viewModelScope.launch {
-                _uiState.update { it.copy(isDeleting = true, errorMessage = null) }
+                _uiState.update { it.copy(isDeleting = true, errorMessage = null, errorMessageLocalized = null) }
                 deletePlant(targetId).fold(
                     onSuccess = {
                         _uiState.update { it.copy(isDeleting = false, hasUnsavedChanges = false) }
@@ -596,7 +677,15 @@ class PlantEditorViewModel
                             } else {
                                 "Failed to delete plant."
                             }
-                        _uiState.update { it.copy(isDeleting = false, errorMessage = safeMessage) }
+                        val localized =
+                            if (error is DomainError || error is IllegalArgumentException) {
+                                null
+                            } else {
+                                PlantEditorErrorSpec(R.string.plant_editor_error_delete_failed)
+                            }
+                        _uiState.update {
+                            it.copy(isDeleting = false, errorMessage = safeMessage, errorMessageLocalized = localized)
+                        }
                     },
                 )
             }

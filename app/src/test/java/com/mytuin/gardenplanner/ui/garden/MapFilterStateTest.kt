@@ -233,4 +233,30 @@ class MapFilterStateTest {
             )
         assertFalse(mismatchCrossTag.isShapeVisible(mixedSpace))
     }
+
+    @Test
+    fun `sanitizeFilters clears selectedSuitabilityPlantId when removed or archived`() {
+        val initial =
+            MapFilterState(
+                activeOverlay = MapThematicOverlay.SUITABILITY,
+                selectedSuitabilityPlantId = "plant_deleted",
+            )
+        val sanitized =
+            MapFilterMetadataBuilder.sanitizeFilters(
+                filters = initial,
+                validAreaIds = emptySet(),
+                options = MapFilterOptions(),
+                validSuitabilityPlantIds = setOf("plant_tomato"),
+            )
+        assertEquals(null, sanitized.selectedSuitabilityPlantId)
+
+        val kept =
+            MapFilterMetadataBuilder.sanitizeFilters(
+                filters = initial.copy(selectedSuitabilityPlantId = "plant_tomato"),
+                validAreaIds = emptySet(),
+                options = MapFilterOptions(),
+                validSuitabilityPlantIds = setOf("plant_tomato"),
+            )
+        assertEquals("plant_tomato", kept.selectedSuitabilityPlantId)
+    }
 }

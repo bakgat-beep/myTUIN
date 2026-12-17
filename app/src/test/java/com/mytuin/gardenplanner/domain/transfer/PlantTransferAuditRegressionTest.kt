@@ -454,4 +454,75 @@ class PlantTransferAuditRegressionTest {
             toxicity = null,
             dataOrigin = origin,
         )
+
+    @Test
+    fun `export and import exclude archived records and allocate fresh ids when archived ids collide`() =
+        runTest {
+            val activePlant = blankPlant("plant_custom_active", "Lemon Verbena", DataOrigin.USER_CREATED)
+            val archivedPlant =
+                blankPlant("plant_custom_archived", "Retired Mint", DataOrigin.USER_CREATED)
+                    .copy(status = RecordStatus.ARCHIVED)
+            val activeCv =
+                Cultivar(
+                    id = "cv_verbena_1",
+                    plantId = "plant_custom_active",
+                    name = "Standard",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.USER_CREATED,
+                )
+            val archivedCv =
+                activeCv.copy(
+                    id = "cv_verbena_arch",
+                    name = "Archived Strain",
+                    status = RecordStatus.ARCHIVED,
+                )
+            val sourceRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(activePlant, archivedPlant),
+                    initialCultivars = listOf(activeCv, archivedCv),
+                )
+            val sourceWrite = FakePlantKnowledgeWriteRepository(sourceRepo)
+            val (_, json) =
+                ExportPlantKnowledge(sourceRepo, sourceWrite, FakeSourceRepository())
+                    .invoke(PlantExportScope.CUSTOM_ONLY, PlantImportFormat.JSON_PACK)
+                    .getOrThrow()
+
+            val exportedPack = PlantPackParser.parse(json).pack!!
+            assertEquals(listOf("plant_custom_active"), exportedPack.entries.map { it.plant.id })
+            assertEquals(
+                listOf("cv_verbena_1"),
+                exportedPack.entries
+                    .single()
+                    .cultivars
+                    .map { it.id },
+            )
+
+            val targetRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(activePlant.copy(status = RecordStatus.ARCHIVED)),
+                    initialCultivars = listOf(activeCv.copy(status = RecordStatus.ARCHIVED)),
+                )
+            val targetWrite = FakePlantKnowledgeWriteRepository(targetRepo)
+            val importer = makeImporter(targetRepo, targetWrite)
+
+            val preview = importer.inspect(json, PlantImportFormat.JSON_PACK)
+            assertTrue(preview.isValid)
+            assertTrue(preview.candidates.all { it.existingPlant == null })
+
+            val report = importer.apply(preview, emptyMap())
+            assertEquals(1, report.importedPlants)
+            assertEquals(1, report.importedCultivars)
+            assertEquals(RecordStatus.ARCHIVED, targetRepo.getPlant("plant_custom_active")?.status)
+            assertEquals(RecordStatus.ARCHIVED, targetRepo.getCultivar("cv_verbena_1")?.status)
+
+            val insertedPlant = targetRepo.observePlants().first().single { it.status == RecordStatus.ACTIVE }
+            assertFalse(insertedPlant.id == "plant_custom_active")
+            val insertedCultivar = targetRepo.observeCultivarsForPlant(insertedPlant.id).first().single()
+            assertFalse(insertedCultivar.id == "cv_verbena_1")
+            assertEquals("Standard", insertedCultivar.name)
+        }
 }

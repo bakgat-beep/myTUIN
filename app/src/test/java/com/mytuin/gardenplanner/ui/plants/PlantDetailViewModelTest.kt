@@ -112,7 +112,9 @@ class PlantDetailViewModelTest {
     ): EvaluateSpaceRecommendations =
         EvaluateSpaceRecommendations(
             gardenRepository = gardenRepo,
-            areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+            areaRepository =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeAreaRepository(),
             growingSpaceRepository = spaceRepo,
             plantRepository = plantRepo,
             plantKnowledgeWriteRepository = writeRepo,
@@ -878,4 +880,354 @@ class PlantDetailViewModelTest {
         fertilityRequirement = null,
         toxicity = null,
     )
+
+    @Test
+    fun `defaults seasonal guidance to southern hemisphere without active garden and retains cultivar selection across reactive updates`() =
+        runTest(dispatcher) {
+            val julyMillis =
+                LocalDate
+                    .of(2025, 7, 15)
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
+            val clock = FakeClock(julyMillis)
+            val emptyGardenRepo = FakeGardenRepository()
+            val plantRepoNoGarden =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("p_tom", "Tomato")),
+                    initialTemporalFacts =
+                        listOf(
+                            PlantTemporalFact(
+                                plantId = "p_tom",
+                                factKind = PlantTemporalFactKind.SOWING_PERIOD,
+                                startMonth = 3,
+                                startDay = null,
+                                endMonth = 5,
+                                endDay = null,
+                                season = Season.SPRING,
+                                hemisphere = Hemisphere.NORTHERN,
+                                geographicScope = null,
+                                notes = null,
+                            ),
+                        ),
+                )
+            val writeNoGarden = FakePlantKnowledgeWriteRepository(plantRepoNoGarden)
+            val txRunner =
+                object : com.mytuin.gardenplanner.domain.database.TransactionRunner {
+                    override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
+                }
+            val vmNoGarden =
+                PlantDetailViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_DETAIL_ARG_PLANT_ID to "p_tom")),
+                    plantRepository = plantRepoNoGarden,
+                    writeRepository = writeNoGarden,
+                    saveCustomCultivar = SaveCustomCultivar(plantRepoNoGarden, writeNoGarden, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepoNoGarden, writeNoGarden, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepoNoGarden, writeNoGarden, clock),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    sourceRepository = FakeSourceRepository(),
+                    problemRepository = FakeProblemRepository(),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepoNoGarden),
+                    observeActiveGarden = ObserveActiveGarden(emptyGardenRepo, FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(FakeGrowingSpaceRepository()),
+                    evaluateSpaceRecommendations =
+                        buildEvaluator(
+                            emptyGardenRepo,
+                            FakeGrowingSpaceRepository(),
+                            plantRepoNoGarden,
+                            writeNoGarden,
+                            FakePlantInstanceRepository(),
+                            FakeProblemRepository(),
+                            clock,
+                        ),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(
+                Hemisphere.SOUTHERN,
+                vmNoGarden.uiState.value.seasonalGuidance
+                    ?.adaptationTargetHemisphere,
+            )
+            assertEquals(
+                Hemisphere.NORTHERN,
+                vmNoGarden.uiState.value.seasonalGuidance
+                    ?.adaptationSourceHemisphere,
+            )
+            assertTrue(
+                vmNoGarden.uiState.value.seasonalGuidance
+                    ?.currentSeasonLabel
+                    ?.contains("Winter") == true,
+            )
+
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(
+                        Garden(
+                            id = "g1",
+                            name = "Plot",
+                            description = null,
+                            countryCode = "ZA",
+                            region = null,
+                            locality = null,
+                            latitude = null,
+                            longitude = null,
+                            timezone = null,
+                            hemisphere = Hemisphere.SOUTHERN,
+                            status = RecordStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(
+                        GrowingSpace(
+                            id = "pot_1",
+                            gardenId = "g1",
+                            name = "Sunny Pot",
+                            spaceType = GrowingSpaceType.CONTAINER,
+                            status = RecordStatus.ACTIVE,
+                            geometry = null,
+                            lengthMetres = null,
+                            widthMetres = null,
+                            heightMetres = null,
+                            diameterMetres = 0.4,
+                            areaSquareMetres = null,
+                            volumeCubicMetres = null,
+                            description = null,
+                            areaId = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("p_tom", "Tomato").copy(containerSuitable = false)),
+                    initialCultivars =
+                        listOf(
+                            Cultivar("cv_patio", "p_tom", "Patio", null, null, RecordStatus.ACTIVE, 1L, 1L),
+                            Cultivar("cv_giant", "p_tom", "Giant", null, null, RecordStatus.ACTIVE, 1L, 1L),
+                        ),
+                    initialProblemRelationships =
+                        listOf(
+                            com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship(
+                                plantId = "p_tom",
+                                problemId = "prob_ref_aphid",
+                                relationshipType = com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType.SUSCEPTIBLE_TO,
+                                cultivarId = null,
+                                responseCharacteristic = null,
+                                growthStage = null,
+                                severity = ProblemSeverity.MODERATE,
+                                reason = null,
+                                sourceId = null,
+                                confidence = null,
+                                notes = "Use insecticidal soap",
+                            ),
+                        ),
+                )
+            val writeRepo =
+                FakePlantKnowledgeWriteRepository(
+                    plantRepository = plantRepo,
+                    initialOverrides =
+                        listOf(
+                            CultivarTraitOverride("cv_patio", containerSuitable = true),
+                            CultivarTraitOverride("cv_giant", containerSuitable = false),
+                        ),
+                )
+            val piRepo =
+                FakePlantInstanceRepository().apply {
+                    insert(
+                        PlantInstance(
+                            id = "pi_active",
+                            gardenId = "g1",
+                            plantId = "p_tom",
+                            status = RecordStatus.ACTIVE,
+                            cultivarId = null,
+                            growingSpaceId = "pot_1",
+                            spatialObjectId = null,
+                            name = null,
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = PlantInstanceLifecycle.PLANTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                    insert(
+                        PlantInstance(
+                            id = "pi_arch",
+                            gardenId = "g1",
+                            plantId = "p_tom",
+                            status = RecordStatus.ARCHIVED,
+                            cultivarId = null,
+                            growingSpaceId = "pot_1",
+                            spatialObjectId = null,
+                            name = null,
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate = null,
+                            plantingStock = null,
+                            lifecycle = PlantInstanceLifecycle.REMOVED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 2L,
+                        ),
+                    )
+                }
+            val problemRepo =
+                FakeProblemRepository().apply {
+                    insert(
+                        Problem(
+                            id = "prob_ref_aphid",
+                            gardenId = "g1",
+                            name = "Aphids",
+                            problemType = ProblemCategory.PEST,
+                            status = ProblemStatus.SUSPECTED,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                            severity = ProblemSeverity.MODERATE,
+                            confidence = null,
+                            recordStatus = RecordStatus.ACTIVE,
+                            description = null,
+                            areaId = null,
+                            growingSpaceId = null,
+                            plantInstanceId = null,
+                            notes = null,
+                            priority = null,
+                        ),
+                    )
+                    insert(
+                        Problem(
+                            id = "prob_active_aphid",
+                            gardenId = "g1",
+                            name = "Aphids",
+                            problemType = ProblemCategory.PEST,
+                            status = ProblemStatus.ACTIVE,
+                            createdAt = 2L,
+                            updatedAt = 2L,
+                            severity = ProblemSeverity.MODERATE,
+                            confidence = null,
+                            recordStatus = RecordStatus.ACTIVE,
+                            description = "Curled new shoots",
+                            areaId = null,
+                            growingSpaceId = "pot_1",
+                            plantInstanceId = "pi_active",
+                            notes = null,
+                            priority = null,
+                        ),
+                    )
+                    insert(
+                        Problem(
+                            id = "prob_arch_mite",
+                            gardenId = "g1",
+                            name = "Archived Mite",
+                            problemType = ProblemCategory.PEST,
+                            status = ProblemStatus.ACTIVE,
+                            createdAt = 3L,
+                            updatedAt = 3L,
+                            severity = ProblemSeverity.MINOR,
+                            confidence = null,
+                            recordStatus = RecordStatus.ACTIVE,
+                            description = "Should be ignored because instance is archived",
+                            areaId = null,
+                            growingSpaceId = "pot_1",
+                            plantInstanceId = "pi_arch",
+                            notes = null,
+                            priority = null,
+                        ),
+                    )
+                }
+            val vm =
+                PlantDetailViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_DETAIL_ARG_PLANT_ID to "p_tom")),
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    saveCustomCultivar = SaveCustomCultivar(plantRepo, writeRepo, FakeIdGenerator(), clock, txRunner),
+                    deletePlantUseCase = DeletePlant(plantRepo, writeRepo, clock),
+                    deleteCultivarUseCase = DeleteCultivar(plantRepo, writeRepo, clock),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    sourceRepository = FakeSourceRepository(),
+                    problemRepository = problemRepo,
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    evaluateSpaceRecommendations = buildEvaluator(gardenRepo, spaceRepo, plantRepo, writeRepo, piRepo, problemRepo, clock),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+
+            val aphidProblems =
+                vm.uiState.value.commonProblems
+                    .filter { it.title == "Aphids" }
+            assertEquals(1, aphidProblems.size)
+            assertTrue(aphidProblems.single().isReportedInGarden)
+            assertEquals("Curled new shoots", aphidProblems.single().description)
+            assertEquals("Use insecticidal soap", aphidProblems.single().prevention)
+            assertTrue(
+                vm.uiState.value.commonProblems
+                    .none { it.title == "Archived Mite" },
+            )
+
+            vm.selectCultivarForSpace("pot_1", "cv_giant")
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "cv_giant",
+                vm.uiState.value.spaceSuitabilities
+                    .single()
+                    .evaluation
+                    ?.matchedCultivar
+                    ?.id,
+            )
+
+            // Trigger a space update; selected cultivar must remain cv_giant.
+            spaceRepo.updateFields(
+                id = "pot_1",
+                fields =
+                    com.mytuin.gardenplanner.domain.model.garden.GrowingSpaceFields(
+                        name = "Sunny Pot Renamed",
+                        spaceType = GrowingSpaceType.CONTAINER,
+                        description = null,
+                        lengthMetres = null,
+                        widthMetres = null,
+                        heightMetres = null,
+                        diameterMetres = 0.5,
+                        areaSquareMetres = null,
+                        volumeCubicMetres = null,
+                        notes = null,
+                    ),
+                updatedAt = 2L,
+            )
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "Sunny Pot Renamed",
+                vm.uiState.value.spaceSuitabilities
+                    .single()
+                    .spaceName,
+            )
+            assertEquals(
+                "cv_giant",
+                vm.uiState.value.spaceSuitabilities
+                    .single()
+                    .evaluation
+                    ?.matchedCultivar
+                    ?.id,
+            )
+        }
 }

@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.plants
 
 import androidx.lifecycle.SavedStateHandle
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewSource
@@ -8,6 +9,7 @@ import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
+import com.mytuin.gardenplanner.domain.model.plant.PlantNote
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -18,9 +20,11 @@ import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
 import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
 import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
+import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
@@ -32,6 +36,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RootBehaviour
+import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
@@ -518,6 +525,186 @@ class PlantEditorViewModelTest {
             assertEquals("src_lib_1", probRels.single().sourceId)
         }
 
+    @Test
+    fun `round-trip edit preserves hidden typicalValue notes temporal metadata and non-UI facts and notes`() =
+        runTest(dispatcher) {
+            val existing = samplePlant("plant_custom_rt", "Spekboom", DataOrigin.USER_CREATED)
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(existing),
+                    initialNumericFacts =
+                        listOf(
+                            PlantNumericFact(
+                                "plant_custom_rt",
+                                PlantNumericFactKind.SPACING,
+                                40.0,
+                                80.0,
+                                60.0,
+                                QuantityUnit.CENTIMETRE,
+                                "Keep airy",
+                            ),
+                            PlantNumericFact(
+                                "plant_custom_rt",
+                                PlantNumericFactKind.DAYS_TO_MATURITY,
+                                90.0,
+                                120.0,
+                                105.0,
+                                QuantityUnit.DAY,
+                                "Varies by pruning",
+                            ),
+                            PlantNumericFact(
+                                "plant_custom_rt",
+                                PlantNumericFactKind.ROOT_DEPTH,
+                                25.0,
+                                45.0,
+                                35.0,
+                                QuantityUnit.CENTIMETRE,
+                                null,
+                            ),
+                        ),
+                    initialTemporalFacts =
+                        listOf(
+                            PlantTemporalFact(
+                                plantId = "plant_custom_rt",
+                                factKind = PlantTemporalFactKind.SOWING_PERIOD,
+                                startMonth = 9,
+                                startDay = 10,
+                                endMonth = 11,
+                                endDay = 20,
+                                season = Season.SPRING,
+                                hemisphere = Hemisphere.SOUTHERN,
+                                geographicScope = GeographicScope.LOCALITY,
+                                notes = "Cuttings root quickly in spring",
+                            ),
+                            PlantTemporalFact(
+                                plantId = "plant_custom_rt",
+                                factKind = PlantTemporalFactKind.FLOWERING_PERIOD,
+                                startMonth = 8,
+                                startDay = null,
+                                endMonth = 10,
+                                endDay = null,
+                                season = Season.SPRING,
+                                hemisphere = Hemisphere.SOUTHERN,
+                                geographicScope = GeographicScope.COUNTRY,
+                                notes = null,
+                            ),
+                        ),
+                    initialMultiValues =
+                        listOf(
+                            PlantMultiValue.Root("plant_custom_rt", RootBehaviour.SHALLOW, "Good for slopes"),
+                            PlantMultiValue.PreferredSoil("plant_custom_rt", SoilTexture.SAND, null),
+                        ),
+                    initialNotes =
+                        listOf(
+                            PlantNote("plant_custom_rt", PlantNoteKind.OTHER_MAINTENANCE, "Waterwise hedging shrub"),
+                        ),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_custom_rt")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.updateTextFields { it.copy(canonicalName = "Elephant Food (Spekboom)") }
+            var saved: Plant? = null
+            vm.save { saved = it }
+            testScheduler.advanceUntilIdle()
+
+            assertNotNull(saved)
+            val facts = plantRepo.observeNumericFactsForPlant("plant_custom_rt").first().associateBy { it.factKind }
+            assertEquals(60.0, facts[PlantNumericFactKind.SPACING]?.typicalValue)
+            assertEquals(40.0, facts[PlantNumericFactKind.SPACING]?.minValue)
+            assertEquals("Keep airy", facts[PlantNumericFactKind.SPACING]?.notes)
+            assertEquals(105.0, facts[PlantNumericFactKind.DAYS_TO_MATURITY]?.typicalValue)
+            assertEquals(35.0, facts[PlantNumericFactKind.ROOT_DEPTH]?.typicalValue)
+
+            val temporals = plantRepo.observeTemporalFactsForPlant("plant_custom_rt").first().associateBy { it.factKind }
+            assertEquals(10, temporals[PlantTemporalFactKind.SOWING_PERIOD]?.startDay)
+            assertEquals(20, temporals[PlantTemporalFactKind.SOWING_PERIOD]?.endDay)
+            assertEquals(Season.SPRING, temporals[PlantTemporalFactKind.SOWING_PERIOD]?.season)
+            assertEquals(GeographicScope.LOCALITY, temporals[PlantTemporalFactKind.SOWING_PERIOD]?.geographicScope)
+            assertEquals("Cuttings root quickly in spring", temporals[PlantTemporalFactKind.SOWING_PERIOD]?.notes)
+            assertEquals(8, temporals[PlantTemporalFactKind.FLOWERING_PERIOD]?.startMonth)
+
+            val multi = plantRepo.observeAllMultiValuesForPlant("plant_custom_rt").first()
+            assertTrue(multi.any { it is PlantMultiValue.Root && it.behaviour == RootBehaviour.SHALLOW })
+            assertTrue(multi.any { it is PlantMultiValue.PreferredSoil && it.texture == SoilTexture.SAND })
+            assertEquals(
+                "Waterwise hedging shrub",
+                plantRepo
+                    .observeNotesForPlant("plant_custom_rt")
+                    .first()
+                    .single { it.noteKind == PlantNoteKind.OTHER_MAINTENANCE }
+                    .text,
+            )
+        }
+
+    @Test
+    fun `createLibrarySource catches validation failure cleanly and sets errorMessage`() =
+        runTest(dispatcher) {
+            val failingSourceRepo =
+                object : com.mytuin.gardenplanner.domain.repository.SourceRepository by FakeSourceRepository() {
+                    override suspend fun insert(source: Source): Unit = throw IllegalArgumentException("Source store unavailable")
+                }
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = failingSourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = failingSourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
+                    createSource = CreateSource(failingSourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                )
+            testScheduler.advanceUntilIdle()
+
+            var callbackCalled = false
+            vm.createLibrarySource(NewSource(sourceType = SourceType.USER, title = "Book")) { callbackCalled = true }
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(callbackCalled)
+            assertEquals("Source store unavailable", vm.uiState.value.errorMessage)
+        }
+
     private fun samplePlant(
         id: String,
         name: String,
@@ -552,4 +739,121 @@ class PlantEditorViewModelTest {
         toxicity = null,
         dataOrigin = origin,
     )
+
+    @Test
+    fun `rejects archived plant and incomplete temporal windows while preserving untouched range bounds`() =
+        runTest(dispatcher) {
+            val archived =
+                samplePlant("plant_archived", "Retired Sage", DataOrigin.USER_CREATED)
+                    .copy(status = RecordStatus.ARCHIVED)
+            val editable =
+                samplePlant("plant_custom_range", "Artichoke", DataOrigin.USER_CREATED)
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(archived, editable),
+                    initialNumericFacts =
+                        listOf(
+                            PlantNumericFact(
+                                "plant_custom_range",
+                                PlantNumericFactKind.SPACING,
+                                minValue = 40.0,
+                                maxValue = 80.0,
+                                typicalValue = 60.0,
+                                unit = QuantityUnit.CENTIMETRE,
+                                notes = null,
+                            ),
+                            PlantNumericFact(
+                                "plant_custom_range",
+                                PlantNumericFactKind.DAYS_TO_MATURITY,
+                                minValue = 90.0,
+                                maxValue = 120.0,
+                                typicalValue = 105.0,
+                                unit = QuantityUnit.DAY,
+                                notes = null,
+                            ),
+                        ),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = FakeIdGenerator(),
+                    clock = FakeClock(5_000L),
+                    transactionRunner = txRunner,
+                )
+
+            val archivedVm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_archived")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                )
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                R.string.plant_editor_error_not_found,
+                archivedVm.uiState.value.errorMessageLocalized
+                    ?.resId,
+            )
+
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_custom_range")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
+                    createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.updateTextFields { it.copy(sowingStartMonth = "3", sowingEndMonth = "") }
+            var savedIncomplete = false
+            vm.save { savedIncomplete = true }
+            testScheduler.advanceUntilIdle()
+            assertFalse(savedIncomplete)
+            assertEquals(
+                R.string.plant_editor_error_sow_window_incomplete,
+                vm.uiState.value.errorMessageLocalized
+                    ?.resId,
+            )
+
+            vm.updateTextFields {
+                it.copy(
+                    sowingStartMonth = "",
+                    spacingCm = "55",
+                    daysToMaturityMin = "95",
+                )
+            }
+            var savedPlant: Plant? = null
+            vm.save { savedPlant = it }
+            testScheduler.advanceUntilIdle()
+            assertNotNull(savedPlant)
+
+            val facts = plantRepo.observeNumericFactsForPlant("plant_custom_range").first().associateBy { it.factKind }
+            val spacing = facts[PlantNumericFactKind.SPACING]!!
+            assertEquals(40.0, spacing.minValue)
+            assertEquals(80.0, spacing.maxValue)
+            assertEquals(55.0, spacing.typicalValue)
+
+            val dtm = facts[PlantNumericFactKind.DAYS_TO_MATURITY]!!
+            assertEquals(95.0, dtm.minValue)
+            assertEquals(120.0, dtm.maxValue)
+            assertEquals(105.0, dtm.typicalValue)
+        }
 }

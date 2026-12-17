@@ -123,7 +123,9 @@ class PlantsPreferencesAndTransferCujTest {
         val evaluator =
             EvaluateSpaceRecommendations(
                 gardenRepository = gardenRepo,
-                areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                areaRepository =
+                    com.mytuin.gardenplanner.testdoubles
+                        .FakeAreaRepository(),
                 growingSpaceRepository = spaceRepo,
                 plantRepository = plantRepo,
                 plantKnowledgeWriteRepository = writeRepo,
@@ -153,6 +155,7 @@ class PlantsPreferencesAndTransferCujTest {
                 observePlantInstancesInGarden = ObservePlantInstancesInGarden(instanceRepo),
                 observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
                 plantRepository = plantRepo,
+                plantKnowledgeWriteRepository = writeRepo,
                 rotationGroupRepository = rotationRepo,
                 evaluateSpaceRecommendations = evaluator,
                 saveCustomCultivar =
@@ -344,6 +347,7 @@ class PlantsPreferencesAndTransferCujTest {
                 rotationGroupRepository = rotationGroupRepo,
                 fileAccess = fileAccess,
                 clock = clock,
+                ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
             )
         transferViewModel.inspectUri("content://pack/spring.json")
         assertFalse(transferViewModel.uiState.value.isBusy)

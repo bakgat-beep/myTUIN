@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.domain.transfer
 
+import java.math.BigDecimal
+
 /**
  * Dependency-free JSON writer and recursive-descent parser for canonical
  * garden backup export/import. Runs identically on Android and plain JVM tests.
@@ -37,7 +39,17 @@ fun JsonValue?.asStringOrNull(): String? = (this as? JsonValue.JsonString)?.valu
 
 fun JsonValue?.asDoubleOrNull(): Double? = (this as? JsonValue.JsonNumber)?.doubleValue
 
-fun JsonValue?.asLongOrNull(): Long? = (this as? JsonValue.JsonNumber)?.let { it.raw.toLongOrNull() ?: it.doubleValue.toLong() }
+fun JsonValue?.asLongOrNull(): Long? {
+    val num = this as? JsonValue.JsonNumber ?: return null
+    num.raw.toLongOrNull()?.let { return it }
+    return try {
+        BigDecimal(num.raw).longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    } catch (_: NumberFormatException) {
+        null
+    }
+}
 
 fun JsonValue?.asIntOrNull(): Int? = asLongOrNull()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
 
@@ -237,6 +249,9 @@ object SimpleJson {
                 if (ch == '\\') {
                     sb.append(parseEscape())
                 } else {
+                    require(ch.code >= CONTROL_CHAR_LIMIT) {
+                        "Unescaped control character in string at position ${pos - 1}"
+                    }
                     sb.append(ch)
                 }
             }
@@ -279,7 +294,13 @@ object SimpleJson {
         private fun parseNumber(): JsonValue.JsonNumber {
             val start = pos
             if (peek('-')) pos++
-            consumeDigits()
+            require(isDigitAt(pos)) { "Expected digit in number at position $pos" }
+            if (src[pos] == '0') {
+                pos++
+                require(!isDigitAt(pos)) { "Leading zero in number at position $start" }
+            } else {
+                consumeDigits()
+            }
             if (peek('.')) {
                 pos++
                 require(isDigitAt(pos)) { "Expected digit after decimal at $pos" }

@@ -104,6 +104,7 @@ internal object MapFilterMetadataBuilder {
         filters: MapFilterState,
         validAreaIds: Set<String>,
         options: MapFilterOptions,
+        validSuitabilityPlantIds: Set<String>? = null,
     ): MapFilterState {
         val validPlantIds = options.plants.mapTo(mutableSetOf()) { it.id }
         val validFamilies = options.families.mapTo(mutableSetOf()) { it.lowercase() }
@@ -113,6 +114,12 @@ internal object MapFilterMetadataBuilder {
             selectedPlantId = filters.selectedPlantId?.takeIf { it in validPlantIds },
             selectedPlantFamily = filters.selectedPlantFamily?.takeIf { it.lowercase() in validFamilies },
             selectedCultivarId = filters.selectedCultivarId?.takeIf { it in validCultivarIds },
+            selectedSuitabilityPlantId =
+                if (validSuitabilityPlantIds != null) {
+                    filters.selectedSuitabilityPlantId?.takeIf { it in validSuitabilityPlantIds }
+                } else {
+                    filters.selectedSuitabilityPlantId
+                },
         )
     }
 }

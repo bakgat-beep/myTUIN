@@ -363,4 +363,85 @@ class ReminderNotificationsRobolectricTest {
                     .isEmpty(),
             )
         }
+
+    @Test
+    fun gardenReminderWorker_returnsFailureAfterMaxRetryAttempts() =
+        runTest {
+            val midday = ZonedDateTime.of(2026, 5, 11, 12, 0, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
+            val clock = FakeClock(midday)
+            val garden =
+                Garden(
+                    id = "garden-1",
+                    name = "Patio",
+                    description = null,
+                    countryCode = null,
+                    region = null,
+                    locality = null,
+                    latitude = null,
+                    longitude = null,
+                    timezone = "UTC",
+                    hemisphere = Hemisphere.SOUTHERN,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val gardenRepo = FakeGardenRepository().apply { insert(garden) }
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val fakeNotifier =
+                FakeReminderNotifier(
+                    canPost = true,
+                    forcedResult = ReminderPostResult.Failed("Permission revoked during post"),
+                )
+            val displayPrefsRepo = FakeDisplayPreferencesRepository(DisplayPreferences.DEFAULTS.copy(remindersEnabled = true))
+            val runCheck =
+                RunReminderCheckUseCase(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository(garden.id)),
+                    refreshInboxItems =
+                        RefreshInboxItems(
+                            gardenRepository = gardenRepo,
+                            growingSpaceRepository = FakeGrowingSpaceRepository(),
+                            plantInstanceRepository = FakePlantInstanceRepository(),
+                            plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                            plantRepository = FakePlantRepository(),
+                            observationRepository = FakeObservationRepository(),
+                            measurementRepository = FakeMeasurementRepository(),
+                            planRepository = FakePlanRepository(),
+                            problemRepository = problemRepo,
+                            experimentRepository = FakeExperimentRepository(),
+                            inboxItemRepository = inboxRepo,
+                            createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                            updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                            clock = clock,
+                        ),
+                    inboxItemRepository = inboxRepo,
+                    problemRepository = problemRepo,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    evaluator = EvaluateReminderCandidates(),
+                    notifier = fakeNotifier,
+                    clock = clock,
+                )
+            val factory =
+                object : WorkerFactory() {
+                    override fun createWorker(
+                        appContext: Context,
+                        workerClassName: String,
+                        workerParameters: WorkerParameters,
+                    ): ListenableWorker = GardenReminderWorker(appContext, workerParameters, runCheck)
+                }
+
+            val secondAttemptWorker =
+                TestListenableWorkerBuilder<GardenReminderWorker>(appContext)
+                    .setWorkerFactory(factory)
+                    .setRunAttemptCount(2)
+                    .build()
+            assertEquals(ListenableWorker.Result.retry(), secondAttemptWorker.doWork())
+
+            val cappedAttemptWorker =
+                TestListenableWorkerBuilder<GardenReminderWorker>(appContext)
+                    .setWorkerFactory(factory)
+                    .setRunAttemptCount(3)
+                    .build()
+            assertEquals(ListenableWorker.Result.failure(), cappedAttemptWorker.doWork())
+        }
 }

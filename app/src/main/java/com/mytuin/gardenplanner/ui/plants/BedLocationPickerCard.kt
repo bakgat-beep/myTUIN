@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitConverter
@@ -143,6 +145,7 @@ fun BedLocationPickerCard(
             }
             BedLocationCanvas(
                 spaceId = space.id,
+                spaceName = space.name,
                 geometry = geometry,
                 bounds = bounds,
                 existingPlantsInSpace = existingPlantsInSpace,
@@ -190,6 +193,7 @@ private fun formatPickerSpotText(
 @Composable
 private fun BedLocationCanvas(
     spaceId: String,
+    spaceName: String,
     geometry: Geometry,
     bounds: PickerWorldBounds,
     existingPlantsInSpace: List<PlantInstance>,
@@ -203,6 +207,7 @@ private fun BedLocationCanvas(
     val bedFillColor = MaterialTheme.colorScheme.secondaryContainer
     val existingDotColor = MaterialTheme.colorScheme.tertiary
     val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val canvasDescription = stringResource(R.string.bed_picker_canvas_cd, spaceName)
 
     Canvas(
         modifier =
@@ -210,6 +215,7 @@ private fun BedLocationCanvas(
                 .fillMaxWidth()
                 .height(CANVAS_HEIGHT_DP.dp)
                 .testTag("bed_location_picker_canvas")
+                .semantics { contentDescription = canvasDescription }
                 .pointerInput(spaceId, bounds, geometry) {
                     detectTapGestures { offset ->
                         val (scale, offsetX, offsetY) =

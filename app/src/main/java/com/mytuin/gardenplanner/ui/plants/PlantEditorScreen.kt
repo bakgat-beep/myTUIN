@@ -34,7 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +76,8 @@ fun PlantEditorScreen(
     viewModel: PlantEditorViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showDiscardDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
 
     val attemptBack = {
         if (uiState.hasUnsavedChanges) {
@@ -182,7 +182,7 @@ private fun PlantEditorTopBar(
             }
         },
         actions = {
-            if (uiState.isEditingExisting) {
+            if (uiState.isEditingExisting && (!uiState.isBuiltInCopy || uiState.builtInSaveMode == BuiltInSaveMode.EDIT_IN_PLACE)) {
                 IconButton(
                     onClick = onDeleteClick,
                     enabled = !uiState.isSaving && !uiState.isDeleting && !uiState.isLoading,
@@ -246,7 +246,10 @@ private fun PlantEditorFormBody(
         if (uiState.isBuiltInCopy) {
             BuiltInModeSelectorCard(mode = uiState.builtInSaveMode, onModeSelect = viewModel::setBuiltInSaveMode)
         }
-        uiState.errorMessage?.let { PlantEditorErrorCard(it) }
+        val resolvedError =
+            uiState.errorMessageLocalized?.let { resolvePlantEditorError(it) }
+                ?: uiState.errorMessage
+        resolvedError?.let { PlantEditorErrorCard(it) }
         val isOverlayMode = uiState.isBuiltInCopy && uiState.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY
         if (!isOverlayMode) {
             IdentitySection(uiState = uiState, viewModel = viewModel)
@@ -259,11 +262,26 @@ private fun PlantEditorFormBody(
         PlantEditorKnowledgeSectionsBlock(uiState = uiState, viewModel = viewModel, isOverlayMode = isOverlayMode)
         Button(
             onClick = onSaveClick,
-            enabled = !uiState.isSaving,
+            enabled = !uiState.isSaving && !uiState.isDeleting && !uiState.isLoading,
             modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xl).testTag("plant_editor_save_button"),
         ) {
             Text(stringResource(R.string.plant_editor_save_action))
         }
+    }
+}
+
+@Composable
+private fun resolvePlantEditorError(spec: PlantEditorErrorSpec): String {
+    val args =
+        buildList<Any> {
+            spec.labelResId?.let { add(stringResource(it)) }
+            addAll(spec.rawArgs)
+        }
+    return if (args.isEmpty()) {
+        stringResource(spec.resId)
+    } else {
+        @Suppress("SpreadOperator")
+        stringResource(spec.resId, *args.toTypedArray())
     }
 }
 

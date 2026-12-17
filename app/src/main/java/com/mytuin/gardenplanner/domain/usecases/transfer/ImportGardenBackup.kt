@@ -22,6 +22,7 @@ import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.repository.RecommendationRepository
+import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
 import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.repository.SpatialObjectHistoryRepository
@@ -34,6 +35,7 @@ import com.mytuin.gardenplanner.domain.transfer.GardenBackupParser
 import com.mytuin.gardenplanner.domain.transfer.ImportPreviewSummary
 import com.mytuin.gardenplanner.domain.transfer.ImportResultReport
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantResolution
+import com.mytuin.gardenplanner.domain.vocabulary.GardenPlantPreferenceKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
@@ -71,6 +73,7 @@ class ImportGardenBackup
         private val inboxItemRepository: InboxItemRepository,
         private val experimentRepository: ExperimentRepository,
         private val sourceRepository: SourceRepository,
+        private val rotationGroupRepository: RotationGroupRepository,
         private val idGenerator: IdGenerator,
         private val clock: Clock,
         private val transactionRunner: TransactionRunner,
@@ -79,6 +82,8 @@ class ImportGardenBackup
             BackupCustomPlantImporter(
                 plantRepository = plantRepository,
                 plantKnowledgeWriteRepository = plantKnowledgeWriteRepository,
+                rotationGroupRepository = rotationGroupRepository,
+                idGenerator = idGenerator,
                 clock = clock,
             )
 
@@ -152,13 +157,16 @@ class ImportGardenBackup
             transactionRunner.runInTransaction {
                 val context = createImportContext(imported, skipped, warnings)
                 writeSources(bundle, context)
-                customPlantImporter.writeCustomPlantKnowledge(bundle, policy, missingPlantResolutions, context, warnings)
                 writeGarden(bundle.garden, targetGardenId, policy, imported, skipped)
-                writePreferences(bundle, targetGardenId, context, imported, skipped, warnings)
+                customPlantImporter.writeCustomRotationGroups(bundle, targetGardenId, policy, context, warnings)
+                val writtenPlants =
+                    customPlantImporter.writeCustomPlantKnowledge(bundle, policy, missingPlantResolutions, context, warnings)
+                writePreferences(bundle, targetGardenId, policy, context, imported, skipped, warnings)
                 writeSpatialEntities(bundle, targetGardenId, idMap, policy, context)
                 writePlantsAndSoil(bundle, targetGardenId, idMap, policy, context, warnings)
                 writePlansAndRecommendations(bundle, targetGardenId, idMap, policy, context)
                 recordImporter.writeRecords(bundle, targetGardenId, idMap, policy, context)
+                customPlantImporter.writeCustomPlantProblemRelationships(bundle, idMap, writtenPlants, context, warnings)
             }
 
             return ImportResultReport(
@@ -215,25 +223,46 @@ class ImportGardenBackup
         private suspend fun writePreferences(
             bundle: GardenBackupBundle,
             targetGardenId: String,
+            policy: ConflictPolicy,
             context: BackupImportContext,
             imported: MutableMap<String, Int>,
             skipped: MutableMap<String, Int>,
             warnings: MutableList<String>,
         ) {
             bundle.preferences.forEach { pref ->
-                preferenceRepository.setPreference(pref.copy(gardenId = targetGardenId))
-                inc(imported, "Preferences")
+                val exists = policy == ConflictPolicy.SKIP_EXISTING && preferenceRepository.getPreference(targetGardenId, pref.key) != null
+                if (exists) {
+                    inc(skipped, "Preferences")
+                } else {
+                    preferenceRepository.setPreference(pref.copy(gardenId = targetGardenId))
+                    inc(imported, "Preferences")
+                }
             }
+            val existingPlantPrefIds =
+                if (policy == ConflictPolicy.SKIP_EXISTING) {
+                    (
+                        preferenceRepository.getPlantPreferences(targetGardenId, GardenPlantPreferenceKind.FAVOURITE) +
+                            preferenceRepository.getPlantPreferences(targetGardenId, GardenPlantPreferenceKind.AVOID)
+                    ).mapTo(HashSet()) { it.plantId }
+                } else {
+                    emptySet()
+                }
             bundle.plantPreferences.forEach { plantPref ->
                 val resolvedPlantId = context.plantIdRemaps[plantPref.plantId] ?: plantPref.plantId
-                if (resolvedPlantId !in context.knownPlantIds) {
-                    inc(skipped, "Plant preferences")
-                    warnings += "Skipped preference for missing plant ${plantPref.plantId}."
-                } else {
-                    preferenceRepository.addPlantPreference(
-                        plantPref.copy(gardenId = targetGardenId, plantId = resolvedPlantId),
-                    )
-                    inc(imported, "Plant preferences")
+                when {
+                    resolvedPlantId !in context.knownPlantIds -> {
+                        inc(skipped, "Plant preferences")
+                        warnings += "Skipped preference for missing plant ${plantPref.plantId}."
+                    }
+                    policy == ConflictPolicy.SKIP_EXISTING && resolvedPlantId in existingPlantPrefIds -> {
+                        inc(skipped, "Plant preferences")
+                    }
+                    else -> {
+                        preferenceRepository.addPlantPreference(
+                            plantPref.copy(gardenId = targetGardenId, plantId = resolvedPlantId),
+                        )
+                        inc(imported, "Plant preferences")
+                    }
                 }
             }
         }
@@ -308,8 +337,9 @@ class ImportGardenBackup
                     context.recordSkipped("Plant records")
                     warnings += "Skipped plant instance '${inst.name ?: inst.id}': catalog plant ${inst.plantId} missing."
                 } else {
+                    val remappedCultivarId = inst.cultivarId?.let { context.cultivarIdRemaps[it] ?: it }
                     val resolvedCultivarId =
-                        inst.cultivarId?.takeIf { cid ->
+                        remappedCultivarId?.takeIf { cid ->
                             val cv = knownCultivarIdsById[cid]
                             cv != null && cv.plantId == resolvedPlantId
                         }
@@ -426,10 +456,10 @@ class ImportGardenBackup
             bundle.planTargets.forEach { target ->
                 val planId = mapBackupId(target.planId, idMap)
                 val resolvedTargetId =
-                    if (target.targetType == PlanTargetType.PLANT) {
-                        context.plantIdRemaps[target.targetId] ?: target.targetId
-                    } else {
-                        mapBackupId(target.targetId, idMap)
+                    when (target.targetType) {
+                        PlanTargetType.PLANT -> context.plantIdRemaps[target.targetId] ?: target.targetId
+                        PlanTargetType.CULTIVAR -> context.cultivarIdRemaps[target.targetId] ?: target.targetId
+                        else -> mapBackupId(target.targetId, idMap)
                     }
                 if (context.planCache.exists(planId)) {
                     if (planTargetExists(target.targetType, resolvedTargetId, context)) {
@@ -467,7 +497,12 @@ class ImportGardenBackup
                 val newId = mapBackupId(rec.id, idMap)
                 context.importCached(newId, "Recommendations", policy, context.recommendationCache) {
                     recommendationRepository.insertRecommendation(
-                        rec.copy(id = newId, gardenId = targetGardenId, subjectId = mapBackupId(rec.subjectId, idMap)),
+                        rec.copy(
+                            id = newId,
+                            gardenId = targetGardenId,
+                            subjectId = remapRecommendationSubjectId(rec.subjectType, rec.subjectId, idMap, context),
+                            context = remapRecommendationContext(rec.context, idMap),
+                        ),
                     )
                 }
             }
@@ -481,7 +516,11 @@ class ImportGardenBackup
                 val recId = mapBackupId(e.recommendationId, idMap)
                 if (context.recommendationCache.exists(recId)) {
                     recommendationRepository.insertEvidence(
-                        e.copy(id = mapBackupId(e.id, idMap), recommendationId = recId, sourceId = mapBackupId(e.sourceId, idMap)),
+                        e.copy(
+                            id = mapBackupId(e.id, idMap),
+                            recommendationId = recId,
+                            sourceId = remapRecommendationEvidenceSourceId(e.sourceType, e.sourceId, idMap, context),
+                        ),
                     )
                 }
             }
@@ -526,7 +565,7 @@ class ImportGardenBackup
                         item.copy(
                             id = newId,
                             gardenId = targetGardenId,
-                            relatedEntityId = mapNullableBackupId(item.relatedEntityId, idMap),
+                            relatedEntityId = remapInboxRelatedEntityId(item.relatedEntityId, idMap, context),
                         ),
                     )
                     context.recordImported("Inbox items")
@@ -542,6 +581,7 @@ class ImportGardenBackup
             BackupImportContext(
                 knownPlantIds = plantRepository.observePlants().first().mapTo(HashSet()) { it.id },
                 knownCultivarIds = plantRepository.getAllCultivars().mapTo(HashSet()) { it.id },
+                knownRotationGroupIds = rotationGroupRepository.getAllGroups().mapTo(HashSet()) { it.id },
                 areaCache = ExistenceCache { areaRepository.getArea(it) != null },
                 spaceCache = ExistenceCache { growingSpaceRepository.getGrowingSpace(it) != null },
                 objectCache = ExistenceCache { spatialObjectRepository.getSpatialObject(it) != null },

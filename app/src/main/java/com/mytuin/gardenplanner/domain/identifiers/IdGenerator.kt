@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.domain.identifiers
 
+import java.util.UUID
+
 /**
  * Generator for stable entity identifiers.
  *
@@ -64,4 +66,6 @@ interface IdGenerator {
     fun newPlantAliasId(): String
 
     fun newCultivarId(): String
+
+    fun newRotationGroupId(): String = "rotationgroup_${UUID.randomUUID()}"
 }

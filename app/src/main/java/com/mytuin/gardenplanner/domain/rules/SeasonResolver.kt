@@ -12,6 +12,8 @@ data class AdaptedTemporalWindow(
     val season: Season,
     val wasHemisphereAdapted: Boolean,
     val adaptationSummary: String?,
+    val sourceHemisphere: Hemisphere? = null,
+    val targetHemisphere: Hemisphere? = null,
 )
 
 object SeasonResolver {
@@ -45,35 +47,46 @@ object SeasonResolver {
         targetHemisphere: Hemisphere,
     ): AdaptedTemporalWindow {
         val factHemisphere = fact.hemisphere
-        val shouldShift =
-            (factHemisphere == Hemisphere.NORTHERN && targetHemisphere == Hemisphere.SOUTHERN) ||
-                (factHemisphere == Hemisphere.SOUTHERN && targetHemisphere == Hemisphere.NORTHERN)
-
-        val adaptedStart =
-            fact.startMonth?.let { month ->
-                if (shouldShift) shiftMonth(month, HEMISPHERE_MONTH_OFFSET) else month
-            }
-        val adaptedEnd =
-            fact.endMonth?.let { month ->
-                if (shouldShift) shiftMonth(month, HEMISPHERE_MONTH_OFFSET) else month
-            }
-
-        val resolvedSeason = fact.season ?: Season.UNKNOWN
-        val note =
-            if (shouldShift && adaptedStart != null && adaptedEnd != null) {
-                "Shifted +6 months from ${factHemisphere?.id ?: "reference"} data for ${targetHemisphere.id} hemisphere " +
-                    "(${monthRangeLabel(adaptedStart, adaptedEnd)})"
-            } else {
-                null
-            }
-
+        val shouldShift = shouldShiftHemisphere(factHemisphere, targetHemisphere)
+        val adaptedStart = adaptMonth(fact.startMonth, shouldShift)
+        val adaptedEnd = adaptMonth(fact.endMonth, shouldShift)
+        val note = buildAdaptationNote(shouldShift, factHemisphere, targetHemisphere, adaptedStart, adaptedEnd)
         return AdaptedTemporalWindow(
             startMonth = adaptedStart,
             endMonth = adaptedEnd,
-            season = resolvedSeason,
+            season = fact.season ?: Season.UNKNOWN,
             wasHemisphereAdapted = shouldShift,
             adaptationSummary = note,
+            sourceHemisphere = factHemisphere.takeIf { shouldShift },
+            targetHemisphere = targetHemisphere.takeIf { shouldShift },
         )
+    }
+
+    private fun shouldShiftHemisphere(
+        source: Hemisphere?,
+        target: Hemisphere,
+    ): Boolean =
+        (source == Hemisphere.NORTHERN && target == Hemisphere.SOUTHERN) ||
+            (source == Hemisphere.SOUTHERN && target == Hemisphere.NORTHERN)
+
+    private fun adaptMonth(
+        month: Int?,
+        shouldShift: Boolean,
+    ): Int? =
+        month?.let { value ->
+            if (shouldShift) shiftMonth(value, HEMISPHERE_MONTH_OFFSET) else value
+        }
+
+    private fun buildAdaptationNote(
+        shouldShift: Boolean,
+        source: Hemisphere?,
+        target: Hemisphere,
+        adaptedStart: Int?,
+        adaptedEnd: Int?,
+    ): String? {
+        if (!shouldShift || adaptedStart == null || adaptedEnd == null) return null
+        return "Shifted +6 months from ${source?.id ?: "reference"} data for ${target.id} hemisphere " +
+            "(${monthRangeLabel(adaptedStart, adaptedEnd)})"
     }
 
     fun isMonthInWindow(

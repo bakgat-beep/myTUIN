@@ -91,6 +91,7 @@ class GardenHistoryTimeline private constructor(
                     lifecycle = p.lifecycle,
                     dateSummary = p.dateSummary,
                     lifecycleIsCurrent = t < maxTime && p.lifecycle != null,
+                    cultivarIsCurrent = t < maxTime && p.cultivarName != null,
                 )
             }
 
@@ -357,4 +358,5 @@ data class HistoricalPlantingEntry(
     val lifecycle: PlantInstanceLifecycle?,
     val dateSummary: String?,
     val lifecycleIsCurrent: Boolean = false,
+    val cultivarIsCurrent: Boolean = false,
 )

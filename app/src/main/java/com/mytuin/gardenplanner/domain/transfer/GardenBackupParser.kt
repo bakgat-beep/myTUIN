@@ -85,40 +85,51 @@ object GardenBackupParser {
         garden: Garden,
         sections: Set<BackupSection>,
         issues: MutableList<ValidationIssue>,
+    ): GardenBackupBundle {
+        val base =
+            GardenBackupBundle(
+                isComplete = root.fields["complete"].asBooleanOrNull() ?: true,
+                exportedAt = root.fields["exportedAt"].asLongOrNull() ?: 0L,
+                includedSections = sections,
+                warningNote = root.fields["warningNote"].asStringOrNull(),
+                garden = garden,
+                preferences = decodeArray(root, "preferences", issues, BackupEntityParsers::parsePreference),
+                plantPreferences = decodeArray(root, "plantPreferences", issues, BackupEntityParsers::parsePlantPreference),
+                areas = decodeArray(root, "areas", issues, BackupEntityParsers::parseArea),
+                growingSpaces = decodeArray(root, "growingSpaces", issues, BackupEntityParsers::parseGrowingSpace),
+                spatialObjects = decodeArray(root, "spatialObjects", issues, BackupEntityParsers::parseSpatialObject),
+                plantInstances = decodeArray(root, "plantInstances", issues, BackupEntityParsers::parsePlantInstance),
+                soilRecords = decodeArray(root, "soilRecords", issues, BackupRecordParsers::parseSoilRecord),
+                measurements = decodeArray(root, "measurements", issues, BackupRecordParsers::parseMeasurement),
+                observations = decodeArray(root, "observations", issues, BackupRecordParsers::parseObservation),
+                activities = decodeArray(root, "activities", issues, BackupRecordParsers::parseActivity),
+                harvests = decodeArray(root, "harvests", issues, BackupRecordParsers::parseHarvest),
+                harvestLosses = decodeArray(root, "harvestLosses", issues, BackupRecordParsers::parseHarvestLoss),
+                problems = decodeArray(root, "problems", issues, BackupRecordParsers::parseProblem),
+                plans = decodeArray(root, "plans", issues, BackupPlanningParsers::parsePlan),
+                planTargets = decodeArray(root, "planTargets", issues, BackupPlanningParsers::parsePlanTarget),
+                recommendations = decodeArray(root, "recommendations", issues, BackupPlanningParsers::parseRecommendation),
+                recommendationFactors = decodeArray(root, "recommendationFactors", issues, BackupPlanningParsers::parseFactor),
+                recommendationEvidence = decodeArray(root, "recommendationEvidence", issues, BackupPlanningParsers::parseEvidence),
+                userDecisions = decodeArray(root, "userDecisions", issues, BackupPlanningParsers::parseDecision),
+                inboxItems = decodeArray(root, "inboxItems", issues, BackupPlanningParsers::parseInboxItem),
+                experiments = decodeArray(root, "experiments", issues, BackupPlanningParsers::parseExperiment),
+                sources = decodeArray(root, "sources", issues, BackupRecordParsers::parseSource),
+                growingSpaceHistory = decodeArray(root, "growingSpaceHistory", issues, BackupEntityParsers::parseGrowingSpaceHistory),
+                spatialObjectHistory = decodeArray(root, "spatialObjectHistory", issues, BackupEntityParsers::parseSpatialObjectHistory),
+                plantInstanceHistory = decodeArray(root, "plantInstanceHistory", issues, BackupEntityParsers::parsePlantInstanceHistory),
+                problemObservations = decodeArray(root, "problemObservations", issues, BackupRecordParsers::parseProblemObservation),
+                experimentLinks = decodeArray(root, "experimentLinks", issues, BackupPlanningParsers::parseExperimentLink),
+            )
+        return withCustomPlantArrays(base, root, issues)
+    }
+
+    private fun withCustomPlantArrays(
+        base: GardenBackupBundle,
+        root: JsonValue.JsonObject,
+        issues: MutableList<ValidationIssue>,
     ): GardenBackupBundle =
-        GardenBackupBundle(
-            isComplete = root.fields["complete"].asBooleanOrNull() ?: true,
-            exportedAt = root.fields["exportedAt"].asLongOrNull() ?: 0L,
-            includedSections = sections,
-            warningNote = root.fields["warningNote"].asStringOrNull(),
-            garden = garden,
-            preferences = decodeArray(root, "preferences", issues, BackupEntityParsers::parsePreference),
-            plantPreferences = decodeArray(root, "plantPreferences", issues, BackupEntityParsers::parsePlantPreference),
-            areas = decodeArray(root, "areas", issues, BackupEntityParsers::parseArea),
-            growingSpaces = decodeArray(root, "growingSpaces", issues, BackupEntityParsers::parseGrowingSpace),
-            spatialObjects = decodeArray(root, "spatialObjects", issues, BackupEntityParsers::parseSpatialObject),
-            plantInstances = decodeArray(root, "plantInstances", issues, BackupEntityParsers::parsePlantInstance),
-            soilRecords = decodeArray(root, "soilRecords", issues, BackupRecordParsers::parseSoilRecord),
-            measurements = decodeArray(root, "measurements", issues, BackupRecordParsers::parseMeasurement),
-            observations = decodeArray(root, "observations", issues, BackupRecordParsers::parseObservation),
-            activities = decodeArray(root, "activities", issues, BackupRecordParsers::parseActivity),
-            harvests = decodeArray(root, "harvests", issues, BackupRecordParsers::parseHarvest),
-            harvestLosses = decodeArray(root, "harvestLosses", issues, BackupRecordParsers::parseHarvestLoss),
-            problems = decodeArray(root, "problems", issues, BackupRecordParsers::parseProblem),
-            plans = decodeArray(root, "plans", issues, BackupPlanningParsers::parsePlan),
-            planTargets = decodeArray(root, "planTargets", issues, BackupPlanningParsers::parsePlanTarget),
-            recommendations = decodeArray(root, "recommendations", issues, BackupPlanningParsers::parseRecommendation),
-            recommendationFactors = decodeArray(root, "recommendationFactors", issues, BackupPlanningParsers::parseFactor),
-            recommendationEvidence = decodeArray(root, "recommendationEvidence", issues, BackupPlanningParsers::parseEvidence),
-            userDecisions = decodeArray(root, "userDecisions", issues, BackupPlanningParsers::parseDecision),
-            inboxItems = decodeArray(root, "inboxItems", issues, BackupPlanningParsers::parseInboxItem),
-            experiments = decodeArray(root, "experiments", issues, BackupPlanningParsers::parseExperiment),
-            sources = decodeArray(root, "sources", issues, BackupRecordParsers::parseSource),
-            growingSpaceHistory = decodeArray(root, "growingSpaceHistory", issues, BackupEntityParsers::parseGrowingSpaceHistory),
-            spatialObjectHistory = decodeArray(root, "spatialObjectHistory", issues, BackupEntityParsers::parseSpatialObjectHistory),
-            plantInstanceHistory = decodeArray(root, "plantInstanceHistory", issues, BackupEntityParsers::parsePlantInstanceHistory),
-            problemObservations = decodeArray(root, "problemObservations", issues, BackupRecordParsers::parseProblemObservation),
-            experimentLinks = decodeArray(root, "experimentLinks", issues, BackupPlanningParsers::parseExperimentLink),
+        base.copy(
             customPlants = decodeArray(root, "customPlants", issues) { o, p, iss -> PlantJsonDecoder.parsePlant(o, p, iss) },
             customPlantAliases = decodeArray(root, "customPlantAliases", issues) { o, p, iss -> PlantJsonDecoder.parseAlias(o, p, iss) },
             customCultivars = decodeArray(root, "customCultivars", issues) { o, p, iss -> PlantJsonDecoder.parseCultivar(o, p, iss) },
@@ -139,6 +150,22 @@ object GardenBackupParser {
                     PlantJsonDecoder.parseTemporalFact(o, p, iss)
                 },
             customPlantNotes = decodeArray(root, "customPlantNotes", issues) { o, p, iss -> PlantJsonDecoder.parseNote(o, p, iss) },
+            customRotationGroups =
+                decodeArray(root, "customRotationGroups", issues) { o, p, iss ->
+                    PlantJsonDecoder.parseRotationGroup(o, p, iss)
+                },
+            customPlantRelationships =
+                decodeArray(root, "customPlantRelationships", issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parseRelationship(o, p, iss)
+                },
+            customPlantProblemRelationships =
+                decodeArray(root, "customPlantProblemRelationships", issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parseProblemRelationship(o, p, iss)
+                },
+            customPlantSources =
+                decodeArray(root, "customPlantSources", issues) { o, p, iss ->
+                    PlantRelationsJsonCodec.parsePlantSource(o, p, iss)
+                },
         )
 
     private inline fun <T> decodeArray(
@@ -242,17 +269,27 @@ internal object BackupParseHelpers {
         issues: MutableList<ValidationIssue>,
     ): com.mytuin.gardenplanner.domain.model.garden.KnownDate? {
         if (raw == null || raw is JsonValue.JsonNull) return null
-        val obj = raw.asObjectOrNull() ?: return null
-        val dateStr = obj.fields["date"].asStringOrNull() ?: return null
-        return try {
-            val date = LocalDate.parse(dateStr)
-            val time = obj.fields["time"].asStringOrNull()?.let { LocalTime.parse(it) }
-            com.mytuin.gardenplanner.domain.model.garden
-                .KnownDate(date, time)
-        } catch (e: DateTimeParseException) {
-            issues += ValidationIssue(IssueSeverity.ERROR, path, "Invalid KnownDate: ${e.message}")
-            null
+        val obj = raw.asObjectOrNull()
+        val dateStr = obj?.fields?.get("date").asStringOrNull()
+        val timeRaw = obj?.fields?.get("time")
+        val hasInvalidTime = timeRaw != null && timeRaw !is JsonValue.JsonNull && timeRaw.asStringOrNull() == null
+        when {
+            obj == null -> issues += ValidationIssue(IssueSeverity.ERROR, path, "KnownDate must be a JSON object.")
+            dateStr.isNullOrBlank() ->
+                issues += ValidationIssue(IssueSeverity.ERROR, "$path.date", "KnownDate is missing required 'date' string.")
+            hasInvalidTime -> issues += ValidationIssue(IssueSeverity.ERROR, "$path.time", "KnownDate 'time' must be a string.")
+            else ->
+                return try {
+                    val date = LocalDate.parse(dateStr)
+                    val time = timeRaw.asStringOrNull()?.let { LocalTime.parse(it) }
+                    com.mytuin.gardenplanner.domain.model.garden
+                        .KnownDate(date, time)
+                } catch (e: DateTimeParseException) {
+                    issues += ValidationIssue(IssueSeverity.ERROR, path, "Invalid KnownDate: ${e.message}")
+                    null
+                }
         }
+        return null
     }
 
     fun parseGeometry(
@@ -261,32 +298,33 @@ internal object BackupParseHelpers {
         issues: MutableList<ValidationIssue>,
     ): com.mytuin.gardenplanner.domain.model.garden.Geometry? {
         if (raw == null || raw is JsonValue.JsonNull) return null
-        val obj = raw.asObjectOrNull() ?: return null
-        val type = obj.fields["type"].asStringOrNull() ?: return null
+        val obj = raw.asObjectOrNull()
+        if (obj == null) {
+            issues += ValidationIssue(IssueSeverity.ERROR, path, "Geometry must be a JSON object.")
+            return null
+        }
+        val type = obj.fields["type"].asStringOrNull()
+        if (type.isNullOrBlank()) {
+            issues += ValidationIssue(IssueSeverity.ERROR, "$path.type", "Geometry is missing 'type'.")
+            return null
+        }
         return try {
             when (type) {
                 "point" ->
-                    parseCoordinate(obj.fields["at"].asObjectOrNull())
-                        ?.let {
-                            com.mytuin.gardenplanner.domain.model.garden.Geometry
-                                .Point(it)
-                        }
+                    parseCoordinate(obj.fields["at"], "$path.at", issues)?.let {
+                        com.mytuin.gardenplanner.domain.model.garden.Geometry
+                            .Point(it)
+                    }
                 "line" ->
-                    com.mytuin.gardenplanner.domain.model.garden.Geometry.LineString(
-                        obj.fields["vertices"]
-                            .asArrayOrNull()
-                            ?.items
-                            .orEmpty()
-                            .mapNotNull { parseCoordinate(it.asObjectOrNull()) },
-                    )
+                    parseCoordinateList(obj.fields["vertices"], "$path.vertices", issues)?.let {
+                        com.mytuin.gardenplanner.domain.model.garden.Geometry
+                            .LineString(it)
+                    }
                 "polygon" ->
-                    com.mytuin.gardenplanner.domain.model.garden.Geometry.Polygon(
-                        obj.fields["ring"]
-                            .asArrayOrNull()
-                            ?.items
-                            .orEmpty()
-                            .mapNotNull { parseCoordinate(it.asObjectOrNull()) },
-                    )
+                    parseCoordinateList(obj.fields["ring"], "$path.ring", issues)?.let {
+                        com.mytuin.gardenplanner.domain.model.garden.Geometry
+                            .Polygon(it)
+                    }
                 else -> {
                     issues += ValidationIssue(IssueSeverity.ERROR, path, "Unknown geometry type '$type'.")
                     null
@@ -298,13 +336,52 @@ internal object BackupParseHelpers {
         }
     }
 
-    private fun parseCoordinate(obj: JsonValue.JsonObject?): com.mytuin.gardenplanner.domain.model.garden.Coordinate? {
-        val x = obj?.fields?.get("x").asDoubleOrNull()
-        val y = obj?.fields?.get("y").asDoubleOrNull()
+    private fun parseCoordinateList(
+        raw: JsonValue?,
+        path: String,
+        issues: MutableList<ValidationIssue>,
+    ): List<com.mytuin.gardenplanner.domain.model.garden.Coordinate>? {
+        val arr = raw.asArrayOrNull()
+        if (arr == null) {
+            issues += ValidationIssue(IssueSeverity.ERROR, path, "Geometry coordinates must be an array.")
+            return null
+        }
+        val coords = mutableListOf<com.mytuin.gardenplanner.domain.model.garden.Coordinate>()
+        var allValid = true
+        arr.items.forEachIndexed { index, item ->
+            val coord = parseCoordinate(item, "$path[$index]", issues)
+            if (coord == null) {
+                allValid = false
+            } else {
+                coords += coord
+            }
+        }
+        return coords.takeIf { allValid }
+    }
+
+    private fun parseCoordinate(
+        raw: JsonValue?,
+        path: String,
+        issues: MutableList<ValidationIssue>,
+    ): com.mytuin.gardenplanner.domain.model.garden.Coordinate? {
+        val obj = raw.asObjectOrNull()
+        val x =
+            obj
+                ?.fields
+                ?.get("x")
+                .asDoubleOrNull()
+                ?.takeIf { it.isFinite() }
+        val y =
+            obj
+                ?.fields
+                ?.get("y")
+                .asDoubleOrNull()
+                ?.takeIf { it.isFinite() }
         return if (x != null && y != null) {
             com.mytuin.gardenplanner.domain.model.garden
                 .Coordinate(x, y)
         } else {
+            issues += ValidationIssue(IssueSeverity.ERROR, path, "Coordinate must be an object with finite numeric x and y.")
             null
         }
     }

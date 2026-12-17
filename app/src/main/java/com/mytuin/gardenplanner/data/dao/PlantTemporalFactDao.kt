@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.mytuin.gardenplanner.data.entities.PlantTemporalFactEntity
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import kotlinx.coroutines.flow.Flow
@@ -27,4 +28,16 @@ interface PlantTemporalFactDao {
 
     @Query("SELECT * FROM plant_temporal_fact")
     fun observeAll(): Flow<List<PlantTemporalFactEntity>>
+
+    @Query("DELETE FROM plant_temporal_fact WHERE plant_id = :plantId")
+    suspend fun deleteForPlant(plantId: String)
+
+    @Transaction
+    suspend fun replaceForPlant(
+        plantId: String,
+        facts: List<PlantTemporalFactEntity>,
+    ) {
+        deleteForPlant(plantId)
+        facts.forEach { upsert(it) }
+    }
 }

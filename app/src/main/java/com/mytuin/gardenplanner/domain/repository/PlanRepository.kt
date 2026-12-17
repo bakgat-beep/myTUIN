@@ -48,6 +48,8 @@ interface PlanRepository {
 
     fun observeTargetsForPlan(planId: String): Flow<List<PlanTarget>>
 
+    fun observeTargetsInGarden(gardenId: String): Flow<List<PlanTarget>>
+
     suspend fun addTarget(
         planId: String,
         targetType: PlanTargetType,

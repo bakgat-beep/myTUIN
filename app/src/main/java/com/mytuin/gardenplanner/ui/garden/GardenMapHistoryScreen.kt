@@ -318,28 +318,41 @@ private fun HistoricalPlantingsList(plantings: List<HistoricalPlantingEntry>) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     entries.forEach { entry ->
-                        val lifecycleLabel =
-                            entry.lifecycle?.let { lifecycle ->
-                                val base = stringResource(plantInstanceLifecycleLabelRes(lifecycle))
-                                if (entry.lifecycleIsCurrent) {
-                                    stringResource(R.string.garden_history_lifecycle_current_format, base)
-                                } else {
-                                    base
-                                }
-                            }
-                        val details =
-                            listOfNotNull(
-                                entry.cultivarName,
-                                lifecycleLabel,
-                                entry.dateSummary,
-                            ).joinToString(" · ")
-                        Text(
-                            text = if (details.isNotEmpty()) "${entry.plantName} — $details" else entry.plantName,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        HistoricalPlantingRow(entry = entry)
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HistoricalPlantingRow(entry: HistoricalPlantingEntry) {
+    val lifecycleLabel =
+        entry.lifecycle?.let { lifecycle ->
+            val base = stringResource(plantInstanceLifecycleLabelRes(lifecycle))
+            if (entry.lifecycleIsCurrent) {
+                stringResource(R.string.garden_history_lifecycle_current_format, base)
+            } else {
+                base
+            }
+        }
+    val cultivarLabel =
+        entry.cultivarName?.let { cultivar ->
+            if (entry.cultivarIsCurrent) {
+                stringResource(R.string.garden_history_lifecycle_current_format, cultivar)
+            } else {
+                cultivar
+            }
+        }
+    val details =
+        listOfNotNull(
+            cultivarLabel,
+            lifecycleLabel,
+            entry.dateSummary,
+        ).joinToString(" · ")
+    Text(
+        text = if (details.isNotEmpty()) "${entry.plantName} — $details" else entry.plantName,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }

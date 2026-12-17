@@ -340,8 +340,8 @@ internal object RecommendationSynthesis {
             allPoorMitigated -> RecommendationStatus.CONDITIONAL
             poorFactors.isNotEmpty() -> RecommendationStatus.NOT_RECOMMENDED
             positiveCount == 0 && unknownCount >= INSUFFICIENT_UNKNOWN_THRESHOLD -> RecommendationStatus.INSUFFICIENT_INFORMATION
-            conditions.isNotEmpty() -> RecommendationStatus.CONDITIONAL
             marginalCount >= 2 -> RecommendationStatus.MARGINAL
+            conditions.isNotEmpty() -> RecommendationStatus.CONDITIONAL
             marginalCount == 1 -> RecommendationStatus.POSSIBLE
             else -> RecommendationStatus.RECOMMENDED
         }

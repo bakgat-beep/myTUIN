@@ -1324,12 +1324,17 @@ private fun NavGraphBuilder.plantEditorRoute(navController: NavHostController) {
                     defaultValue = null
                 },
             ),
-    ) {
+    ) { backStackEntry ->
+        val initialPlantId = backStackEntry.arguments?.getString(Routes.PLANT_EDITOR_ARG_PLANT_ID)
         PlantEditorScreen(
             onNavigateBack = { navController.popBackStack() },
             onPlantSaved = { savedPlant ->
-                navController.navigate(Routes.plantDetail(savedPlant.id)) {
-                    popUpTo(Routes.PLANT_EDITOR_PATTERN) { inclusive = true }
+                if (savedPlant.id == initialPlantId) {
+                    navController.popBackStack()
+                } else {
+                    navController.navigate(Routes.plantDetail(savedPlant.id)) {
+                        popUpTo(Routes.PLANT_EDITOR_PATTERN) { inclusive = true }
+                    }
                 }
             },
             onPlantDeleted = {
@@ -1355,6 +1360,7 @@ private fun NavGraphBuilder.plantInstanceDetailRoute(navController: NavHostContr
         PlantInstanceDetailScreen(
             onNavigateBack = { navController.popBackStack() },
             onProblemClick = { problemId -> navController.navigate(Routes.problemDetail(problemId)) },
+            onPlantClick = { plantId -> navController.navigate(Routes.plantDetail(plantId)) },
         )
     }
 }

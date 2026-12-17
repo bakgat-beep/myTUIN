@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
@@ -54,6 +55,8 @@ data class PlantSourceUi(
 data class SeasonalWindowUi(
     val factKind: PlantTemporalFactKind,
     val monthRangeLabel: String,
+    val startMonth: Int = 0,
+    val endMonth: Int = 0,
 )
 
 data class SeasonalGuidanceUi(
@@ -65,6 +68,10 @@ data class SeasonalGuidanceUi(
     val currentSeason: Season = Season.UNKNOWN,
     val activeWindows: List<SeasonalWindowUi> = emptyList(),
     val upcomingWindows: List<SeasonalWindowUi> = emptyList(),
+    val adaptationSourceHemisphere: Hemisphere? = null,
+    val adaptationTargetHemisphere: Hemisphere? = null,
+    val adaptedWindowStartMonth: Int = 0,
+    val adaptedWindowEndMonth: Int = 0,
 )
 
 data class SpaceSuitabilityUi(

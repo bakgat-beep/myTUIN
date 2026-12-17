@@ -7,9 +7,11 @@ import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
+import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
@@ -18,12 +20,15 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
+import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemPriority
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import java.time.Instant
 import java.time.LocalDate
@@ -66,6 +71,9 @@ class MapThematicOverlayEvaluatorTest {
         problems: List<Problem> = emptyList(),
         experiments: List<Experiment> = emptyList(),
         experimentLinks: List<ExperimentLink> = emptyList(),
+        planTargets: List<PlanTarget> = emptyList(),
+        recommendations: List<Recommendation> = emptyList(),
+        suitabilityBySpaceId: Map<String, RecommendationStatus> = emptyMap(),
     ) = MapOverlayContext(
         hemisphere = Hemisphere.SOUTHERN,
         nowMillis = nowMillis,
@@ -79,6 +87,9 @@ class MapThematicOverlayEvaluatorTest {
         experiments = experiments,
         experimentLinks = experimentLinks,
         zoneId = ZoneOffset.UTC,
+        planTargets = planTargets,
+        recommendations = recommendations,
+        suitabilityBySpaceId = suitabilityBySpaceId,
     )
 
     private fun phMeasurement(
@@ -359,5 +370,101 @@ class MapThematicOverlayEvaluatorTest {
         assertNull(batch["gs_1"]?.badge)
         assertEquals(MapShapeStyle.overlayGoodStyle, batch["gs_2"]?.style)
         assertEquals("1 exp", batch["gs_2"]?.badge)
+    }
+
+    @Test
+    fun `experiments overlay resolves PLAN and RECOMMENDATION links to growing spaces`() {
+        val bed1 = space("gs_1").copy(areaId = "area_1")
+        val bed2 = space("gs_2")
+        val bed3 = space("gs_3")
+        val plantInBed3 = instance("pi_3", "p_tom", PlantInstanceLifecycle.PLANTED, updatedAt = 1L, spaceId = "gs_3")
+        val ctx =
+            baseContext(
+                activeInstances = listOf(plantInBed3),
+                experiments =
+                    listOf(
+                        experiment("exp_plan_area", ExperimentStatus.ACTIVE),
+                        experiment("exp_plan_inst", ExperimentStatus.COMPLETED),
+                        experiment("exp_rec_ctx", ExperimentStatus.ACTIVE),
+                        experiment("exp_rec_direct", ExperimentStatus.ACTIVE),
+                    ),
+                experimentLinks =
+                    listOf(
+                        ExperimentLink("exp_plan_area", ExperimentLinkType.PLAN, "plan_1", null),
+                        ExperimentLink("exp_plan_inst", ExperimentLinkType.PLAN, "plan_2", null),
+                        ExperimentLink("exp_rec_ctx", ExperimentLinkType.RECOMMENDATION, "rec_1", null),
+                        ExperimentLink("exp_rec_direct", ExperimentLinkType.RECOMMENDATION, "rec_2", null),
+                    ),
+                planTargets =
+                    listOf(
+                        PlanTarget("plan_1", PlanTargetType.AREA, "area_1", null, null),
+                        PlanTarget("plan_2", PlanTargetType.PLANT_INSTANCE, "pi_3", null, null),
+                    ),
+                recommendations =
+                    listOf(
+                        Recommendation(
+                            id = "rec_1",
+                            gardenId = "g_1",
+                            createdAt = nowMillis,
+                            subjectType = RecommendationSubjectType.PLANT,
+                            subjectId = "p_tom",
+                            recommendationType = ActivityType.PLANTING,
+                            status = RecommendationStatus.RECOMMENDED,
+                            confidence = Confidence.HIGH,
+                            overallResult = "Good",
+                            expiresAt = null,
+                            context = "growing_space:gs_2",
+                            notes = null,
+                        ),
+                        Recommendation(
+                            id = "rec_2",
+                            gardenId = "g_1",
+                            createdAt = nowMillis,
+                            subjectType = RecommendationSubjectType.GROWING_SPACE,
+                            subjectId = "gs_1",
+                            recommendationType = ActivityType.SOIL_WORK,
+                            status = RecommendationStatus.POSSIBLE,
+                            confidence = Confidence.MODERATE,
+                            overallResult = "Ok",
+                            expiresAt = null,
+                            context = null,
+                            notes = null,
+                        ),
+                    ),
+            )
+
+        val visuals = MapThematicOverlayEvaluator.evaluateSpaces(MapThematicOverlay.EXPERIMENTS, listOf(bed1, bed2, bed3), ctx, estimator)
+        assertEquals("2 exp", visuals["gs_1"]?.badge)
+        assertEquals("1 exp", visuals["gs_2"]?.badge)
+        assertEquals(MapShapeStyle.overlayModerateStyle, visuals["gs_3"]?.style)
+        assertEquals("1 exp", visuals["gs_3"]?.badge)
+    }
+
+    @Test
+    fun `suitability overlay distinguishes recommended vs possible and insufficient vs expired vs null`() {
+        val spaces = listOf(space("s_rec"), space("s_pos"), space("s_ins"), space("s_exp"), space("s_null"))
+        val ctx =
+            baseContext(
+                suitabilityBySpaceId =
+                    mapOf(
+                        "s_rec" to RecommendationStatus.RECOMMENDED,
+                        "s_pos" to RecommendationStatus.POSSIBLE,
+                        "s_ins" to RecommendationStatus.INSUFFICIENT_INFORMATION,
+                        "s_exp" to RecommendationStatus.EXPIRED,
+                    ),
+            )
+
+        val visuals = MapThematicOverlayEvaluator.evaluateSpaces(MapThematicOverlay.SUITABILITY, spaces, ctx, estimator)
+        assertEquals(MapShapeStyle.overlayGoodStyle, visuals["s_rec"]?.style)
+        assertEquals("Best", visuals["s_rec"]?.badge)
+        assertEquals(MapShapeStyle.overlayPossibleStyle, visuals["s_pos"]?.style)
+        assertEquals("Good", visuals["s_pos"]?.badge)
+        assertEquals(MapShapeStyle.overlayUnknownStyle, visuals["s_ins"]?.style)
+        assertEquals("Low data", visuals["s_ins"]?.badge)
+        assertEquals(MapShapeStyle.overlayExpiredStyle, visuals["s_exp"]?.style)
+        assertEquals("Expired", visuals["s_exp"]?.badge)
+        assertEquals(MapShapeStyle.overlayUnknownStyle, visuals["s_null"]?.style)
+        assertNull(visuals["s_null"]?.badge)
+        assertEquals(7, MapThematicOverlayEvaluator.legendFor(MapThematicOverlay.SUITABILITY).size)
     }
 }

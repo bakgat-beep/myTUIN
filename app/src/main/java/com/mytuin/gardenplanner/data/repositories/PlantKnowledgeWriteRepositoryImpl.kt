@@ -74,8 +74,7 @@ class PlantKnowledgeWriteRepositoryImpl
             plantId: String,
             aliases: List<PlantAlias>,
         ) {
-            plantAliasDao.deleteForPlant(plantId)
-            aliases.forEach { plantAliasDao.upsert(it.toEntity()) }
+            plantAliasDao.replaceForPlant(plantId, aliases.map { it.toEntity() })
         }
 
         override suspend fun upsertCultivar(cultivar: Cultivar) {
@@ -91,8 +90,14 @@ class PlantKnowledgeWriteRepositoryImpl
             kind: PlantMultiValueKind,
             values: List<PlantMultiValue>,
         ) {
-            plantMultiValueDao.deleteForPlantByKind(plantId, kind)
-            values.forEach { plantMultiValueDao.upsert(it.toEntity()) }
+            plantMultiValueDao.replaceForPlantByKind(plantId, kind, values.map { it.toEntity() })
+        }
+
+        override suspend fun replaceMultiValuesForPlant(
+            plantId: String,
+            values: List<PlantMultiValue>,
+        ) {
+            plantMultiValueDao.replaceForPlant(plantId, values.map { it.toEntity() })
         }
 
         override suspend fun upsertMultiValue(value: PlantMultiValue) {
@@ -101,6 +106,13 @@ class PlantKnowledgeWriteRepositoryImpl
 
         override suspend fun upsertNumericFact(fact: PlantNumericFact) {
             plantNumericFactDao.upsert(fact.toEntity())
+        }
+
+        override suspend fun replaceNumericFactsForPlant(
+            plantId: String,
+            facts: List<PlantNumericFact>,
+        ) {
+            plantNumericFactDao.replaceForPlant(plantId, facts.map { it.toEntity() })
         }
 
         override suspend fun deleteNumericFact(
@@ -114,6 +126,13 @@ class PlantKnowledgeWriteRepositoryImpl
             plantTemporalFactDao.upsert(fact.toEntity())
         }
 
+        override suspend fun replaceTemporalFactsForPlant(
+            plantId: String,
+            facts: List<PlantTemporalFact>,
+        ) {
+            plantTemporalFactDao.replaceForPlant(plantId, facts.map { it.toEntity() })
+        }
+
         override suspend fun deleteTemporalFact(
             plantId: String,
             kind: PlantTemporalFactKind,
@@ -123,6 +142,13 @@ class PlantKnowledgeWriteRepositoryImpl
 
         override suspend fun upsertNote(note: PlantNote) {
             plantNoteDao.upsert(note.toEntity())
+        }
+
+        override suspend fun replaceNotesForPlant(
+            plantId: String,
+            notes: List<PlantNote>,
+        ) {
+            plantNoteDao.replaceForPlant(plantId, notes.map { it.toEntity() })
         }
 
         override suspend fun deleteNote(
@@ -140,8 +166,7 @@ class PlantKnowledgeWriteRepositoryImpl
             plantId: String,
             relationships: List<PlantRelationship>,
         ) {
-            plantRelationshipDao.deleteForPlant(plantId)
-            relationships.forEach { plantRelationshipDao.upsert(it.toEntity()) }
+            plantRelationshipDao.replaceForPlant(plantId, relationships.map { it.toEntity() })
         }
 
         override suspend fun upsertProblemRelationship(relationship: PlantProblemRelationship) {
@@ -152,8 +177,7 @@ class PlantKnowledgeWriteRepositoryImpl
             plantId: String,
             relationships: List<PlantProblemRelationship>,
         ) {
-            plantProblemRelationshipDao.deleteForPlant(plantId)
-            relationships.forEach { plantProblemRelationshipDao.upsert(it.toEntity()) }
+            plantProblemRelationshipDao.replaceForPlant(plantId, relationships.map { it.toEntity() })
         }
 
         override suspend fun upsertPlantSource(source: PlantSource) {
@@ -164,7 +188,6 @@ class PlantKnowledgeWriteRepositoryImpl
             plantId: String,
             sources: List<PlantSource>,
         ) {
-            plantSourceDao.deleteForPlant(plantId)
-            sources.forEach { plantSourceDao.upsert(it.toEntity()) }
+            plantSourceDao.replaceForPlant(plantId, sources.map { it.toEntity() })
         }
     }

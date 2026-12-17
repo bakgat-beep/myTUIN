@@ -724,7 +724,9 @@ class RecommendationStabilisationTest {
             val evaluator =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
-                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = writeRepo,

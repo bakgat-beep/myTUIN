@@ -22,4 +22,8 @@ interface RotationGroupRepository {
     fun observeGroup(id: String): Flow<RotationGroup?>
 
     suspend fun getGroup(id: String): RotationGroup?
+
+    suspend fun getAllGroups(): List<RotationGroup>
+
+    suspend fun upsertGroup(group: RotationGroup)
 }

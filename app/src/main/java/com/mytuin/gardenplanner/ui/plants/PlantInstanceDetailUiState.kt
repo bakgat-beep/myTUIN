@@ -60,7 +60,9 @@ data class PlantInstanceDetailUiState(
     val defaultDate: LocalDate = LocalDate.EPOCH,
     val isSavingDetails: Boolean = false,
     val detailError: String? = null,
+    val detailErrorRes: Int? = null,
     val actionError: String? = null,
+    val actionErrorRes: Int? = null,
     val isArchived: Boolean = false,
     val loadError: Boolean = false,
 )

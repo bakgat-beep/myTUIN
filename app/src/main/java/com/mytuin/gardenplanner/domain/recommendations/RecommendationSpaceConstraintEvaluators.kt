@@ -622,7 +622,12 @@ internal object RecommendationSpaceConstraintEvaluators {
             result = if (isTooFar) RecommendationFactorResult.MARGINAL else RecommendationFactorResult.GOOD,
             confidence = if (sameSpace || distanceM != null) Confidence.MODERATE else Confidence.LOW,
             weight = WEIGHT_LOW,
-            reasonType = RecommendationReasonType.RELATIONSHIP_SUPPORT,
+            reasonType =
+                if (isTooFar) {
+                    RecommendationReasonType.ENVIRONMENTAL_CONSTRAINT
+                } else {
+                    RecommendationReasonType.RELATIONSHIP_SUPPORT
+                },
             shortSummary = shortSummary,
             detailExplanation = if (bloomNote != null) "$locationText $bloomNote" else locationText,
             evidenceRefs =
@@ -715,8 +720,9 @@ internal object RecommendationSpaceConstraintEvaluators {
     ): Double? {
         if (value == null) return null
         return when (unit) {
+            QuantityUnit.LITRE -> value
             QuantityUnit.MILLILITRE -> value / LITRES_PER_CUBIC_METRE
-            else -> value
+            else -> null
         }
     }
 }

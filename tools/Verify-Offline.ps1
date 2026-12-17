@@ -77,20 +77,27 @@ function Invoke-Adb {
 
 Write-Host 'myTUIN - offline verification' -ForegroundColor White
 
-if (-not (Get-Command $AdbPath -ErrorAction SilentlyContinue)) {
-    Write-Host "ERROR: adb not found at '$AdbPath'." -ForegroundColor Red
-    exit 2
-}
+$serial = $null
+$prior = $null
 
-$devicesRaw = Invoke-Adb @('devices')
-$devices = $devicesRaw | Select-String -Pattern '^\S+\s+device$'
-if (-not $devices) {
-    Write-Host 'ERROR: no adb device detected. Attach an emulator or device.' -ForegroundColor Red
-    exit 2
-}
+if (-not $SkipBehavioural) {
+    if (-not (Get-Command $AdbPath -ErrorAction SilentlyContinue)) {
+        Write-Host "ERROR: adb not found at '$AdbPath'." -ForegroundColor Red
+        exit 2
+    }
 
-$serial = ($devices | Select-Object -First 1).ToString().Split("`t")[0].Trim()
-Write-Host "Device: $serial"
+    $devicesRaw = Invoke-Adb @('devices')
+    $devices = $devicesRaw | Select-String -Pattern '^\S+\s+device$'
+    if (-not $devices) {
+        Write-Host 'ERROR: no adb device detected. Attach an emulator or device.' -ForegroundColor Red
+        exit 2
+    }
+
+    $serial = ($devices | Select-Object -First 1).ToString().Split("`t")[0].Trim()
+    Write-Host "Device: $serial"
+} else {
+    Write-Host 'Headless mode (-SkipBehavioural): skipping adb device preflight.'
+}
 
 # --- Capture prior network state ---------------------------------------
 
@@ -137,8 +144,10 @@ function Restore-NetworkState {
     Write-Host '  confirmed'
 }
 
-$prior = Get-NetworkState -Serial $serial
-Write-Host "Prior network state: airplane_mode=$($prior.Airplane) wifi=$($prior.Wifi) data=$($prior.Data)"
+if (-not $SkipBehavioural) {
+    $prior = Get-NetworkState -Serial $serial
+    Write-Host "Prior network state: airplane_mode=$($prior.Airplane) wifi=$($prior.Wifi) data=$($prior.Data)"
+}
 
 # --- Phase 1: structural ------------------------------------------------
 

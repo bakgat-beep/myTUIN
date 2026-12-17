@@ -131,10 +131,10 @@ internal object SpatialAdjacencyCalculator {
     ): Boolean {
         val isNorth =
             dy >= MIN_SHADE_BEARING_OFFSET_M ||
-                neighborVerts.maxOf { it.y } >= targetVerts.maxOf { it.y } + MIN_SHADE_BEARING_OFFSET_M
+                (dy >= 0.0 && neighborVerts.maxOf { it.y } >= targetVerts.maxOf { it.y } + MIN_SHADE_BEARING_OFFSET_M)
         val isSouth =
             dy <= -MIN_SHADE_BEARING_OFFSET_M ||
-                neighborVerts.minOf { it.y } <= targetVerts.minOf { it.y } - MIN_SHADE_BEARING_OFFSET_M
+                (dy <= 0.0 && neighborVerts.minOf { it.y } <= targetVerts.minOf { it.y } - MIN_SHADE_BEARING_OFFSET_M)
         return when (hemisphere) {
             Hemisphere.SOUTHERN -> isNorth
             Hemisphere.NORTHERN -> isSouth

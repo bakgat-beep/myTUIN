@@ -270,7 +270,7 @@ internal object RecommendationAdjacencyEvaluator {
                     val diffCm = tallest.second.first - candHeightCm
                     val distM = tallest.second.second
                     val reach = SpatialAdjacencyCalculator.shadeReachMetres(diffCm, condition.currentSeason, context.garden.latitude)
-                    if (distM > maxOf(reach, ADJACENCY_RADIUS_METRES)) return@mapNotNull null
+                    if (distM > reach) return@mapNotNull null
                     val ratio = diffCm / maxOf(MIN_SHADE_DISTANCE_M, distM)
                     ratio to
                         ShadingMatch(
@@ -311,7 +311,7 @@ internal object RecommendationAdjacencyEvaluator {
                 if (diffCm < SHADE_HEIGHT_DIFF_CM) return@mapNotNull null
                 val distM = computeSameBedDistanceM(targetGeom, instGeom)
                 val reach = SpatialAdjacencyCalculator.shadeReachMetres(diffCm, condition.currentSeason, context.garden.latitude)
-                if (distM > maxOf(reach, ADJACENCY_RADIUS_METRES)) return@mapNotNull null
+                if (distM > reach) return@mapNotNull null
                 val ratio = diffCm / maxOf(MIN_SHADE_DISTANCE_M, distM)
                 val name = context.allPlantsById[inst.plantId]?.canonicalName ?: "tall crop"
                 ratio to ShadingMatch(context.space.name, distM, inst, "$name (~${h.toInt()}cm)", ratio)

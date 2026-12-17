@@ -95,6 +95,12 @@ class FakePlanRepository : PlanRepository {
 
     override fun observeTargetsForPlan(planId: String): Flow<List<PlanTarget>> = targets.map { rows -> rows.filter { it.planId == planId } }
 
+    override fun observeTargetsInGarden(gardenId: String): Flow<List<PlanTarget>> =
+        kotlinx.coroutines.flow.combine(store, targets) { plans, rows ->
+            val gardenPlanIds = plans.filter { it.gardenId == gardenId }.mapTo(mutableSetOf()) { it.id }
+            rows.filter { it.planId in gardenPlanIds }
+        }
+
     override suspend fun addTarget(
         planId: String,
         targetType: PlanTargetType,

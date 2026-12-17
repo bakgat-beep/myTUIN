@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,16 +9,22 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,10 +73,12 @@ import com.mytuin.gardenplanner.domain.garden.BedCapacitySummary
 import com.mytuin.gardenplanner.domain.garden.CropFitEstimate
 import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.garden.PlantSpacingSpec
+import com.mytuin.gardenplanner.domain.garden.SpacingResolutionSource
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
 import com.mytuin.gardenplanner.ui.components.CapacityProgressBar
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -118,6 +129,7 @@ fun CreatePlantInstanceScreen(
                 uiState = uiState,
                 callbacks =
                     CreatePlantFormCallbacks(
+                        onGardenSelected = viewModel::onGardenSelected,
                         onPlantSelected = viewModel::onPlantSelected,
                         onCultivarSelected = viewModel::onCultivarSelected,
                         onGrowingSpaceSelected = viewModel::onGrowingSpaceSelected,
@@ -139,6 +151,7 @@ fun CreatePlantInstanceScreen(
 }
 
 private data class CreatePlantFormCallbacks(
+    val onGardenSelected: (String) -> Unit,
     val onPlantSelected: (String) -> Unit,
     val onCultivarSelected: (String?) -> Unit,
     val onGrowingSpaceSelected: (String?) -> Unit,
@@ -170,6 +183,9 @@ private fun CreatePlantInstanceContent(
                 .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
+        if (uiState.gardens.size > 1) {
+            GardenDropdownField(uiState = uiState, onGardenSelected = callbacks.onGardenSelected)
+        }
         PlantDropdownField(uiState = uiState, onPlantSelected = callbacks.onPlantSelected)
         if (uiState.cultivars.isNotEmpty()) {
             CultivarDropdownField(uiState = uiState, onCultivarSelected = callbacks.onCultivarSelected)
@@ -246,7 +262,8 @@ private fun PlantNotesAndSaveSection(
         modifier = Modifier.fillMaxWidth().testTag("create_plant_notes_field"),
         minLines = 2,
     )
-    uiState.errorMessage?.let { msg ->
+    val resolvedError = uiState.errorMessage ?: uiState.errorRes?.let { stringResource(it) }
+    resolvedError?.let { msg ->
         Text(text = msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
     Button(
@@ -260,40 +277,159 @@ private fun PlantNotesAndSaveSection(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlantDropdownField(
+private fun GardenDropdownField(
     uiState: CreatePlantInstanceUiState,
-    onPlantSelected: (String) -> Unit,
+    onGardenSelected: (String) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedPlant = uiState.plants.firstOrNull { it.id == uiState.selectedPlantId }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val selectedGarden = uiState.gardens.firstOrNull { it.id == uiState.selectedGardenId }
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         modifier = Modifier.fillMaxWidth(),
     ) {
         OutlinedTextField(
+            value = selectedGarden?.name.orEmpty(),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(stringResource(R.string.create_plant_garden_label)) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().testTag("create_plant_garden_field"),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            uiState.gardens.forEach { garden ->
+                DropdownMenuItem(
+                    text = { Text(garden.name) },
+                    onClick = {
+                        onGardenSelected(garden.id)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlantDropdownField(
+    uiState: CreatePlantInstanceUiState,
+    onPlantSelected: (String) -> Unit,
+) {
+    var showPicker by rememberSaveable { mutableStateOf(false) }
+    val selectedPlant = uiState.plants.firstOrNull { it.id == uiState.selectedPlantId }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
             value = selectedPlant?.canonicalName ?: stringResource(R.string.create_plant_select_plant_prompt),
             onValueChange = {},
             readOnly = true,
             label = { Text(stringResource(R.string.create_plant_select_plant)) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().testTag("create_plant_select_field"),
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth().testTag("create_plant_select_field"),
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            uiState.plants.forEach { plant ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(plant.canonicalName, style = MaterialTheme.typography.bodyLarge)
-                            plant.scientificName?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+        Box(
+            modifier =
+                Modifier
+                    .matchParentSize()
+                    .clickable { showPicker = true }
+                    .testTag("create_plant_select_trigger"),
+        )
+    }
+
+    if (showPicker) {
+        CreatePlantSearchablePickerDialog(
+            plants = uiState.plants,
+            selectedPlantId = uiState.selectedPlantId,
+            onDismiss = { showPicker = false },
+            onSelectPlant = { plant ->
+                onPlantSelected(plant.id)
+                showPicker = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun CreatePlantSearchablePickerDialog(
+    plants: List<com.mytuin.gardenplanner.domain.model.plant.Plant>,
+    selectedPlantId: String?,
+    onDismiss: () -> Unit,
+    onSelectPlant: (com.mytuin.gardenplanner.domain.model.plant.Plant) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val filtered =
+        remember(query, plants) {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                plants
+            } else {
+                plants.filter { plant ->
+                    plant.canonicalName.contains(trimmed, ignoreCase = true) ||
+                        plant.scientificName?.contains(trimmed, ignoreCase = true) == true
+                }
+            }
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.plant_picker_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text(stringResource(R.string.plant_picker_search_hint)) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("create_plant_picker_search_input"),
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.plant_picker_empty_results),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                        items(filtered, key = { it.id }) { plant ->
+                            CreatePlantPickerRow(
+                                plant = plant,
+                                selected = plant.id == selectedPlantId,
+                                onSelect = { onSelectPlant(plant) },
+                            )
                         }
-                    },
-                    onClick = {
-                        onPlantSelected(plant.id)
-                        expanded = false
-                    },
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun CreatePlantPickerRow(
+    plant: com.mytuin.gardenplanner.domain.model.plant.Plant,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget.minimum)
+                .clickable(onClick = onSelect)
+                .testTag("create_plant_picker_option_${plant.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = plant.canonicalName, style = MaterialTheme.typography.bodyLarge)
+            plant.scientificName?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -306,7 +442,7 @@ private fun CultivarDropdownField(
     uiState: CreatePlantInstanceUiState,
     onCultivarSelected: (String?) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val selectedCultivar = uiState.cultivars.firstOrNull { it.id == uiState.selectedCultivarId }
     ExposedDropdownMenuBox(
         expanded = expanded,
@@ -348,7 +484,7 @@ private fun GrowingSpaceDropdownField(
     uiState: CreatePlantInstanceUiState,
     onGrowingSpaceSelected: (String?) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val selectedSpace = uiState.growingSpaces.firstOrNull { it.id == uiState.selectedGrowingSpaceId }
     ExposedDropdownMenuBox(
         expanded = expanded,
@@ -391,7 +527,7 @@ private fun PlantTimingSection(
     onIsPlantedChanged: (Boolean) -> Unit,
     onDateChanged: (LocalDate) -> Unit,
 ) {
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     Text(
         text = stringResource(R.string.create_plant_timing_label),
@@ -525,8 +661,13 @@ private fun SpacingAndFitGuideCard(
             }
 
             val spacingFormatted = UnitConverter.formatSpacingCm(spec.spacingCm, unitSystem)
+            val isGenericFallback = spec.resolutionSource == SpacingResolutionSource.DEFAULT_FALLBACK
             val estSuffix =
-                if (spec.isEstimatedFallback) " (${stringResource(R.string.bed_capacity_estimated_spacing_short)})" else ""
+                when {
+                    isGenericFallback -> " (${stringResource(R.string.bed_capacity_source_default_fallback)})"
+                    spec.isEstimatedFallback -> " (${stringResource(R.string.bed_capacity_estimated_spacing_short)})"
+                    else -> ""
+                }
             val rowSuffix =
                 spec.rowSpacingCm
                     ?.let { rowCm ->
@@ -536,7 +677,15 @@ private fun SpacingAndFitGuideCard(
                 text = "${stringResource(R.string.create_plant_spacing_value_format, spacingFormatted)}$estSuffix$rowSuffix",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
+                color = if (isGenericFallback) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
+            if (isGenericFallback) {
+                Text(
+                    text = stringResource(R.string.bed_capacity_generic_fallback_warning),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
 
             if (capacity != null && fitEstimate != null) {
                 SpacingFitBedMetrics(

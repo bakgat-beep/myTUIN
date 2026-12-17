@@ -8,6 +8,7 @@ import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.Problem
@@ -19,6 +20,7 @@ import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.recommendations.RecommendationPlanningEvaluators
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileInference
@@ -31,11 +33,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationSubjectType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import java.time.Instant
@@ -79,6 +83,8 @@ data class MapOverlayContext(
     val fallbackSpacingCmByPlantId: Map<String, Double> = emptyMap(),
     val plantHistoryBySpaceId: Map<String, List<PlantInstanceHistory>> = emptyMap(),
     val rotationGroupsById: Map<String, RotationGroup> = emptyMap(),
+    val planTargets: List<PlanTarget> = emptyList(),
+    val recommendations: List<Recommendation> = emptyList(),
     val suitabilityBySpaceId: Map<String, RecommendationStatus> = emptyMap(),
 )
 
@@ -617,6 +623,8 @@ object MapThematicOverlayEvaluator {
         val activityById = context.activities.associateBy { it.id }
         val observationById = context.observations.associateBy { it.id }
         val measurementById = context.measurements.associateBy { it.id }
+        val planTargetsByPlanId = context.planTargets.groupBy { it.planId }
+        val recommendationById = context.recommendations.associateBy { it.id }
         val result = mutableMapOf<String, MutableSet<String>>()
         context.experimentLinks.forEach { link ->
             val targetSpaceIds: List<String> =
@@ -633,15 +641,59 @@ object MapThematicOverlayEvaluator {
                         val meas = measurementById[link.linkedId]
                         resolveScopedSpaceIds(meas?.growingSpaceId, meas?.plantInstanceId, meas?.areaId, instanceSpaceById, spacesByArea)
                     }
-                    ExperimentLinkType.PLAN,
-                    ExperimentLinkType.RECOMMENDATION,
-                    -> emptyList()
+                    ExperimentLinkType.PLAN ->
+                        resolvePlanTargetSpaceIds(planTargetsByPlanId[link.linkedId].orEmpty(), instanceSpaceById, spacesByArea)
+                    ExperimentLinkType.RECOMMENDATION ->
+                        resolveRecommendationSpaceIds(recommendationById[link.linkedId], instanceSpaceById, spacesByArea)
                 }
             targetSpaceIds.forEach { spaceId ->
                 result.getOrPut(spaceId) { mutableSetOf() }.add(link.experimentId)
             }
         }
         return result
+    }
+
+    private fun resolvePlanTargetSpaceIds(
+        targets: List<PlanTarget>,
+        instanceSpaceById: Map<String, String>,
+        spacesByArea: Map<String, List<String>>,
+    ): List<String> =
+        targets.flatMap { target ->
+            when (target.targetType) {
+                PlanTargetType.GROWING_SPACE -> listOf(target.targetId)
+                PlanTargetType.PLANT_INSTANCE -> instanceSpaceById[target.targetId]?.let(::listOf).orEmpty()
+                PlanTargetType.AREA -> spacesByArea[target.targetId].orEmpty()
+                PlanTargetType.PLANT,
+                PlanTargetType.CULTIVAR,
+                PlanTargetType.SPATIAL_OBJECT,
+                -> emptyList()
+            }
+        }
+
+    private fun resolveRecommendationSpaceIds(
+        recommendation: Recommendation?,
+        instanceSpaceById: Map<String, String>,
+        spacesByArea: Map<String, List<String>>,
+    ): List<String> {
+        if (recommendation == null) return emptyList()
+        val directSpaceIds =
+            when (recommendation.subjectType) {
+                RecommendationSubjectType.GROWING_SPACE -> listOf(recommendation.subjectId)
+                RecommendationSubjectType.PLANT_INSTANCE ->
+                    instanceSpaceById[recommendation.subjectId]?.let(::listOf).orEmpty()
+                RecommendationSubjectType.AREA -> spacesByArea[recommendation.subjectId].orEmpty()
+                RecommendationSubjectType.PLANT,
+                RecommendationSubjectType.CULTIVAR,
+                RecommendationSubjectType.SPATIAL_OBJECT,
+                -> emptyList()
+            }
+        if (directSpaceIds.isNotEmpty()) return directSpaceIds
+        val contextSpaceId =
+            recommendation.context
+                ?.takeIf { it.startsWith("growing_space:") }
+                ?.removePrefix("growing_space:")
+                ?.takeIf { it.isNotBlank() }
+        return contextSpaceId?.let(::listOf).orEmpty()
     }
 
     private fun resolveScopedSpaceIds(

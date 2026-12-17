@@ -33,3 +33,26 @@ fun RotationGroupEntity.toDomain(): RotationGroup {
         updatedAt = updated_at,
     )
 }
+
+fun RotationGroup.toEntity(): RotationGroupEntity {
+    when (groupType) {
+        RotationGroupType.SYSTEM ->
+            require(gardenId == null) {
+                "System rotation group '$id' must have null garden_id"
+            }
+        RotationGroupType.USER_DEFINED ->
+            require(gardenId != null) {
+                "User-defined rotation group '$id' must have a non-null garden_id"
+            }
+    }
+    return RotationGroupEntity(
+        id = id,
+        name = name,
+        group_type = groupType,
+        status = status,
+        created_at = createdAt,
+        updated_at = updatedAt,
+        garden_id = gardenId,
+        description = description,
+    )
+}

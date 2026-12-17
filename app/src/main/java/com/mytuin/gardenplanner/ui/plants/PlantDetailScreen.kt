@@ -77,9 +77,11 @@ import com.mytuin.gardenplanner.ui.components.labels.growingSpaceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthHabitLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthRateLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.heatToleranceLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.hemisphereLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.lightRequirementLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.maintenanceDemandLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.maturityLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.monthShortLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.numericFactKindLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantInstanceLifecycleLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantLifecycleLabelRes
@@ -131,13 +133,14 @@ fun PlantDetailScreen(
     viewModel: PlantDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var selectedCultivarId by remember { mutableStateOf<String?>(null) }
-    var editingCultivarId by remember { mutableStateOf<String?>(null) }
-    var pendingDeleteCultivar by remember { mutableStateOf<ResolvedCultivarTraits?>(null) }
-    var showCultivarEditor by remember { mutableStateOf(false) }
-    var showDeletePlantDialog by remember { mutableStateOf(false) }
-    var inspectedSpaceId by remember { mutableStateOf<String?>(null) }
+    var selectedCultivarId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingCultivarId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteCultivarId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCultivarEditor by rememberSaveable { mutableStateOf(false) }
+    var showDeletePlantDialog by rememberSaveable { mutableStateOf(false) }
+    var inspectedSpaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var initialHandled by rememberSaveable(uiState.initialCultivarId) { mutableStateOf(false) }
+    val pendingDeleteCultivar = pendingDeleteCultivarId?.let { id -> uiState.cultivarDetails.firstOrNull { it.cultivar.id == id } }
     val snackbarHostState = remember { SnackbarHostState() }
     val deleteErrorText = uiState.deleteErrorRes?.let { stringResource(it) } ?: uiState.deleteError
 
@@ -206,13 +209,13 @@ fun PlantDetailScreen(
         onRequestDeleteCultivar = { resolved ->
             selectedCultivarId = null
             showCultivarEditor = false
-            pendingDeleteCultivar = resolved
+            pendingDeleteCultivarId = resolved.cultivar.id
         },
         onConfirmDeleteCultivar = { resolved ->
-            pendingDeleteCultivar = null
+            pendingDeleteCultivarId = null
             viewModel.deleteCultivar(resolved.cultivar.id)
         },
-        onDismissDeleteCultivar = { pendingDeleteCultivar = null },
+        onDismissDeleteCultivar = { pendingDeleteCultivarId = null },
         onConfirmDeletePlant = {
             showDeletePlantDialog = false
             viewModel.deletePlant(onDeleted = onNavigateBack)
@@ -505,41 +508,75 @@ internal fun PlantDetailContent(
             onInspectSpace = onInspectSpace,
         )
         GrowingRequirementsCard(plant = plant, multiValues = uiState.multiValues, rotationNames = uiState.rotationGroupNames)
-        if (uiState.numericFacts.isNotEmpty() || uiState.temporalFacts.isNotEmpty()) {
-            FactsAndCalendarCard(
-                numericFacts = uiState.numericFacts,
-                temporalFacts = uiState.temporalFacts,
-                unitSystem = uiState.unitSystem,
-            )
-        }
-        val displayNotes = uiState.notes.filter { it.noteKind != PlantNoteKind.SAFETY_NOTES }
-        if (displayNotes.isNotEmpty()) {
-            PlantNotesCard(notes = displayNotes)
-        }
-        if (uiState.relationships.isNotEmpty()) {
-            RelationshipsCard(
-                relationships = uiState.relationships,
-                onRelatedPlantClick = onRelatedPlantClick,
-            )
-        }
-        if (uiState.commonProblems.isNotEmpty()) {
-            CommonProblemsCard(problems = uiState.commonProblems)
-        }
-        CultivarsCard(
-            cultivarDetails = uiState.cultivarDetails,
+        PlantDetailKnowledgeCards(
+            plant = plant,
+            uiState = uiState,
             onCultivarClick = onCultivarClick,
             onAddCultivarClick = onAddCultivarClick,
+            onInstanceClick = onInstanceClick,
+            onRelatedPlantClick = onRelatedPlantClick,
+            onSourceClick = onSourceClick,
+            onOpenSourcesLibrary = onOpenSourcesLibrary,
         )
-        UserPlantInstancesCard(plantName = plant.canonicalName, userInstances = uiState.userInstances, onInstanceClick = onInstanceClick)
-        if (uiState.sources.isNotEmpty()) {
-            SourcesCard(
-                sources = uiState.sources,
-                onSourceClick = onSourceClick,
-                onOpenSourcesLibrary = onOpenSourcesLibrary,
-            )
-        }
     }
 }
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlantDetailKnowledgeCards(
+    plant: Plant,
+    uiState: PlantDetailUiState,
+    onCultivarClick: (ResolvedCultivarTraits) -> Unit,
+    onAddCultivarClick: () -> Unit,
+    onInstanceClick: (instanceId: String) -> Unit,
+    onRelatedPlantClick: (plantId: String) -> Unit,
+    onSourceClick: (sourceId: String) -> Unit,
+    onOpenSourcesLibrary: () -> Unit,
+) {
+    if (uiState.numericFacts.isNotEmpty() || uiState.temporalFacts.isNotEmpty()) {
+        FactsAndCalendarCard(
+            numericFacts = uiState.numericFacts,
+            temporalFacts = uiState.temporalFacts,
+            unitSystem = uiState.unitSystem,
+        )
+    }
+    val showsToxicityBanner = isPlantToxic(plant = plant, multiValues = uiState.multiValues)
+    val displayNotes =
+        if (showsToxicityBanner) {
+            uiState.notes.filter { it.noteKind != PlantNoteKind.SAFETY_NOTES }
+        } else {
+            uiState.notes
+        }
+    if (displayNotes.isNotEmpty()) {
+        PlantNotesCard(notes = displayNotes)
+    }
+    if (uiState.relationships.isNotEmpty()) {
+        RelationshipsCard(relationships = uiState.relationships, onRelatedPlantClick = onRelatedPlantClick)
+    }
+    if (uiState.commonProblems.isNotEmpty()) {
+        CommonProblemsCard(problems = uiState.commonProblems)
+    }
+    CultivarsCard(
+        cultivarDetails = uiState.cultivarDetails,
+        onCultivarClick = onCultivarClick,
+        onAddCultivarClick = onAddCultivarClick,
+    )
+    UserPlantInstancesCard(plantName = plant.canonicalName, userInstances = uiState.userInstances, onInstanceClick = onInstanceClick)
+    if (uiState.sources.isNotEmpty()) {
+        SourcesCard(
+            sources = uiState.sources,
+            onSourceClick = onSourceClick,
+            onOpenSourcesLibrary = onOpenSourcesLibrary,
+        )
+    }
+}
+
+private fun isPlantToxic(
+    plant: Plant,
+    multiValues: List<PlantMultiValue>,
+): Boolean =
+    (plant.toxicity != null && plant.toxicity != Toxicity.NON_TOXIC && plant.toxicity != Toxicity.UNKNOWN) ||
+        multiValues.any { it is PlantMultiValue.Toxic }
 
 @Composable
 private fun ToxicityWarningBanner(
@@ -548,10 +585,7 @@ private fun ToxicityWarningBanner(
     notes: List<PlantNote>,
 ) {
     val toxicParts = multiValues.filterIsInstance<PlantMultiValue.Toxic>()
-    val isToxic =
-        (plant.toxicity != null && plant.toxicity != Toxicity.NON_TOXIC && plant.toxicity != Toxicity.UNKNOWN) ||
-            toxicParts.isNotEmpty()
-    if (!isToxic) return
+    if (!isPlantToxic(plant = plant, multiValues = multiValues)) return
     val toxicityLabel = stringResource(toxicityLabelRes(plant.toxicity ?: Toxicity.TOXIC))
     val partsText = toxicParts.map { stringResource(toxicPartLabelRes(it.part)) }.distinct().joinToString()
     val safetyNotes = notes.firstOrNull { it.noteKind == PlantNoteKind.SAFETY_NOTES }?.text
@@ -807,6 +841,9 @@ private fun AboutPlantCard(description: String) {
 
 @Composable
 private fun SeasonalGuidanceCard(guidance: SeasonalGuidanceUi) {
+    val currentMonthName =
+        monthShortLabelRes(guidance.currentMonth)?.let { stringResource(it) }
+            ?: SeasonResolver.monthName(guidance.currentMonth)
     Card(
         modifier = Modifier.fillMaxWidth().testTag("plant_detail_seasonal_card"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -821,7 +858,7 @@ private fun SeasonalGuidanceCard(guidance: SeasonalGuidanceUi) {
                 text =
                     stringResource(
                         R.string.plant_detail_season_month_format,
-                        SeasonResolver.monthName(guidance.currentMonth),
+                        currentMonthName,
                         stringResource(seasonLabelRes(guidance.currentSeason)),
                     ),
                 style = MaterialTheme.typography.labelLarge,
@@ -829,18 +866,71 @@ private fun SeasonalGuidanceCard(guidance: SeasonalGuidanceUi) {
             )
             (guidance.activeWindows + guidance.upcomingWindows).forEach { window ->
                 val kindLabel = stringResource(temporalFactKindLabelRes(window.factKind))
+                val rangeLabel =
+                    localizedMonthRangeOrFallback(
+                        startMonth = window.startMonth,
+                        endMonth = window.endMonth,
+                        fallback = window.monthRangeLabel,
+                    )
                 Text(
-                    text = "• $kindLabel: ${window.monthRangeLabel}",
+                    text = stringResource(R.string.plant_detail_seasonal_window_bullet_format, kindLabel, rangeLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
-            guidance.hemisphereNote?.let { note ->
-                Text(text = note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
+            SeasonalHemisphereShiftNote(guidance = guidance)
         }
     }
 }
+
+@Composable
+private fun SeasonalHemisphereShiftNote(guidance: SeasonalGuidanceUi) {
+    val targetHemisphere = guidance.adaptationTargetHemisphere
+    if (
+        targetHemisphere != null &&
+        guidance.adaptedWindowStartMonth in 1..12 &&
+        guidance.adaptedWindowEndMonth in 1..12
+    ) {
+        val sourceLabel =
+            guidance.adaptationSourceHemisphere?.let { stringResource(hemisphereLabelRes(it)) }
+                ?: stringResource(R.string.plant_detail_hemisphere_reference)
+        val targetLabel = stringResource(hemisphereLabelRes(targetHemisphere))
+        val adaptedRange =
+            localizedMonthRangeOrFallback(
+                startMonth = guidance.adaptedWindowStartMonth,
+                endMonth = guidance.adaptedWindowEndMonth,
+                fallback = SeasonResolver.monthRangeLabel(guidance.adaptedWindowStartMonth, guidance.adaptedWindowEndMonth),
+            )
+        Text(
+            text = stringResource(R.string.plant_detail_hemisphere_shift_format, sourceLabel, targetLabel, adaptedRange),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    } else {
+        guidance.hemisphereNote?.let { note ->
+            Text(text = note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+}
+
+@Composable
+private fun localizedMonthRangeOrFallback(
+    startMonth: Int,
+    endMonth: Int,
+    fallback: String,
+): String {
+    val startRes = monthShortLabelRes(startMonth)
+    val endRes = monthShortLabelRes(endMonth)
+    return if (startRes != null && endRes != null) {
+        stringResource(R.string.month_range_format, stringResource(startRes), stringResource(endRes))
+    } else {
+        fallback
+    }
+}
+
+@Composable
+private fun localizedMonthName(month: Int): String =
+    monthShortLabelRes(month)?.let { stringResource(it) } ?: SeasonResolver.monthName(month)
 
 @Composable
 private fun GrowingRequirementsCard(
@@ -848,7 +938,7 @@ private fun GrowingRequirementsCard(
     multiValues: List<PlantMultiValue>,
     rotationNames: List<String>,
 ) {
-    var showMore by remember { mutableStateOf(false) }
+    var showMore by rememberSaveable { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(text = stringResource(R.string.plant_detail_section_growing), style = MaterialTheme.typography.titleMedium)
@@ -1014,8 +1104,14 @@ private fun FactsAndCalendarCard(
 @Composable
 private fun formatTemporalFactValue(fact: PlantTemporalFact): String =
     when {
-        fact.startMonth != null && fact.endMonth != null -> SeasonResolver.monthRangeLabel(fact.startMonth, fact.endMonth)
-        fact.startMonth != null -> SeasonResolver.monthName(fact.startMonth)
+        fact.startMonth != null && fact.endMonth != null ->
+            localizedMonthRangeOrFallback(
+                startMonth = fact.startMonth,
+                endMonth = fact.endMonth,
+                fallback = SeasonResolver.monthRangeLabel(fact.startMonth, fact.endMonth),
+            )
+        fact.startMonth != null -> localizedMonthName(fact.startMonth)
+        fact.endMonth != null -> localizedMonthName(fact.endMonth)
         fact.season != null -> stringResource(seasonLabelRes(fact.season))
         else -> fact.notes.orEmpty()
     }
@@ -1164,7 +1260,7 @@ private fun SourcesCard(
     onSourceClick: (String) -> Unit,
     onOpenSourcesLibrary: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth().testTag("plant_detail_sources_card")) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Row(

@@ -266,8 +266,8 @@ class RefreshInboxItems
         ) {
             val actionable = plans.filter { it.status in ACTIONABLE_PLAN_STATUSES && it.recordStatus != RecordStatus.ARCHIVED }
             val (overduePlans, upcomingPlans) = actionable.partition { it.plannedStart?.date?.isBefore(today) == true }
-            syncOverduePlans(gardenId, overduePlans.take(MAX_PLAN_ITEMS), existingAll, now, today)
-            syncUpcomingPlans(gardenId, upcomingPlans.take(MAX_PLAN_ITEMS), existingAll, now)
+            syncOverduePlans(gardenId, overduePlans, existingAll, now, today)
+            syncUpcomingPlans(gardenId, upcomingPlans, existingAll, now)
         }
 
         private suspend fun syncOverduePlans(
@@ -278,7 +278,7 @@ class RefreshInboxItems
             today: LocalDate,
         ) {
             val overdueRuleIds = overduePlans.map { planOverdueRuleId(it.id) }.toSet()
-            overduePlans.forEach { plan ->
+            overduePlans.take(MAX_PLAN_ITEMS).forEach { plan ->
                 val overdueDays = ChronoUnit.DAYS.between(plan.plannedStart!!.date, today).coerceAtLeast(1L)
                 val ruleId = planOverdueRuleId(plan.id)
                 val priority = if (overdueDays >= CRITICAL_OVERDUE_DAYS) PlanningPriority.CRITICAL else PlanningPriority.HIGH
@@ -314,7 +314,7 @@ class RefreshInboxItems
             now: Long,
         ) {
             val upcomingPlanIds = upcomingPlans.map { it.id }.toSet()
-            upcomingPlans.forEach { plan ->
+            upcomingPlans.take(MAX_PLAN_ITEMS).forEach { plan ->
                 insertIfAbsentByRule(
                     existingAll = existingAll,
                     ruleId = plan.id,

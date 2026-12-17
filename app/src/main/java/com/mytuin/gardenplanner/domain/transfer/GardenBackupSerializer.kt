@@ -82,6 +82,11 @@ object GardenBackupSerializer {
                 "customPlantNumericFacts" to bundle.customPlantNumericFacts.toJsonArray(PlantJsonEncoder::encodeNumericFact),
                 "customPlantTemporalFacts" to bundle.customPlantTemporalFacts.toJsonArray(PlantJsonEncoder::encodeTemporalFact),
                 "customPlantNotes" to bundle.customPlantNotes.toJsonArray(PlantJsonEncoder::encodeNote),
+                "customRotationGroups" to bundle.customRotationGroups.toJsonArray(PlantJsonEncoder::encodeRotationGroup),
+                "customPlantRelationships" to bundle.customPlantRelationships.toJsonArray(PlantRelationsJsonCodec::encodeRelationship),
+                "customPlantProblemRelationships" to
+                    bundle.customPlantProblemRelationships.toJsonArray(PlantRelationsJsonCodec::encodeProblemRelationship),
+                "customPlantSources" to bundle.customPlantSources.toJsonArray(PlantRelationsJsonCodec::encodePlantSource),
             )
         return SimpleJson.encode(root, pretty = true)
     }

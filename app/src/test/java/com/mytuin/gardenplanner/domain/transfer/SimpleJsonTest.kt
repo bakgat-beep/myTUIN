@@ -52,4 +52,40 @@ class SimpleJsonTest {
             Double.POSITIVE_INFINITY.toJson()
         }
     }
+
+    @Test
+    fun `parse rejects unescaped control characters and leading zeros in numbers`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("{\"text\":\"line1\nline2\"}")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("{\"text\":\"col1\tcol2\"}")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("{\"text\":\"bad\u0001char\"}")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("01")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SimpleJson.parse("-01")
+        }
+    }
+
+    @Test
+    fun `asLongOrNull preserves full 64-bit integer precision and rejects decimals and overflows`() {
+        val aboveDoublePrecision = SimpleJson.parse("9007199254740993")
+        val maxVal = SimpleJson.parse(Long.MAX_VALUE.toString())
+        val minVal = SimpleJson.parse(Long.MIN_VALUE.toString())
+        val scientificInt = SimpleJson.parse("1e3")
+        val overflow = SimpleJson.parse("9223372036854775808")
+        val decimal = SimpleJson.parse("12.5")
+
+        assertEquals(9007199254740993L, aboveDoublePrecision.asLongOrNull())
+        assertEquals(Long.MAX_VALUE, maxVal.asLongOrNull())
+        assertEquals(Long.MIN_VALUE, minVal.asLongOrNull())
+        assertEquals(1000L, scientificInt.asLongOrNull())
+        assertNull(overflow.asLongOrNull())
+        assertNull(decimal.asLongOrNull())
+    }
 }

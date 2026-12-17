@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,12 @@ fun BuiltInModeSelectorCard(
                     onClick = { onModeSelect(BuiltInSaveMode.EDIT_IN_PLACE) },
                     label = { Text(stringResource(R.string.plant_editor_mode_edit_direct)) },
                     modifier = Modifier.testTag("plant_editor_mode_edit_direct_chip"),
+                )
+                FilterChip(
+                    selected = mode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY,
+                    onClick = { onModeSelect(BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY) },
+                    label = { Text(stringResource(R.string.plant_editor_mode_overlay)) },
+                    modifier = Modifier.testTag("plant_editor_mode_overlay_chip"),
                 )
                 FilterChip(
                     selected = mode == BuiltInSaveMode.CLONE_AS_CUSTOM,
@@ -158,7 +165,7 @@ fun RelationshipsAuthoringSection(
     onRemoveRelationship: (Int) -> Unit,
     onCreateSource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Row(
@@ -383,7 +390,7 @@ fun ProblemsAuthoringSection(
     onRemoveProblem: (Int) -> Unit,
     onCreateSource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Row(
@@ -585,8 +592,8 @@ fun SourcesAuthoringSection(
     onUpdateSourceRelationship: (Int, SourceRelationship) -> Unit = { _, _ -> },
     onCreateLibrarySource: (NewSource, (Source) -> Unit) -> Unit = { _, _ -> },
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
-    var showLibraryPicker by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showLibraryPicker by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         SourcesAuthoringHeader(

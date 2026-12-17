@@ -10,6 +10,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Observation
+import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.Problem
@@ -25,6 +26,7 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
+import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
@@ -53,6 +55,8 @@ internal data class MapOverlayData(
     val experiments: List<Experiment>,
     val experimentLinks: List<ExperimentLink>,
     val plantHistoryBySpaceId: Map<String, List<PlantInstanceHistory>>,
+    val planTargets: List<PlanTarget> = emptyList(),
+    val recommendations: List<Recommendation> = emptyList(),
     val suitabilityBySpaceId: Map<String, RecommendationStatus> = emptyMap(),
 )
 
@@ -146,6 +150,8 @@ internal object MapShapeBuilder {
             fallbackSpacingCmByPlantId = fallbackSpacingCmByPlantId,
             plantHistoryBySpaceId = overlay.plantHistoryBySpaceId,
             rotationGroupsById = base.rotationGroups.associateBy { it.id },
+            planTargets = overlay.planTargets,
+            recommendations = overlay.recommendations,
             suitabilityBySpaceId = overlay.suitabilityBySpaceId,
         )
     }

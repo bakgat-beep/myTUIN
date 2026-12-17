@@ -58,4 +58,6 @@ class UuidIdGenerator
         override fun newPlantAliasId(): String = "plantalias_${UUID.randomUUID()}"
 
         override fun newCultivarId(): String = "cultivar_${UUID.randomUUID()}"
+
+        override fun newRotationGroupId(): String = "rotationgroup_${UUID.randomUUID()}"
     }

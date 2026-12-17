@@ -1010,8 +1010,15 @@ fun MapThematicLegendCard(
     items: List<MapOverlayLegendItem>,
     onClearOverlay: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedSuitabilityPlantName: String? = null,
 ) {
     if (overlay == MapThematicOverlay.NONE || items.isEmpty()) return
+    val headerTitle =
+        if (overlay == MapThematicOverlay.SUITABILITY && selectedSuitabilityPlantName != null) {
+            stringResource(R.string.map_overlay_suitability_chip_format, selectedSuitabilityPlantName)
+        } else {
+            stringResource(R.string.map_overlay_chip_format, stringResource(overlayLabelRes(overlay)))
+        }
     Surface(
         modifier = modifier.widthIn(max = BANNER_MAX_WIDTH).testTag("map_thematic_legend_card"),
         shape = MaterialTheme.shapes.medium,
@@ -1029,7 +1036,7 @@ fun MapThematicLegendCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.map_overlay_chip_format, stringResource(overlayLabelRes(overlay))),
+                    text = headerTitle,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

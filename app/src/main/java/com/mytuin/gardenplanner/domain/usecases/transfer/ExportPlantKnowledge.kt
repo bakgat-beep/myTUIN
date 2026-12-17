@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.usecases.transfer
 
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.SourceRepository
@@ -37,7 +38,7 @@ class ExportPlantKnowledge
             packName: String = "MyTuin Plant Pack",
         ): Result<Pair<PlantPack, String>> =
             runCatching {
-                val allPlants = plantRepository.observePlants().first()
+                val allPlants = plantRepository.observePlants().first().filter { it.isCatalogVisible() }
                 val selectedPlants =
                     when (scope) {
                         PlantExportScope.CUSTOM_ONLY -> allPlants.filter { it.dataOrigin != DataOrigin.BUILT_IN }
@@ -80,7 +81,7 @@ class ExportPlantKnowledge
             val problemRelationshipsByPlant = plantRepository.getAllProblemRelationships().groupBy { it.plantId }
 
             return plants.map { plant ->
-                val cultivars = cultivarsByPlant[plant.id].orEmpty()
+                val cultivars = cultivarsByPlant[plant.id].orEmpty().filter { it.isCatalogVisible() }
                 val overrides = cultivars.mapNotNull { overrideByCultivar[it.id] }
                 PlantPackEntry(
                     plant = plant,

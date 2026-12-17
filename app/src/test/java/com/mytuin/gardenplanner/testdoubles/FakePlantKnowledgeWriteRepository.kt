@@ -75,12 +75,26 @@ class FakePlantKnowledgeWriteRepository(
         plantRepository.replaceMultiValuesByKindRecord(plantId, kind, values)
     }
 
+    override suspend fun replaceMultiValuesForPlant(
+        plantId: String,
+        values: List<PlantMultiValue>,
+    ) {
+        plantRepository.replaceMultiValuesForPlantRecord(plantId, values)
+    }
+
     override suspend fun upsertMultiValue(value: PlantMultiValue) {
         plantRepository.upsertMultiValueRecord(value)
     }
 
     override suspend fun upsertNumericFact(fact: PlantNumericFact) {
         plantRepository.upsertNumericFactRecord(fact)
+    }
+
+    override suspend fun replaceNumericFactsForPlant(
+        plantId: String,
+        facts: List<PlantNumericFact>,
+    ) {
+        plantRepository.replaceNumericFactsForPlantRecord(plantId, facts)
     }
 
     override suspend fun deleteNumericFact(
@@ -94,6 +108,13 @@ class FakePlantKnowledgeWriteRepository(
         plantRepository.upsertTemporalFactRecord(fact)
     }
 
+    override suspend fun replaceTemporalFactsForPlant(
+        plantId: String,
+        facts: List<PlantTemporalFact>,
+    ) {
+        plantRepository.replaceTemporalFactsForPlantRecord(plantId, facts)
+    }
+
     override suspend fun deleteTemporalFact(
         plantId: String,
         kind: PlantTemporalFactKind,
@@ -103,6 +124,13 @@ class FakePlantKnowledgeWriteRepository(
 
     override suspend fun upsertNote(note: PlantNote) {
         plantRepository.upsertNoteRecord(note)
+    }
+
+    override suspend fun replaceNotesForPlant(
+        plantId: String,
+        notes: List<PlantNote>,
+    ) {
+        plantRepository.replaceNotesForPlantRecord(plantId, notes)
     }
 
     override suspend fun deleteNote(

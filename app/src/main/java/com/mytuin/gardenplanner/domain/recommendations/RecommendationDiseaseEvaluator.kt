@@ -294,6 +294,11 @@ internal object RecommendationDiseaseEvaluator {
         context: GardenContextInput,
         instanceById: Map<String, com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
     ): Boolean {
+        val explicitResistant =
+            bundle.problemRelationships.any {
+                it.problemId == problem.id && it.relationshipType == PlantProblemRelationshipType.RESISTANT_TO
+            }
+        if (explicitResistant) return false
         val explicitSusceptible =
             bundle.problemRelationships.any {
                 it.problemId == problem.id && it.relationshipType == PlantProblemRelationshipType.SUSCEPTIBLE_TO

@@ -71,7 +71,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 data class SpacePlantEvaluation(
     val space: GrowingSpace,
@@ -124,6 +126,7 @@ class EvaluateSpaceRecommendations
                 spatialObjectRepository.observeSpatialObjectsInGarden(gardenId),
                 experimentRepository.observeExperimentsInGarden(gardenId),
                 experimentRepository.observeLinksInGarden(gardenId),
+                recommendationRepository.observeRecommendationsInGarden(gardenId),
                 userDecisionRepository.observeUserDecisionsInGarden(gardenId),
                 gardenPreferenceRepository.observePreferences(gardenId),
                 gardenPreferenceRepository.observePlantPreferences(gardenId, GardenPlantPreferenceKind.FAVOURITE),
@@ -137,7 +140,9 @@ class EvaluateSpaceRecommendations
                 plantRepository.observeAllProblemRelationships(),
                 plantKnowledgeWriteRepository.observeAllCultivarOverrides(),
                 rotationGroupRepository.observeAvailableGroupsForGarden(gardenId),
-                displayPreferencesRepository.preferences,
+                displayPreferencesRepository.preferences
+                    .map { it.includeExperimentalRules }
+                    .distinctUntilChanged(),
             ) { _ ->
                 seq.incrementAndGet()
             }
@@ -252,39 +257,32 @@ class EvaluateSpaceRecommendations
 
         private suspend fun fetchPlantKnowledge(gardenId: String): PlantKnowledgeBatch =
             coroutineScope {
-                val plantsDeferred =
-                    async {
-                        plantRepository.observePlants().first().filter {
-                            it.status == RecordStatus.ACTIVE && it.isCatalogVisible()
-                        }
-                    }
+                val allPlantsDeferred = async { plantRepository.observePlants().first() }
                 val groupsDeferred =
                     async {
                         rotationGroupRepository.observeAvailableGroupsForGarden(gardenId).first().associateBy { it.id }
                     }
                 val multiDeferred = async { plantRepository.getAllMultiValues().groupBy { it.plantId } }
-                val cultivarsDeferred =
-                    async {
-                        plantRepository
-                            .getAllCultivars()
-                            .filter { it.isCatalogVisible() }
-                            .groupBy { it.plantId }
-                    }
+                val allCultivarsDeferred = async { plantRepository.getAllCultivars() }
                 val overridesDeferred = async { plantKnowledgeWriteRepository.getAllCultivarOverrides().associateBy { it.cultivarId } }
                 val numericDeferred = async { plantRepository.getAllNumericFacts().groupBy { it.plantId } }
                 val temporalDeferred = async { plantRepository.getAllTemporalFacts().groupBy { it.plantId } }
                 val relDeferred = async { plantRepository.getAllRelationships().groupBy { it.plantId } }
                 val probRelDeferred = async { plantRepository.getAllProblemRelationships().groupBy { it.plantId } }
 
-                val plants = plantsDeferred.await()
+                val allPlants = allPlantsDeferred.await()
+                val catalogPlants =
+                    allPlants.filter {
+                        it.status == RecordStatus.ACTIVE && it.isCatalogVisible()
+                    }
                 val numericFactsByPlant = numericDeferred.await()
                 val overridesByCultivar = overridesDeferred.await()
-                val customOrImported = plants.count { it.dataOrigin != DataOrigin.BUILT_IN }
+                val customOrImported = catalogPlants.count { it.dataOrigin != DataOrigin.BUILT_IN }
                 val knowledgeVersion =
                     if (customOrImported == 0 && overridesByCultivar.isEmpty()) {
                         PLANT_KNOWLEDGE_VERSION
                     } else {
-                        "catalog_${plants.size}p_${customOrImported}u_${overridesByCultivar.size}o"
+                        "catalog_${catalogPlants.size}p_${customOrImported}u_${overridesByCultivar.size}o"
                     }
                 val spacingCmByPlantId =
                     numericFactsByPlant
@@ -294,15 +292,19 @@ class EvaluateSpaceRecommendations
                             plantId to resolvedCm
                         }.toMap()
 
-                val cultivarsByPlant = cultivarsDeferred.await()
-                val cultivarsById = cultivarsByPlant.values.flatten().associateBy { it.id }
+                val allCultivars = allCultivarsDeferred.await()
+                val visibleCultivarsByPlant =
+                    allCultivars
+                        .filter { it.isCatalogVisible() }
+                        .groupBy { it.plantId }
+                val cultivarsById = allCultivars.associateBy { it.id }
 
                 PlantKnowledgeBatch(
-                    plants = plants,
-                    plantsById = plants.associateBy { it.id },
+                    plants = catalogPlants,
+                    plantsById = allPlants.associateBy { it.id },
                     rotationGroupsById = groupsDeferred.await(),
                     multiValuesByPlant = multiDeferred.await(),
-                    cultivarsByPlant = cultivarsByPlant,
+                    cultivarsByPlant = visibleCultivarsByPlant,
                     cultivarsById = cultivarsById,
                     cultivarOverridesById = overridesByCultivar,
                     numericFactsByPlant = numericFactsByPlant,

@@ -208,15 +208,14 @@ internal object RefreshInboxSpaceScanners {
                 .filter { it.growingSpaceId != null && it.status == RecordStatus.ACTIVE && it.lifecycle !in PAST_LIFECYCLES }
                 .mapNotNull { it.growingSpaceId }
                 .toSet()
-        val activeRuleIds = mutableSetOf<String>()
         val candidates =
             snapshot.spaces.filter { space ->
                 val hasConditions = space.id in snapshot.observedSpaceIds || space.id in snapshot.measuredSpaceIds
                 hasConditions && space.id !in activeSpaceIdsWithPlants && space.id !in snapshot.plannedSpaceIds
             }
+        val activeRuleIds = candidates.map { RefreshInboxItems.spaceOpportunityRuleId(it.id) }.toSet()
         candidates.take(MAX_OPPORTUNITY_ITEMS).forEach { space ->
             val ruleId = RefreshInboxItems.spaceOpportunityRuleId(space.id)
-            activeRuleIds.add(ruleId)
             insertRule(
                 snapshot.existingAll,
                 ruleId,
@@ -250,38 +249,39 @@ internal object RefreshInboxSpaceScanners {
                 .filter { it.status == RecordStatus.ACTIVE && it.lifecycle == PlantInstanceLifecycle.PLANNED }
                 .map { it.plantId }
                 .distinct()
-        val activeRuleIds = mutableSetOf<String>()
-        plannedPlantIds.forEach { plantId ->
-            val facts = snapshot.temporalFactsByPlantId[plantId].orEmpty()
-            val approaching = findApproachingFact(facts, garden, currentMonth, nextMonth)
-            if (approaching != null && activeRuleIds.size < MAX_PLAN_ITEMS) {
-                val (fact, start, end) = approaching
-                val ruleId = RefreshInboxItems.plantingWindowRuleId(plantId, nextMonth)
-                val plantName = snapshot.plantsById[plantId]?.canonicalName ?: plantId
-                val kindLabel = factKindSummaryLabel(fact.factKind)
-                val updatedAt =
-                    snapshot.instances
-                        .filter { it.plantId == plantId && it.status == RecordStatus.ACTIVE }
-                        .maxOfOrNull { it.updatedAt } ?: now
-                activeRuleIds.add(ruleId)
-                insertRule(
-                    snapshot.existingAll,
-                    ruleId,
-                    null,
-                    updatedAt,
-                    NewInboxItem(
-                        gardenId = garden.id,
-                        itemType = InboxItemType.ACTION,
-                        priority = PlanningPriority.NORMAL,
-                        title = "Window starts ${SeasonResolver.monthName(nextMonth)}: $plantName",
-                        description =
-                            "Upcoming $kindLabel window (${SeasonResolver.monthRangeLabel(start, end)}) " +
-                                "for planned $plantName.",
-                        relatedEntityType = InboxItemRelatedEntityType.RECOMMENDATION,
-                        relatedEntityId = ruleId,
-                    ),
-                )
+        val approachingMatches =
+            plannedPlantIds.mapNotNull { plantId ->
+                val facts = snapshot.temporalFactsByPlantId[plantId].orEmpty()
+                findApproachingFact(facts, garden, currentMonth, nextMonth)?.let { plantId to it }
             }
+        val activeRuleIds =
+            approachingMatches.map { (plantId, _) -> RefreshInboxItems.plantingWindowRuleId(plantId, nextMonth) }.toSet()
+        approachingMatches.take(MAX_PLAN_ITEMS).forEach { (plantId, approaching) ->
+            val (fact, start, end) = approaching
+            val ruleId = RefreshInboxItems.plantingWindowRuleId(plantId, nextMonth)
+            val plantName = snapshot.plantsById[plantId]?.canonicalName ?: plantId
+            val kindLabel = factKindSummaryLabel(fact.factKind)
+            val updatedAt =
+                snapshot.instances
+                    .filter { it.plantId == plantId && it.status == RecordStatus.ACTIVE }
+                    .maxOfOrNull { it.updatedAt } ?: now
+            insertRule(
+                snapshot.existingAll,
+                ruleId,
+                null,
+                updatedAt,
+                NewInboxItem(
+                    gardenId = garden.id,
+                    itemType = InboxItemType.ACTION,
+                    priority = PlanningPriority.NORMAL,
+                    title = "Window starts ${SeasonResolver.monthName(nextMonth)}: $plantName",
+                    description =
+                        "Upcoming $kindLabel window (${SeasonResolver.monthRangeLabel(start, end)}) " +
+                            "for planned $plantName.",
+                    relatedEntityType = InboxItemRelatedEntityType.RECOMMENDATION,
+                    relatedEntityId = ruleId,
+                ),
+            )
         }
         autoCompletePrefix(snapshot.existingAll, RefreshInboxItems.PREFIX_PLANTING_WINDOW, activeRuleIds)
     }

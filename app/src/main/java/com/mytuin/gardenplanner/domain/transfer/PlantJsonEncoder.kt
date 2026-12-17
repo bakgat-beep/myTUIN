@@ -8,6 +8,7 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.vocabulary.PlantMultiValueKind
 
 /**
@@ -129,6 +130,18 @@ internal object PlantJsonEncoder {
             "plantId" to n.plantId.toJson(),
             "noteKind" to n.noteKind.id.toJson(),
             "text" to n.text.toJson(),
+        )
+
+    fun encodeRotationGroup(g: RotationGroup): JsonValue =
+        jsonObj(
+            "id" to g.id.toJson(),
+            "name" to g.name.toJson(),
+            "groupType" to g.groupType.id.toJson(),
+            "status" to g.status.id.toJson(),
+            "gardenId" to g.gardenId.toJson(),
+            "description" to g.description.toJson(),
+            "createdAt" to g.createdAt.toJson(),
+            "updatedAt" to g.updatedAt.toJson(),
         )
 
     private fun kindAndIdOf(v: PlantMultiValue): Pair<PlantMultiValueKind, String> = primaryKindAndId(v) ?: secondaryKindAndId(v)

@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.plants
 
 import androidx.lifecycle.SavedStateHandle
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
@@ -615,5 +616,105 @@ class CreatePlantInstanceViewModelTest {
 
             vm.onUseRecommendedQuantity(32)
             assertEquals("32", vm.uiState.value.quantity)
+        }
+
+    @Test
+    fun `invalid initial ids report explicit errors instead of falling back and onGardenSelected switches spaces`() =
+        runTest {
+            val g1 = sampleGarden()
+            val g2 = g1.copy(id = "garden_2", name = "Paddock Plot")
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(g1)
+                    insert(g2)
+                }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(sampleSpace("bed_1"))
+                    insert(sampleSpace("bed_g2").copy(gardenId = "garden_2"))
+                }
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants =
+                        listOf(
+                            samplePlant(),
+                            samplePlant().copy(id = "plant_archived", canonicalName = "Archived Tomato", status = RecordStatus.ARCHIVED),
+                        ),
+                )
+            val piRepo = FakePlantInstanceRepository()
+            val planRepo = FakePlanRepository()
+            val clock = FakeClock()
+            val idGen = FakeIdGenerator()
+
+            val badPlantVm =
+                CreatePlantInstanceViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.CREATE_PLANT_INSTANCE_ARG_PLANT_ID to "plant_archived")),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(gardenRepo),
+                    observePlants = ObservePlants(plantRepo),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    planRepository = planRepo,
+                    completePlanTarget = CompletePlanTarget(planRepo, clock),
+                    updatePlanStatus = UpdatePlanStatus(planRepo, clock),
+                    completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+            assertNull(badPlantVm.uiState.value.selectedPlantId)
+            assertEquals(R.string.create_plant_error_invalid_plant, badPlantVm.uiState.value.errorRes)
+
+            val badSpaceVm =
+                CreatePlantInstanceViewModel(
+                    savedStateHandle =
+                        SavedStateHandle(
+                            mapOf(
+                                Routes.CREATE_PLANT_INSTANCE_ARG_PLANT_ID to "plant_1",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_SPACE_ID to "missing_space",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_COORD_X to "0.5",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_COORD_Y to "0.5",
+                            ),
+                        ),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(gardenRepo),
+                    observePlants = ObservePlants(plantRepo),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    planRepository = planRepo,
+                    completePlanTarget = CompletePlanTarget(planRepo, clock),
+                    updatePlanStatus = UpdatePlanStatus(planRepo, clock),
+                    completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+            assertEquals("plant_1", badSpaceVm.uiState.value.selectedPlantId)
+            assertNull(badSpaceVm.uiState.value.selectedGrowingSpaceId)
+            assertNull(badSpaceVm.uiState.value.coordX)
+            assertEquals(R.string.create_plant_error_invalid_space, badSpaceVm.uiState.value.errorRes)
+
+            badSpaceVm.onGrowingSpaceSelected("bed_1")
+            badSpaceVm.onCoordinateSelected(0.2, 0.3)
+            badSpaceVm.onGardenSelected("garden_2")
+            testScheduler.advanceUntilIdle()
+            assertEquals("garden_2", badSpaceVm.uiState.value.selectedGardenId)
+            assertNull(badSpaceVm.uiState.value.selectedGrowingSpaceId)
+            assertNull(badSpaceVm.uiState.value.coordX)
+            assertEquals(
+                listOf("bed_g2"),
+                badSpaceVm.uiState.value.growingSpaces
+                    .map { it.id },
+            )
         }
 }

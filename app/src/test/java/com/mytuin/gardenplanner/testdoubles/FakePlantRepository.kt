@@ -70,6 +70,13 @@ class FakePlantRepository(
         multiValues.value = multiValues.value.filterNot { it.plantId == plantId && multiValueKindOf(it) == kind } + values
     }
 
+    internal fun replaceMultiValuesForPlantRecord(
+        plantId: String,
+        values: List<PlantMultiValue>,
+    ) {
+        multiValues.value = multiValues.value.filterNot { it.plantId == plantId } + values
+    }
+
     internal fun upsertMultiValueRecord(value: PlantMultiValue) {
         val kind = multiValueKindOf(value)
         val key = multiValueKeyOf(value)
@@ -84,6 +91,13 @@ class FakePlantRepository(
             numericFacts.value.filterNot { it.plantId == fact.plantId && it.factKind == fact.factKind } + fact
     }
 
+    internal fun replaceNumericFactsForPlantRecord(
+        plantId: String,
+        facts: List<PlantNumericFact>,
+    ) {
+        numericFacts.value = numericFacts.value.filterNot { it.plantId == plantId } + facts
+    }
+
     internal fun deleteNumericFactRecord(
         plantId: String,
         kind: PlantNumericFactKind,
@@ -96,6 +110,13 @@ class FakePlantRepository(
             temporalFacts.value.filterNot { it.plantId == fact.plantId && it.factKind == fact.factKind } + fact
     }
 
+    internal fun replaceTemporalFactsForPlantRecord(
+        plantId: String,
+        facts: List<PlantTemporalFact>,
+    ) {
+        temporalFacts.value = temporalFacts.value.filterNot { it.plantId == plantId } + facts
+    }
+
     internal fun deleteTemporalFactRecord(
         plantId: String,
         kind: PlantTemporalFactKind,
@@ -105,6 +126,13 @@ class FakePlantRepository(
 
     internal fun upsertNoteRecord(note: PlantNote) {
         notes.value = notes.value.filterNot { it.plantId == note.plantId && it.noteKind == note.noteKind } + note
+    }
+
+    internal fun replaceNotesForPlantRecord(
+        plantId: String,
+        newNotes: List<PlantNote>,
+    ) {
+        notes.value = notes.value.filterNot { it.plantId == plantId } + newNotes
     }
 
     internal fun deleteNoteRecord(

@@ -31,7 +31,11 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantAlias
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantRelationship
+import com.mytuin.gardenplanner.domain.model.plant.PlantSource
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationEvidence
 import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationFactor
@@ -113,6 +117,10 @@ data class GardenBackupBundle(
     val customPlantNumericFacts: List<PlantNumericFact> = emptyList(),
     val customPlantTemporalFacts: List<PlantTemporalFact> = emptyList(),
     val customPlantNotes: List<PlantNote> = emptyList(),
+    val customRotationGroups: List<RotationGroup> = emptyList(),
+    val customPlantRelationships: List<PlantRelationship> = emptyList(),
+    val customPlantProblemRelationships: List<PlantProblemRelationship> = emptyList(),
+    val customPlantSources: List<PlantSource> = emptyList(),
 )
 
 data class ImportPreviewSummary(

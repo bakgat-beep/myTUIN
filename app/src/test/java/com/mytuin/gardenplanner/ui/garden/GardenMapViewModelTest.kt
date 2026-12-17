@@ -151,6 +151,12 @@ class GardenMapViewModelTest {
         rotationGroupRepo: com.mytuin.gardenplanner.domain.repository.RotationGroupRepository =
             com.mytuin.gardenplanner.testdoubles
                 .FakeRotationGroupRepository(),
+        planRepo: com.mytuin.gardenplanner.domain.repository.PlanRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakePlanRepository(),
+        recommendationRepo: com.mytuin.gardenplanner.domain.repository.RecommendationRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeRecommendationRepository(),
     ): GardenMapViewModel =
         GardenMapViewModel(
             observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
@@ -179,6 +185,8 @@ class GardenMapViewModelTest {
             plantKnowledgeWriteRepository = plantKnowledgeWriteRepo,
             plantInstanceHistoryRepository = plantInstanceHistoryRepo,
             rotationGroupRepository = rotationGroupRepo,
+            planRepository = planRepo,
+            recommendationRepository = recommendationRepo,
             evaluateSpaceRecommendations =
                 com.mytuin.gardenplanner.domain.usecases.recommendation.EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
@@ -205,9 +213,7 @@ class GardenMapViewModelTest {
                     rotationGroupRepository = rotationGroupRepo,
                     activityRepository = activityRepo,
                     experimentRepository = experimentRepo,
-                    recommendationRepository =
-                        com.mytuin.gardenplanner.testdoubles
-                            .FakeRecommendationRepository(),
+                    recommendationRepository = recommendationRepo,
                     userDecisionRepository =
                         com.mytuin.gardenplanner.testdoubles
                             .FakeUserDecisionRepository(),
@@ -1153,4 +1159,120 @@ class GardenMapViewModelTest {
         fertilityRequirement = null,
         toxicity = null,
     )
+
+    @Test
+    fun `suitability failure sets suitabilityEvaluationFailed and recovers when cleared`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
+            val backingPlantRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantRepository(
+                    initialPlants = listOf(sampleCatalogPlant("p_tom", "Tomato", "Solanaceae")),
+                )
+            var shouldFailSuitability = false
+            val throwingPlantRepo =
+                object : com.mytuin.gardenplanner.domain.repository.PlantRepository by backingPlantRepo {
+                    override suspend fun getAllRelationships() =
+                        if (shouldFailSuitability) {
+                            error("Suitability read failed")
+                        } else {
+                            backingPlantRepo.getAllRelationships()
+                        }
+                }
+            val vm =
+                createViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = spaceRepo,
+                    plantRepo = throwingPlantRepo,
+                )
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            shouldFailSuitability = true
+            vm.selectSuitabilityPlant("p_tom")
+            testScheduler.advanceUntilIdle()
+            val failedState = vm.uiState.value as GardenMapUiState.Ready
+            assertTrue(failedState.suitabilityEvaluationFailed)
+
+            vm.setThematicOverlay(MapThematicOverlay.NONE)
+            testScheduler.advanceUntilIdle()
+            val recoveredState = vm.uiState.value as GardenMapUiState.Ready
+            assertTrue(!recoveredState.suitabilityEvaluationFailed)
+            job.cancel()
+        }
+
+    @Test
+    fun `experiments overlay updates when PLAN target or RECOMMENDATION is linked`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("space_1")) }
+            val planRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlanRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Plan(
+                            id = "plan_1",
+                            gardenId = "garden_1",
+                            planType = com.mytuin.gardenplanner.domain.vocabulary.ActivityType.PLANTING,
+                            status = com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus.PLANNED,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                            recordStatus = RecordStatus.ACTIVE,
+                            plannedStart = null,
+                            plannedEnd = null,
+                            quantity = null,
+                            unit = null,
+                            priority = null,
+                            notes = null,
+                            recurrence = null,
+                        ),
+                    )
+                    addTarget(
+                        planId = "plan_1",
+                        targetType = com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType.GROWING_SPACE,
+                        targetId = "space_1",
+                        notes = null,
+                    )
+                }
+            val expRepo =
+                com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.Experiment(
+                            id = "exp_plan",
+                            gardenId = "garden_1",
+                            name = "Plan Trial",
+                            question = "Works?",
+                            status = com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                            hypothesis = null,
+                            startDate = null,
+                            endDate = null,
+                            notes = null,
+                        ),
+                    )
+                    addLink(
+                        com.mytuin.gardenplanner.domain.model.garden.ExperimentLink(
+                            experimentId = "exp_plan",
+                            linkedType = com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType.PLAN,
+                            linkedId = "plan_1",
+                            notes = null,
+                        ),
+                    )
+                }
+            val vm =
+                createViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = spaceRepo,
+                    experimentRepo = expRepo,
+                    planRepo = planRepo,
+                )
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            vm.setThematicOverlay(MapThematicOverlay.EXPERIMENTS)
+            testScheduler.advanceUntilIdle()
+
+            val ready = vm.uiState.value as GardenMapUiState.Ready
+            val spaceKind = ready.shapes.first { it.id == "space_1" }.kind as MapShapeKind.GrowingSpace
+            assertEquals("1 exp", spaceKind.overlayBadge)
+            job.cancel()
+        }
 }

@@ -29,10 +29,12 @@ class FakeIdGenerator(
     private val nextPlantIdValue: String = "plant_test_id_0001",
     private val nextPlantAliasIdValue: String = "plantalias_test_id_0001",
     private val nextCultivarIdValue: String = "cultivar_test_id_0001",
+    private val nextRotationGroupIdValue: String = "rotationgroup_test_id_0001",
 ) : IdGenerator {
     private var plantSeq = 0
     private var aliasSeq = 0
     private var cultivarSeq = 0
+    private var rotationGroupSeq = 0
 
     override fun newGardenId(): String = nextGardenIdValue
 
@@ -93,5 +95,10 @@ class FakeIdGenerator(
     override fun newCultivarId(): String {
         cultivarSeq += 1
         return if (cultivarSeq == 1) nextCultivarIdValue else "${nextCultivarIdValue}_$cultivarSeq"
+    }
+
+    override fun newRotationGroupId(): String {
+        rotationGroupSeq += 1
+        return if (rotationGroupSeq == 1) nextRotationGroupIdValue else "${nextRotationGroupIdValue}_$rotationGroupSeq"
     }
 }

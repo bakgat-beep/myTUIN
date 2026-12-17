@@ -126,6 +126,9 @@ class PlanRepositoryImpl
         override fun observeTargetsForPlan(planId: String): Flow<List<PlanTarget>> =
             planTargetDao.observeForPlan(planId).map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeTargetsInGarden(gardenId: String): Flow<List<PlanTarget>> =
+            planTargetDao.observeForGarden(gardenId).map { rows -> rows.map { it.toDomain() } }
+
         override suspend fun addTarget(
             planId: String,
             targetType: PlanTargetType,

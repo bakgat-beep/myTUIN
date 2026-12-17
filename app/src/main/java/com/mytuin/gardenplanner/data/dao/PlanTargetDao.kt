@@ -26,6 +26,15 @@ interface PlanTargetDao {
 
     @Query(
         """
+        SELECT pt.* FROM plan_target pt
+        INNER JOIN `plan` p ON pt.plan_id = p.id
+        WHERE p.garden_id = :gardenId
+        """,
+    )
+    fun observeForGarden(gardenId: String): Flow<List<PlanTargetEntity>>
+
+    @Query(
+        """
         SELECT * FROM plan_target
         WHERE plan_id = :planId
           AND target_type = :targetType

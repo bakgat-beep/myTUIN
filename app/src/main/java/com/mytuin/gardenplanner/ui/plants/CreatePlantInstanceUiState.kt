@@ -17,6 +17,7 @@ data class CreatePlantInstanceUiState(
     val isSaving: Boolean = false,
     val saveSuccess: Boolean = false,
     val errorMessage: String? = null,
+    val errorRes: Int? = null,
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
     val gardens: List<Garden> = emptyList(),
     val selectedGardenId: String? = null,

@@ -57,10 +57,12 @@ internal object MapOverlayLegendHelper {
             MapThematicOverlay.SUITABILITY ->
                 listOf(
                     MapOverlayLegendItem(R.string.map_legend_suitability_good, MapShapeStyle.overlayGoodStyle.fillColor),
+                    MapOverlayLegendItem(R.string.map_legend_suitability_possible, MapShapeStyle.overlayPossibleStyle.fillColor),
                     MapOverlayLegendItem(R.string.map_legend_suitability_conditional, MapShapeStyle.overlayCoolStyle.fillColor),
                     MapOverlayLegendItem(R.string.map_legend_suitability_marginal, MapShapeStyle.overlayModerateStyle.fillColor),
                     MapOverlayLegendItem(R.string.map_legend_suitability_unsuitable, MapShapeStyle.overlayAlertStyle.fillColor),
-                    MapOverlayLegendItem(R.string.map_legend_no_data, MapShapeStyle.overlayUnknownStyle.fillColor),
+                    MapOverlayLegendItem(R.string.map_legend_suitability_expired, MapShapeStyle.overlayExpiredStyle.fillColor),
+                    MapOverlayLegendItem(R.string.map_legend_suitability_insufficient, MapShapeStyle.overlayUnknownStyle.fillColor),
                 )
         }
 
@@ -72,7 +74,7 @@ internal object MapOverlayLegendHelper {
             RecommendationStatus.RECOMMENDED ->
                 SpaceOverlayVisual(MapShapeStyle.overlayGoodStyle, "Best", R.string.map_badge_suitability_best)
             RecommendationStatus.POSSIBLE ->
-                SpaceOverlayVisual(MapShapeStyle.overlayGoodStyle, "Good", R.string.map_badge_suitability_possible)
+                SpaceOverlayVisual(MapShapeStyle.overlayPossibleStyle, "Good", R.string.map_badge_suitability_possible)
             RecommendationStatus.CONDITIONAL ->
                 SpaceOverlayVisual(MapShapeStyle.overlayCoolStyle, "If met", R.string.map_badge_suitability_conditional)
             RecommendationStatus.MARGINAL ->
@@ -81,10 +83,11 @@ internal object MapOverlayLegendHelper {
             RecommendationStatus.UNSUITABLE,
             ->
                 SpaceOverlayVisual(MapShapeStyle.overlayAlertStyle, "Avoid", R.string.map_badge_suitability_unsuitable)
-            RecommendationStatus.INSUFFICIENT_INFORMATION,
-            RecommendationStatus.EXPIRED,
-            null,
-            ->
+            RecommendationStatus.INSUFFICIENT_INFORMATION ->
+                SpaceOverlayVisual(MapShapeStyle.overlayUnknownStyle, "Low data", R.string.map_badge_suitability_insufficient)
+            RecommendationStatus.EXPIRED ->
+                SpaceOverlayVisual(MapShapeStyle.overlayExpiredStyle, "Expired", R.string.map_badge_suitability_expired)
+            null ->
                 SpaceOverlayVisual(MapShapeStyle.overlayUnknownStyle, null)
         }
 }

@@ -172,7 +172,9 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
-                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = writeRepo,
@@ -240,7 +242,9 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
-                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
                     growingSpaceRepository = FakeGrowingSpaceRepository(),
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
@@ -406,7 +410,9 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
-                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
@@ -567,7 +573,9 @@ class EvaluateSpaceRecommendationsTest {
             val useCase =
                 EvaluateSpaceRecommendations(
                     gardenRepository = gardenRepo,
-                    areaRepository = com.mytuin.gardenplanner.testdoubles.FakeAreaRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
                     growingSpaceRepository = spaceRepo,
                     plantRepository = plantRepo,
                     plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
@@ -601,6 +609,188 @@ class EvaluateSpaceRecommendationsTest {
                         it.result == com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult.MARGINAL
                 },
             )
+        }
+
+    @Test
+    fun observeSpaceEvaluationTriggers_emits_when_recommendation_inserted() =
+        runTest {
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("p1", "Basil", containerSuitable = true, origin = DataOrigin.USER_CREATED)),
+                )
+            val recRepo = FakeRecommendationRepository()
+            val useCase =
+                EvaluateSpaceRecommendations(
+                    gardenRepository = FakeGardenRepository(),
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
+                    growingSpaceRepository = FakeGrowingSpaceRepository(),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    plantInstanceRepository = FakePlantInstanceRepository(),
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    observationRepository = FakeObservationRepository(),
+                    soilRecordRepository = FakeSoilRecordRepository(),
+                    harvestRepository = FakeHarvestRepository(),
+                    harvestLossRepository = FakeHarvestLossRepository(),
+                    problemRepository = FakeProblemRepository(),
+                    spatialObjectRepository = FakeSpatialObjectRepository(),
+                    gardenPreferenceRepository = FakeGardenPreferenceRepository(),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    activityRepository = FakeActivityRepository(),
+                    experimentRepository = FakeExperimentRepository(),
+                    recommendationRepository = recRepo,
+                    userDecisionRepository = FakeUserDecisionRepository(),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    engine = RecommendationEngine(SoilProfileEstimator()),
+                    clock = clock,
+                )
+
+            val emissions = mutableListOf<Long>()
+            val collector =
+                launch(UnconfinedTestDispatcher(testScheduler)) {
+                    useCase.observeSpaceEvaluationTriggers("g1").collect { emissions.add(it) }
+                }
+
+            recRepo.insertRecommendation(
+                Recommendation(
+                    id = "rec_new",
+                    gardenId = "g1",
+                    createdAt = clock.nowMillis(),
+                    subjectType = RecommendationSubjectType.PLANT,
+                    subjectId = "p1",
+                    recommendationType = ActivityType.PLANTING,
+                    status = RecommendationStatus.RECOMMENDED,
+                    confidence = Confidence.HIGH,
+                    overallResult = "recommended",
+                    expiresAt = null,
+                    context = "growing_space:bed1",
+                    notes = null,
+                ),
+            )
+            collector.cancel()
+
+            assertTrue("Expected trigger emission after recommendation insert, got ${emissions.size}", emissions.size >= 2)
+        }
+
+    @Test
+    fun archived_historical_plant_participates_in_rotation_penalty_while_excluded_from_catalog() =
+        runTest {
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(
+                        Garden(
+                            id = "g1",
+                            name = "Plot",
+                            description = null,
+                            countryCode = "NL",
+                            region = null,
+                            locality = null,
+                            latitude = null,
+                            longitude = null,
+                            timezone = null,
+                            hemisphere = Hemisphere.NORTHERN,
+                            status = RecordStatus.ACTIVE,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val spaceRepo =
+                FakeGrowingSpaceRepository().apply {
+                    insert(
+                        GrowingSpace(
+                            id = "bed1",
+                            gardenId = "g1",
+                            name = "Main Bed",
+                            spaceType = GrowingSpaceType.RAISED_BED,
+                            status = RecordStatus.ACTIVE,
+                            geometry = null,
+                            lengthMetres = 2.0,
+                            widthMetres = 1.0,
+                            heightMetres = null,
+                            diameterMetres = null,
+                            areaSquareMetres = 2.0,
+                            volumeCubicMetres = null,
+                            description = null,
+                            areaId = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+            val archivedSolanaceae =
+                samplePlant("p_old_eggplant", "Old Eggplant", containerSuitable = true, origin = DataOrigin.USER_CREATED)
+                    .copy(status = RecordStatus.ARCHIVED)
+            val activePepper =
+                samplePlant("p_pepper", "Bell Pepper", containerSuitable = true, origin = DataOrigin.USER_CREATED)
+            val plantRepo = FakePlantRepository(initialPlants = listOf(archivedSolanaceae, activePepper))
+            val instanceRepo =
+                FakePlantInstanceRepository().apply {
+                    insert(
+                        com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+                            id = "pi_arch",
+                            gardenId = "g1",
+                            plantId = "p_old_eggplant",
+                            status = RecordStatus.ARCHIVED,
+                            cultivarId = null,
+                            growingSpaceId = "bed1",
+                            spatialObjectId = null,
+                            name = "Old Eggplant",
+                            quantity = 1,
+                            plannedDate = null,
+                            plantedDate = null,
+                            expectedEndDate = null,
+                            removedDate =
+                                com.mytuin.gardenplanner.domain.model.garden
+                                    .KnownDate(java.time.LocalDate.of(2023, 8, 1)),
+                            plantingStock = null,
+                            lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.HARVESTED,
+                            geometry = null,
+                            notes = null,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    )
+                }
+
+            val useCase =
+                EvaluateSpaceRecommendations(
+                    gardenRepository = gardenRepo,
+                    areaRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeAreaRepository(),
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    plantInstanceRepository = instanceRepo,
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    observationRepository = FakeObservationRepository(),
+                    soilRecordRepository = FakeSoilRecordRepository(),
+                    harvestRepository = FakeHarvestRepository(),
+                    harvestLossRepository = FakeHarvestLossRepository(),
+                    problemRepository = FakeProblemRepository(),
+                    spatialObjectRepository = FakeSpatialObjectRepository(),
+                    gardenPreferenceRepository = FakeGardenPreferenceRepository(),
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    activityRepository = FakeActivityRepository(),
+                    experimentRepository = FakeExperimentRepository(),
+                    recommendationRepository = FakeRecommendationRepository(),
+                    userDecisionRepository = FakeUserDecisionRepository(),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    engine = RecommendationEngine(SoilProfileEstimator()),
+                    clock = clock,
+                )
+
+            val report = useCase("g1", "bed1")!!
+            assertEquals(listOf("p_pepper"), report.evaluations.map { it.plant.id })
+            val pepperEval = report.evaluations.single()
+            val rotFactor = pepperEval.factors.firstOrNull { it.ruleId == RecommendationRuleRegistry.RULE_ROTATION_HISTORY }
+            assertEquals(com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult.MARGINAL, rotFactor?.result)
         }
 
     private fun samplePlant(

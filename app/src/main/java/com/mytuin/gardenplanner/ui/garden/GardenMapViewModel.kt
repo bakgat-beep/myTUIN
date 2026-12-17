@@ -5,16 +5,21 @@ import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.recommendations.SoilProfileEstimator
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
 import com.mytuin.gardenplanner.domain.repository.MeasurementRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
+import com.mytuin.gardenplanner.domain.repository.PlanRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
+import com.mytuin.gardenplanner.domain.repository.RecommendationRepository
 import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
 import com.mytuin.gardenplanner.domain.time.Clock
@@ -80,6 +85,8 @@ class GardenMapViewModel
         private val plantKnowledgeWriteRepository: PlantKnowledgeWriteRepository,
         private val plantInstanceHistoryRepository: PlantInstanceHistoryRepository,
         private val rotationGroupRepository: RotationGroupRepository,
+        private val planRepository: PlanRepository,
+        private val recommendationRepository: RecommendationRepository,
         private val evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
         private val soilProfileEstimator: SoilProfileEstimator,
         private val clock: Clock,
@@ -339,35 +346,45 @@ class GardenMapViewModel
                 buildSuitabilityFlow(garden.id),
                 gardens,
                 _filterState,
-            ) { base, overlay, suitabilityBySpace, gardenList, filters ->
+            ) { base, overlay, suitabilityState, gardenList, filters ->
                 buildState(
                     garden = garden,
                     base = base,
-                    overlay = overlay.copy(suitabilityBySpaceId = suitabilityBySpace),
+                    overlay = overlay.copy(suitabilityBySpaceId = suitabilityState.bySpaceId),
+                    suitabilityEvaluationFailed = suitabilityState.failed,
                     gardenList = gardenList,
                     filters = filters,
                 )
             }
         }
 
-        private fun buildSuitabilityFlow(gardenId: String): Flow<Map<String, RecommendationStatus>> =
+        private data class SuitabilityEvaluationState(
+            val bySpaceId: Map<String, RecommendationStatus> = emptyMap(),
+            val failed: Boolean = false,
+        )
+
+        private fun buildSuitabilityFlow(gardenId: String): Flow<SuitabilityEvaluationState> =
             _filterState
                 .map { state ->
                     if (state.activeOverlay == MapThematicOverlay.SUITABILITY) state.selectedSuitabilityPlantId else null
                 }.distinctUntilChanged()
                 .flatMapLatest { plantId ->
                     if (plantId == null) {
-                        flowOf(emptyMap())
+                        flowOf(SuitabilityEvaluationState())
                     } else {
                         evaluateSpaceRecommendations
                             .observeSpaceEvaluationTriggers(gardenId)
                             .map {
-                                evaluateSpaceRecommendations
-                                    .evaluatePlantAcrossSpaces(gardenId, plantId)
-                                    .associate { eval -> eval.space.id to eval.evaluation.status }
+                                val results =
+                                    evaluateSpaceRecommendations
+                                        .evaluatePlantAcrossSpaces(gardenId, plantId)
+                                        .associate { eval -> eval.space.id to eval.evaluation.status }
+                                SuitabilityEvaluationState(bySpaceId = results, failed = false)
+                            }.catch {
+                                emit(SuitabilityEvaluationState(bySpaceId = emptyMap(), failed = true))
                             }
                     }
-                }.catch { emit(emptyMap()) }
+                }
 
         private fun buildOverlayDataFlow(gardenId: String): Flow<MapOverlayData> {
             val experimentsWithLinksFlow =
@@ -376,6 +393,13 @@ class GardenMapViewModel
                     experimentRepository.observeLinksInGarden(gardenId),
                 ) { experiments, links ->
                     experiments to links
+                }
+            val planTargetsAndRecsFlow =
+                combine(
+                    planRepository.observeTargetsInGarden(gardenId),
+                    recommendationRepository.observeRecommendationsInGarden(gardenId),
+                ) { planTargets, recommendations ->
+                    planTargets to recommendations
                 }
             val historyTriggerFlow =
                 observePlantInstancesInGarden(gardenId, includeArchived = true).map {
@@ -399,8 +423,9 @@ class GardenMapViewModel
                 ) { activities, problems, expPair ->
                     Triple(activities, problems, expPair)
                 },
+                planTargetsAndRecsFlow,
                 historyTriggerFlow,
-            ) { soilTriple, eventTriple, historyBySpace ->
+            ) { soilTriple, eventTriple, planTargetsAndRecs, historyBySpace ->
                 MapOverlayData(
                     measurements = soilTriple.first,
                     observations = soilTriple.second,
@@ -410,6 +435,8 @@ class GardenMapViewModel
                     experiments = eventTriple.third.first,
                     experimentLinks = eventTriple.third.second,
                     plantHistoryBySpaceId = historyBySpace,
+                    planTargets = planTargetsAndRecs.first,
+                    recommendations = planTargetsAndRecs.second,
                 )
             }
         }
@@ -418,6 +445,7 @@ class GardenMapViewModel
             garden: Garden,
             base: MapBaseData,
             overlay: MapOverlayData,
+            suitabilityEvaluationFailed: Boolean,
             gardenList: List<Garden>,
             filters: MapFilterState,
         ): GardenMapUiState {
@@ -433,12 +461,57 @@ class GardenMapViewModel
                     cultivarMap = cultivarMap,
                     excludedLifecycles = if (filters.showHistoricalPlants) emptySet() else MapShapeBuilder.PAST_LIFECYCLES,
                 )
+            val suitabilityPlantOptions =
+                base.plants
+                    .filter { it.status == RecordStatus.ACTIVE && it.isCatalogVisible() }
+                    .sortedBy { it.canonicalName.lowercase() }
+                    .map { MapFilterOption(id = it.id, label = it.canonicalName) }
             val effectiveFilters =
                 MapFilterMetadataBuilder.sanitizeFilters(
                     filters = filters,
                     validAreaIds = base.areas.mapTo(mutableSetOf()) { it.id },
                     options = filterOptions,
+                    validSuitabilityPlantIds = suitabilityPlantOptions.mapTo(mutableSetOf()) { it.id },
                 )
+            val allShapes =
+                buildAllShapesForState(
+                    garden = garden,
+                    base = base,
+                    overlay = overlay,
+                    nowMillis = nowMillis,
+                    activeInstances = activeInstances,
+                    plantMap = plantMap,
+                    cultivarMap = cultivarMap,
+                    seasonMatchByPlantId = seasonMatchByPlantId,
+                    effectiveFilters = effectiveFilters,
+                )
+            if (allShapes.isEmpty()) return GardenMapUiState.NoGeometries
+            val visibleShapes = allShapes.filter { effectiveFilters.isShapeVisible(it) }
+            if (visibleShapes.isEmpty()) return GardenMapUiState.AllLayersHidden
+            return buildReadyState(
+                garden = garden,
+                base = base,
+                visibleShapes = visibleShapes,
+                effectiveFilters = effectiveFilters,
+                gardenList = gardenList,
+                filterOptions = filterOptions,
+                suitabilityPlantOptions = suitabilityPlantOptions,
+                suitabilityEvaluationFailed = suitabilityEvaluationFailed,
+            )
+        }
+
+        @Suppress("LongParameterList")
+        private fun buildAllShapesForState(
+            garden: Garden,
+            base: MapBaseData,
+            overlay: MapOverlayData,
+            nowMillis: Long,
+            activeInstances: List<PlantInstance>,
+            plantMap: Map<String, Plant>,
+            cultivarMap: Map<String, Cultivar>,
+            seasonMatchByPlantId: Map<String, MapSeasonMatch>,
+            effectiveFilters: MapFilterState,
+        ): List<MapShape> {
             val (tagsBySpaceId, tagsByAreaId) =
                 MapShapeBuilder.buildFilterTagMaps(
                     base.spaces,
@@ -447,24 +520,18 @@ class GardenMapViewModel
                     seasonMatchByPlantId,
                 )
             val overlayContext = MapShapeBuilder.buildOverlayContext(garden, nowMillis, overlay, base, activeInstances, plantMap)
-            val allShapes =
-                MapShapeBuilder.buildCombinedShapes(
-                    base = base,
-                    activeInstances = activeInstances,
-                    plantMap = plantMap,
-                    cultivarMap = cultivarMap,
-                    seasonMatchByPlantId = seasonMatchByPlantId,
-                    effectiveFilters = effectiveFilters,
-                    overlayContext = overlayContext,
-                    tagsBySpaceId = tagsBySpaceId,
-                    tagsByAreaId = tagsByAreaId,
-                    soilProfileEstimator = soilProfileEstimator,
-                )
-
-            if (allShapes.isEmpty()) return GardenMapUiState.NoGeometries
-            val visibleShapes = allShapes.filter { effectiveFilters.isShapeVisible(it) }
-            if (visibleShapes.isEmpty()) return GardenMapUiState.AllLayersHidden
-            return buildReadyState(garden, base, visibleShapes, effectiveFilters, gardenList, filterOptions)
+            return MapShapeBuilder.buildCombinedShapes(
+                base = base,
+                activeInstances = activeInstances,
+                plantMap = plantMap,
+                cultivarMap = cultivarMap,
+                seasonMatchByPlantId = seasonMatchByPlantId,
+                effectiveFilters = effectiveFilters,
+                overlayContext = overlayContext,
+                tagsBySpaceId = tagsBySpaceId,
+                tagsByAreaId = tagsByAreaId,
+                soilProfileEstimator = soilProfileEstimator,
+            )
         }
 
         @Suppress("LongParameterList")
@@ -475,6 +542,8 @@ class GardenMapViewModel
             effectiveFilters: MapFilterState,
             gardenList: List<Garden>,
             filterOptions: MapFilterOptions,
+            suitabilityPlantOptions: List<MapFilterOption>,
+            suitabilityEvaluationFailed: Boolean,
         ): GardenMapUiState.Ready =
             GardenMapUiState.Ready(
                 gardenName = garden.name,
@@ -489,11 +558,8 @@ class GardenMapViewModel
                 overlayLegend = MapThematicOverlayEvaluator.legendFor(effectiveFilters.activeOverlay),
                 gardens = gardenList,
                 filterOptions = filterOptions,
-                suitabilityPlantOptions =
-                    base.plants
-                        .filter { it.status == RecordStatus.ACTIVE && it.isCatalogVisible() }
-                        .sortedBy { it.canonicalName.lowercase() }
-                        .map { MapFilterOption(id = it.id, label = it.canonicalName) },
+                suitabilityPlantOptions = suitabilityPlantOptions,
+                suitabilityEvaluationFailed = suitabilityEvaluationFailed,
                 occupiedGeometries = base.spaces.mapNotNull { it.geometry } + base.objects.map { it.geometry },
             )
     }

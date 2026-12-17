@@ -101,6 +101,7 @@ class PlantImportExportViewModelTest {
                 rotationGroupRepository = rotationGroupRepo,
                 fileAccess = fileAccess,
                 clock = clock,
+                ioDispatcher = testDispatcher,
             )
     }
 

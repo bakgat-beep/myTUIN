@@ -338,6 +338,21 @@ class GardenHistoryTimelineTest {
         val timeline = GardenHistoryTimeline.build(now, emptyList(), emptyList(), plantings)!!
         assertTrue(timeline.viewport.maxX >= 75.0)
         assertTrue(timeline.viewport.maxY >= 40.0)
-        assertEquals("Sungold", timeline.plantingsAt(tMid).single().cultivarName)
+        val pastEntry = timeline.plantingsAt(tMid).single()
+        assertEquals("Sungold", pastEntry.cultivarName)
+        assertTrue(pastEntry.cultivarIsCurrent)
+        assertTrue(!timeline.plantingsAt(now).single().cultivarIsCurrent)
+    }
+
+    @Test
+    fun `space whose geometry is cleared shows prior geometry before clear and unplaced after`() {
+        val placedGeom = polygonX(2.0)
+        val history = listOf(spaceHistoryRow(geometry = placedGeom, validFrom = t0, validTo = t1))
+        val spaces = listOf(spaceSnapshot(createdAt = t0, currentGeometry = null, history = history))
+        val timeline = GardenHistoryTimeline.build(now, spaces, emptyList())!!
+
+        assertEquals(placedGeom, timeline.shapesAt(tMid).single().geometry)
+        assertTrue(timeline.shapesAt(t1).isEmpty())
+        assertTrue(timeline.shapesAt(now).isEmpty())
     }
 }

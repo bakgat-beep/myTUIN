@@ -87,9 +87,9 @@ class ProblemRepositoryImpl
 
         override suspend fun insert(problem: Problem) {
             requireGardenExists(problem.gardenId)
-            problem.areaId?.let { requireAreaExists(it) }
-            problem.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-            problem.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            problem.areaId?.let { requireAreaInGarden(it, problem.gardenId) }
+            problem.growingSpaceId?.let { requireGrowingSpaceInGarden(it, problem.gardenId) }
+            problem.plantInstanceId?.let { requirePlantInstanceInGarden(it, problem.gardenId) }
             try {
                 problemDao.insert(problem.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -103,9 +103,9 @@ class ProblemRepositoryImpl
 
         override suspend fun update(problem: Problem) {
             requireGardenExists(problem.gardenId)
-            problem.areaId?.let { requireAreaExists(it) }
-            problem.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-            problem.plantInstanceId?.let { requirePlantInstanceExists(it) }
+            problem.areaId?.let { requireAreaInGarden(it, problem.gardenId) }
+            problem.growingSpaceId?.let { requireGrowingSpaceInGarden(it, problem.gardenId) }
+            problem.plantInstanceId?.let { requirePlantInstanceInGarden(it, problem.gardenId) }
             try {
                 val rows = problemDao.update(problem.toEntity())
                 if (rows == 0) {
@@ -125,15 +125,7 @@ class ProblemRepositoryImpl
             status: ProblemStatus,
             updatedAt: Long,
         ) {
-            val existing = problemDao.getById(id) ?: throw NotFoundError("Problem", id)
-            val nextResolvedAt =
-                if (status == ProblemStatus.RESOLVED) {
-                    existing.resolved_at ?: updatedAt
-                } else {
-                    null
-                }
-            val rows = problemDao.updateStatus(id, status, updatedAt, nextResolvedAt)
-            if (rows == 0) {
+            if (!problemDao.updateStatusAtomic(id, status, updatedAt)) {
                 throw NotFoundError("Problem", id)
             }
         }
@@ -174,8 +166,14 @@ class ProblemRepositoryImpl
             evidenceDirection: ProblemEvidenceDirection?,
             notes: String?,
         ) {
-            requireProblemExists(problemId)
-            requireObservationExists(observationId)
+            val problem = requireProblemExists(problemId)
+            val observation = requireObservationExists(observationId)
+            if (problem.garden_id != observation.garden_id) {
+                throw ValidationError(
+                    field = "observation_id",
+                    reason = "Observation $observationId belongs to a different garden than problem $problemId",
+                )
+            }
             problemObservationDao.upsert(
                 ProblemObservationEntity(
                     problem_id = problemId,
@@ -201,43 +199,71 @@ class ProblemRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireGrowingSpaceExists(growingSpaceId: String) {
-            growingSpaceDao.getById(growingSpaceId)
-                ?: throw ValidationError(
+        private suspend fun requireGrowingSpaceInGarden(
+            growingSpaceId: String,
+            gardenId: String,
+        ) {
+            val space =
+                growingSpaceDao.getById(growingSpaceId)
+                    ?: throw ValidationError(
+                        field = "growing_space_id",
+                        reason = "GrowingSpace does not exist: $growingSpaceId",
+                    )
+            if (space.garden_id != gardenId) {
+                throw ValidationError(
                     field = "growing_space_id",
-                    reason = "GrowingSpace does not exist: $growingSpaceId",
+                    reason = "GrowingSpace $growingSpaceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requirePlantInstanceExists(plantInstanceId: String) {
-            plantInstanceDao.getById(plantInstanceId)
-                ?: throw ValidationError(
+        private suspend fun requirePlantInstanceInGarden(
+            plantInstanceId: String,
+            gardenId: String,
+        ) {
+            val instance =
+                plantInstanceDao.getById(plantInstanceId)
+                    ?: throw ValidationError(
+                        field = "plant_instance_id",
+                        reason = "PlantInstance does not exist: $plantInstanceId",
+                    )
+            if (instance.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plant_instance_id",
-                    reason = "PlantInstance does not exist: $plantInstanceId",
+                    reason = "PlantInstance $plantInstanceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireProblemExists(problemId: String) {
+        private suspend fun requireProblemExists(problemId: String) =
             problemDao.getById(problemId)
                 ?: throw ValidationError(
                     field = "problem_id",
                     reason = "Problem does not exist: $problemId",
                 )
-        }
 
-        private suspend fun requireObservationExists(observationId: String) {
+        private suspend fun requireObservationExists(observationId: String) =
             observationDao.getById(observationId)
                 ?: throw ValidationError(
                     field = "observation_id",
                     reason = "Observation does not exist: $observationId",
                 )
-        }
     }

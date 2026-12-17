@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.mytuin.gardenplanner.data.entities.PlantMultiValueEntity
 import com.mytuin.gardenplanner.domain.vocabulary.PlantMultiValueKind
 import kotlinx.coroutines.flow.Flow
@@ -44,4 +45,26 @@ interface PlantMultiValueDao {
         plantId: String,
         kind: PlantMultiValueKind,
     )
+
+    @Query("DELETE FROM plant_multi_value WHERE plant_id = :plantId")
+    suspend fun deleteForPlant(plantId: String)
+
+    @Transaction
+    suspend fun replaceForPlantByKind(
+        plantId: String,
+        kind: PlantMultiValueKind,
+        values: List<PlantMultiValueEntity>,
+    ) {
+        deleteForPlantByKind(plantId, kind)
+        values.forEach { upsert(it) }
+    }
+
+    @Transaction
+    suspend fun replaceForPlant(
+        plantId: String,
+        values: List<PlantMultiValueEntity>,
+    ) {
+        deleteForPlant(plantId)
+        values.forEach { upsert(it) }
+    }
 }

@@ -42,6 +42,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
+import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Season
@@ -582,6 +584,259 @@ class RecommendationAuditRegressionTest {
         allIds.forEach { id ->
             assertTrue("Expected CatalogPlantProblems guide for $id", CatalogPlantProblems.forPlant(id).isNotEmpty())
         }
+    }
+
+    @Test
+    fun resistant_to_suppresses_soilborne_disease_history_penalty() {
+        val kale = samplePlant("plant_kale", "Kale", family = "Brassicaceae")
+        val resolvedClubroot =
+            sampleProblem("p_club", "Clubroot", ProblemCategory.DISEASE, ProblemStatus.RESOLVED, severity = ProblemSeverity.MAJOR)
+                .copy(updatedAt = epochMillis(2024, 5, 1))
+        val resistantBundle =
+            PlantKnowledgeBundle(
+                plant = kale,
+                problemRelationships =
+                    listOf(
+                        PlantProblemRelationship(
+                            plantId = "plant_kale",
+                            cultivarId = null,
+                            problemId = "p_club",
+                            relationshipType = PlantProblemRelationshipType.RESISTANT_TO,
+                            responseCharacteristic = null,
+                            growthStage = null,
+                            severity = null,
+                            reason = "Clubroot resistant",
+                            sourceId = null,
+                            confidence = Confidence.HIGH,
+                            notes = null,
+                        ),
+                    ),
+            )
+        val context =
+            GardenContextInput(
+                garden = sampleGarden(Hemisphere.NORTHERN),
+                space = sampleSpace("space-1", "Bed 1"),
+                nowMillis = nhSpringMillis,
+                problems = listOf(resolvedClubroot),
+                allPlantsById = mapOf("plant_kale" to kale),
+            )
+
+        val eval = engine.evaluateSpace(context, listOf(resistantBundle)).evaluations.single()
+        assertFalse(eval.factors.any { it.ruleId == RecommendationRuleRegistry.RULE_SOILBORNE_DISEASE_HISTORY })
+    }
+
+    @Test
+    fun two_marginal_factors_produce_marginal_status_even_when_mitigable_condition_present() {
+        val tomato =
+            samplePlant("plant_tomato", "Tomato", family = "Solanaceae")
+                .copy(supportRequirement = SupportRequirement.REQUIRED)
+        val bundle =
+            PlantKnowledgeBundle(
+                plant = tomato,
+                numericFacts =
+                    listOf(
+                        PlantNumericFact("plant_tomato", PlantNumericFactKind.SPACING, 40.0, 60.0, 50.0, QuantityUnit.CENTIMETRE, null),
+                    ),
+            )
+        // Narrow 25cm width (MARGINAL) + high humidity fungal risk (MARGINAL) + missing trellis (ConditionRequirement)
+        val narrowBed = sampleSpace("space-1", "Narrow Box").copy(widthMetres = 0.25, lengthMetres = 2.0, areaSquareMetres = 0.5)
+        val context =
+            GardenContextInput(
+                garden = sampleGarden(Hemisphere.NORTHERN),
+                space = narrowBed,
+                nowMillis = nhSpringMillis,
+                measurements = listOf(sampleMeasurement("m_hum", MeasurementProperty.HUMIDITY, 85.0, QuantityUnit.PERCENT)),
+            )
+
+        val eval = engine.evaluateSpace(context, listOf(bundle)).evaluations.single()
+        assertTrue(eval.factors.none { it.result == RecommendationFactorResult.POOR })
+        assertTrue(eval.factors.count { it.result == RecommendationFactorResult.MARGINAL } >= 2)
+        assertTrue(eval.conditionsRequired.isNotEmpty())
+        assertEquals(RecommendationStatus.MARGINAL, eval.status)
+    }
+
+    @Test
+    fun summer_shade_reach_caps_distance_and_wrong_side_centroid_bed_does_not_shade() {
+        val lettuce = samplePlant("plant_lettuce", "Lettuce", family = "Asteraceae")
+        val tomato = samplePlant("plant_tomato", "Tomato", family = "Solanaceae")
+        val targetBed = sampleSpace("space-1", "Target Bed", geom = rectGeometry(0.0, 0.0, 1.0, 1.0))
+        // North bed 2.0m north: exceeds ~1.3m SH summer reach for 200cm height diff (2.0 * 0.65 = 1.3m)
+        val distantNorthBed = sampleSpace("space-north", "North Bed", geom = rectGeometry(0.0, 3.0, 1.0, 4.0))
+        // Surrounding L-shaped bed centered south (centroid y < 0.5) despite narrow finger extending north to y = 2.0
+        val surroundingWrongSideGeom =
+            Geometry.Polygon(
+                ring =
+                    listOf(
+                        Coordinate(-2.0, -4.0),
+                        Coordinate(3.0, -4.0),
+                        Coordinate(3.0, 2.0),
+                        Coordinate(2.7, 2.0),
+                        Coordinate(2.7, -1.5),
+                        Coordinate(-2.0, -1.5),
+                        Coordinate(-2.0, -4.0),
+                    ),
+            )
+        val wrongSideBed = sampleSpace("space-south", "South Wrap Bed", geom = surroundingWrongSideGeom)
+        val lettuceBundle =
+            PlantKnowledgeBundle(
+                plant = lettuce,
+                numericFacts =
+                    listOf(
+                        PlantNumericFact(
+                            "plant_lettuce",
+                            PlantNumericFactKind.MATURE_HEIGHT,
+                            15.0,
+                            25.0,
+                            20.0,
+                            QuantityUnit.CENTIMETRE,
+                            null,
+                        ),
+                    ),
+            )
+        val tallFact =
+            mapOf(
+                "plant_tomato" to
+                    listOf(
+                        PlantNumericFact(
+                            "plant_tomato",
+                            PlantNumericFactKind.MATURE_HEIGHT,
+                            180.0,
+                            240.0,
+                            220.0,
+                            QuantityUnit.CENTIMETRE,
+                            null,
+                        ),
+                    ),
+            )
+
+        val summerCtx =
+            GardenContextInput(
+                garden = sampleGarden(Hemisphere.SOUTHERN),
+                space = targetBed,
+                allSpacesInGarden = listOf(targetBed, distantNorthBed),
+                nowMillis = epochMillis(2026, 12, 10),
+                plantInstances =
+                    listOf(
+                        sampleInstance("t_north", "plant_tomato", "space-north", PlantInstanceLifecycle.PLANTED),
+                    ),
+                allPlantsById = mapOf("plant_lettuce" to lettuce, "plant_tomato" to tomato),
+                numericFactsByPlantId = tallFact,
+            )
+        val summerEval = engine.evaluateSpace(summerCtx, listOf(lettuceBundle)).evaluations.single()
+        assertFalse(
+            summerEval.factors.any {
+                it.ruleId == RecommendationRuleRegistry.RULE_NEARBY_ADJACENCY &&
+                    it.shortSummary.contains("Potential shade")
+            },
+        )
+
+        val wrongSideCtx =
+            GardenContextInput(
+                garden = sampleGarden(Hemisphere.SOUTHERN),
+                space = targetBed,
+                allSpacesInGarden = listOf(targetBed, wrongSideBed),
+                nowMillis = epochMillis(2026, 6, 10),
+                plantInstances =
+                    listOf(
+                        sampleInstance("t_south", "plant_tomato", "space-south", PlantInstanceLifecycle.PLANTED),
+                    ),
+                allPlantsById = mapOf("plant_lettuce" to lettuce, "plant_tomato" to tomato),
+                numericFactsByPlantId = tallFact,
+            )
+        val wrongSideEval = engine.evaluateSpace(wrongSideCtx, listOf(lettuceBundle)).evaluations.single()
+        assertFalse(
+            wrongSideEval.factors.any {
+                it.ruleId == RecommendationRuleRegistry.RULE_NEARBY_ADJACENCY &&
+                    it.shortSummary.contains("Potential shade")
+            },
+        )
+    }
+
+    @Test
+    fun distant_pollination_partner_uses_environmental_constraint_and_container_volume_filters_units() {
+        val apple =
+            samplePlant("plant_apple", "Apple", family = "Rosaceae")
+                .copy(pollinationRequirement = PollinationRequirement.CROSS_POLLINATION_REQUIRED)
+        val crabapple = samplePlant("plant_crab", "Crabapple", family = "Rosaceae")
+        val targetPot =
+            sampleSpace("space-1", "Balcony Pot", geom = rectGeometry(0.0, 0.0, 0.4, 0.4))
+                .copy(
+                    spaceType = GrowingSpaceType.POT,
+                    lengthMetres = null,
+                    widthMetres = null,
+                    areaSquareMetres = null,
+                    volumeCubicMetres = 0.01,
+                )
+        val farBed = sampleSpace("space-far", "Far Orchard", geom = rectGeometry(31.0, 0.0, 32.0, 1.0))
+        val pollRel =
+            PlantRelationship(
+                plantId = "plant_apple",
+                relatedPlantId = "plant_crab",
+                relationshipType = PlantRelationshipType.POLLINATION_PARTNER,
+                strength = null,
+                reason = null,
+                sourceId = null,
+                confidence = Confidence.HIGH,
+                notes = null,
+            )
+        val cmSizeBundle =
+            PlantKnowledgeBundle(
+                plant = apple,
+                relationships = listOf(pollRel),
+                numericFacts =
+                    listOf(
+                        PlantNumericFact(
+                            "plant_apple",
+                            PlantNumericFactKind.CONTAINER_SIZE,
+                            50.0,
+                            60.0,
+                            50.0,
+                            QuantityUnit.CENTIMETRE,
+                            null,
+                        ),
+                    ),
+            )
+        val mlSizeBundle =
+            PlantKnowledgeBundle(
+                plant = apple,
+                relationships = listOf(pollRel),
+                numericFacts =
+                    listOf(
+                        PlantNumericFact(
+                            "plant_apple",
+                            PlantNumericFactKind.CONTAINER_SIZE,
+                            15000.0,
+                            20000.0,
+                            15000.0,
+                            QuantityUnit.MILLILITRE,
+                            null,
+                        ),
+                    ),
+            )
+        val context =
+            GardenContextInput(
+                garden = sampleGarden(Hemisphere.SOUTHERN),
+                space = targetPot,
+                allSpacesInGarden = listOf(targetPot, farBed),
+                nowMillis = nhSpringMillis,
+                plantInstances = listOf(sampleInstance("crab_1", "plant_crab", "space-far", PlantInstanceLifecycle.PLANTED)),
+                allPlantsById = mapOf("plant_apple" to apple, "plant_crab" to crabapple),
+                relationshipsByPlantId = mapOf("plant_apple" to listOf(pollRel)),
+            )
+
+        val cmEval = engine.evaluateSpace(context, listOf(cmSizeBundle)).evaluations.single()
+        val pollFactor = cmEval.factors.first { it.ruleId == RecommendationRuleRegistry.RULE_POLLINATION_PARTNER }
+        assertEquals(RecommendationFactorResult.MARGINAL, pollFactor.result)
+        assertEquals(RecommendationReasonType.ENVIRONMENTAL_CONSTRAINT, pollFactor.reasonType)
+        assertFalse(cmEval.factors.any { it.shortSummary.contains("Container volume") })
+
+        val mlEval = engine.evaluateSpace(context, listOf(mlSizeBundle)).evaluations.single()
+        assertTrue(
+            mlEval.factors.any {
+                it.ruleId == RecommendationRuleRegistry.RULE_CONTAINER_FIT &&
+                    it.shortSummary.contains("Container volume 10L < 15L")
+            },
+        )
     }
 
     private fun epochMillis(

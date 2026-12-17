@@ -23,20 +23,29 @@ class GardenReminderWorker
             try {
                 val runResult = runReminderCheck()
                 if (runResult.outcome == ReminderRunOutcome.FAILED) {
-                    Log.w(TAG, "Reminder delivery failed; scheduling retry")
-                    Result.retry()
+                    Log.w(TAG, "Reminder delivery failed; handling retry")
+                    retryOrFail()
                 } else {
                     Result.success()
                 }
             } catch (e: DomainError) {
                 Log.w(TAG, "Domain error during background reminder evaluation", e)
-                Result.retry()
+                retryOrFail()
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Transient state error during background reminder evaluation", e)
+                retryOrFail()
+            }
+
+        private fun retryOrFail(): Result =
+            if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                Log.e(TAG, "Reminder worker reached max retry attempts ($MAX_RETRY_ATTEMPTS); failing")
+                Result.failure()
+            } else {
                 Result.retry()
             }
 
         private companion object {
             const val TAG = "GardenReminderWorker"
+            const val MAX_RETRY_ATTEMPTS = 3
         }
     }

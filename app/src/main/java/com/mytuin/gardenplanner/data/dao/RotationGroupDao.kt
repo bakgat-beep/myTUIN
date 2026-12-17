@@ -3,6 +3,7 @@ package com.mytuin.gardenplanner.data.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Upsert
 import com.mytuin.gardenplanner.data.entities.RotationGroupEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -10,6 +11,12 @@ import kotlinx.coroutines.flow.Flow
 interface RotationGroupDao {
     @Insert
     suspend fun insert(group: RotationGroupEntity)
+
+    @Upsert
+    suspend fun upsert(group: RotationGroupEntity)
+
+    @Query("SELECT * FROM rotation_group ORDER BY name")
+    suspend fun getAll(): List<RotationGroupEntity>
 
     @Query("SELECT * FROM rotation_group WHERE id = :id")
     suspend fun getById(id: String): RotationGroupEntity?

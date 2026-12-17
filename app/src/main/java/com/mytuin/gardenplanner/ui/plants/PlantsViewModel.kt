@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
+import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -29,6 +31,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +60,7 @@ class PlantsViewModel
         private val observePlantInstancesInGarden: ObservePlantInstancesInGarden,
         private val observeGrowingSpacesInGarden: ObserveGrowingSpacesInGarden,
         private val plantRepository: PlantRepository,
+        private val plantKnowledgeWriteRepository: PlantKnowledgeWriteRepository,
         private val rotationGroupRepository: RotationGroupRepository,
         private val evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
         private val saveCustomCultivar: SaveCustomCultivar,
@@ -65,6 +71,7 @@ class PlantsViewModel
         private var aliasesByPlantId: Map<String, List<String>> = emptyMap()
         private var cultivarsByPlantId: Map<String, List<String>> = emptyMap()
         private var allCultivars: List<Cultivar> = emptyList()
+        private var cultivarOverridesById: Map<String, CultivarTraitOverride> = emptyMap()
         private var rotationGroupIdsByPlantId: Map<String, Set<String>> = emptyMap()
         private var rolesByPlantId: Map<String, Set<PlantRole>> = emptyMap()
         private var suitablePlantIds: Set<String>? = null
@@ -86,14 +93,16 @@ class PlantsViewModel
                     observePlants(),
                     plantRepository.observeAllAliases(),
                     plantRepository.observeAllCultivars(),
-                ) { rawPlants, aliases, cultivars ->
+                    plantRepository.observeAllMultiValues(),
+                    plantKnowledgeWriteRepository.observeAllCultivarOverrides(),
+                ) { rawPlants, aliases, cultivars, multiValues, overrides ->
                     val plants = rawPlants.filter { it.isCatalogVisible() }
                     val visibleCultivars = cultivars.filter { it.isCatalogVisible() }
-                    val multiValues = runCatching { plantRepository.getAllMultiValues() }.getOrDefault(emptyList())
                     CatalogSnapshot(
                         plants = plants,
                         aliasesByPlantId = aliases.groupBy(keySelector = { it.plantId }, valueTransform = { it.alias }),
                         cultivars = visibleCultivars,
+                        cultivarOverridesById = overrides.associateBy { it.cultivarId },
                         rotationIdsByPlantId =
                             multiValues
                                 .filterIsInstance<PlantMultiValue.Rotation>()
@@ -111,6 +120,7 @@ class PlantsViewModel
                 }.collect { snapshot ->
                     aliasesByPlantId = snapshot.aliasesByPlantId
                     allCultivars = snapshot.cultivars
+                    cultivarOverridesById = snapshot.cultivarOverridesById
                     cultivarsByPlantId = snapshot.cultivars.groupBy(keySelector = { it.plantId }, valueTransform = { it.name })
                     rotationGroupIdsByPlantId = snapshot.rotationIdsByPlantId
                     rolesByPlantId = snapshot.rolesByPlantId
@@ -348,9 +358,15 @@ class PlantsViewModel
                     observeGrowingSpacesInGarden(gardenId)
                         .first()
                         .filter { it.status == RecordStatus.ACTIVE }
+                val reports =
+                    coroutineScope {
+                        spaces
+                            .map { space ->
+                                async { evaluateSpaceRecommendations(gardenId, space.id) }
+                            }.awaitAll()
+                    }
                 val matchedIds = mutableSetOf<String>()
-                spaces.forEach { space ->
-                    val report = evaluateSpaceRecommendations(gardenId, space.id)
+                reports.forEach { report ->
                     report
                         ?.evaluations
                         .orEmpty()
@@ -395,8 +411,9 @@ class PlantsViewModel
                     val matchesText =
                         cultivar.name.lowercase().contains(trimmed) ||
                             cultivar.description?.lowercase()?.contains(trimmed) == true
-                    val parentPassesFacets = matchesBaseCriteria(parent, state.selectedCategory, state.filters)
-                    if (matchesText && parentPassesFacets) {
+                    val override = cultivarOverridesById[cultivar.id]
+                    val passesFacets = matchesCultivarCriteria(parent, override, state.selectedCategory, state.filters)
+                    if (matchesText && passesFacets) {
                         CultivarSearchResult(cultivar = cultivar, parentPlant = parent)
                     } else {
                         null
@@ -490,12 +507,46 @@ class PlantsViewModel
             rotationGroupId == null ||
                 rotationGroupId in rotationGroupIdsByPlantId[plant.id].orEmpty()
 
+        private fun matchesCultivarCriteria(
+            parent: Plant,
+            override: CultivarTraitOverride?,
+            category: PlantCategory,
+            filters: PlantFilterState,
+        ): Boolean =
+            matchesCultivarTraits(parent, override, filters) &&
+                matchesCultivarPlantScope(parent, category, filters)
+
+        private fun matchesCultivarTraits(
+            parent: Plant,
+            override: CultivarTraitOverride?,
+            filters: PlantFilterState,
+        ): Boolean {
+            val effectiveLight = override?.lightRequirement ?: parent.lightRequirement
+            val effectiveFrost = override?.frostSensitivity ?: parent.frostSensitivity
+            val effectiveContainer = override?.containerSuitable ?: parent.containerSuitable
+            return (filters.lightRequirement == null || effectiveLight == filters.lightRequirement) &&
+                (filters.frostSensitivity == null || effectiveFrost == filters.frostSensitivity) &&
+                (!filters.containerOnly || effectiveContainer == true)
+        }
+
+        private fun matchesCultivarPlantScope(
+            parent: Plant,
+            category: PlantCategory,
+            filters: PlantFilterState,
+        ): Boolean =
+            matchesCategory(parent, category) &&
+                matchesOrigin(parent, filters.originFilter) &&
+                (filters.lifecycle == null || parent.lifecycle == filters.lifecycle) &&
+                (filters.family == null || parent.family.equals(filters.family, ignoreCase = true)) &&
+                matchesRotation(parent, filters.rotationGroupId) &&
+                matchesSuitableNow(parent, filters.suitableNowOnly)
+
         private fun matchesSuitableNow(
             plant: Plant,
             suitableNowOnly: Boolean,
         ): Boolean {
             if (!suitableNowOnly) return true
-            val cached = suitablePlantIds ?: return true
+            val cached = suitablePlantIds ?: return false
             return plant.id in cached
         }
 
@@ -548,14 +599,15 @@ class PlantsViewModel
             val plants: List<Plant>,
             val aliasesByPlantId: Map<String, List<String>>,
             val cultivars: List<Cultivar>,
+            val cultivarOverridesById: Map<String, CultivarTraitOverride>,
             val rotationIdsByPlantId: Map<String, Set<String>>,
             val rolesByPlantId: Map<String, Set<PlantRole>>,
         )
 
         private companion object {
             const val TAG = "PlantsViewModel"
-            val HERB_KEYWORDS = listOf("Basil", "Mint", "Thyme", "Rosemary")
-            val FRUIT_KEYWORDS = listOf("Strawberry", "Berry", "Apple")
+            val HERB_KEYWORDS = listOf("Basil", "Mint", "Thyme", "Rosemary", "Basielkruid", "Kruisement", "Tiemie", "Roosmaryn")
+            val FRUIT_KEYWORDS = listOf("Strawberry", "Berry", "Apple", "Aarbei", "Bessie", "Appel")
             val SUITABLE_STATUSES =
                 setOf(
                     RecommendationStatus.RECOMMENDED,

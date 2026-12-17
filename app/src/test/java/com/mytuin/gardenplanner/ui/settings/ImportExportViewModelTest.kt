@@ -40,6 +40,7 @@ import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
 import com.mytuin.gardenplanner.testdoubles.FakeProblemRepository
 import com.mytuin.gardenplanner.testdoubles.FakeRecommendationRepository
+import com.mytuin.gardenplanner.testdoubles.FakeRotationGroupRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSoilRecordRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectHistoryRepository
@@ -318,6 +319,7 @@ class ImportExportViewModelTest {
         val inboxRepo = FakeInboxItemRepository()
         val experimentRepo = FakeExperimentRepository()
         val sourceRepo = FakeSourceRepository()
+        val rotationGroupRepo = FakeRotationGroupRepository()
 
         return ImportExportViewModel(
             observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
@@ -348,6 +350,7 @@ class ImportExportViewModelTest {
                     inboxRepo,
                     experimentRepo,
                     sourceRepo,
+                    rotationGroupRepo,
                     clock,
                 ),
             importGardenBackup =
@@ -376,6 +379,7 @@ class ImportExportViewModelTest {
                     inboxRepo,
                     experimentRepo,
                     sourceRepo,
+                    rotationGroupRepo,
                     FakeIdGenerator(),
                     clock,
                     FakeTransactionRunner(),

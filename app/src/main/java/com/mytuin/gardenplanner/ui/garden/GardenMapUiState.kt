@@ -41,6 +41,7 @@ sealed interface GardenMapUiState {
         val gardens: List<Garden> = emptyList(),
         val filterOptions: MapFilterOptions = MapFilterOptions(),
         val suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
+        val suitabilityEvaluationFailed: Boolean = false,
         val occupiedGeometries: List<Geometry> = emptyList(),
     ) : GardenMapUiState
 
