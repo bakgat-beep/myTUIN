@@ -475,8 +475,8 @@ class GardenBackupTransferTest {
 
             val badGeomJson =
                 validJson.replace(
-                    "\"type\": \"point\"",
-                    "\"type\": \"triangle\"",
+                    "\"type\":\"point\"",
+                    "\"type\":\"triangle\"",
                 )
             assertNotEquals(validJson, badGeomJson)
             val geomPreview = source.importer.inspect(badGeomJson)
@@ -788,6 +788,80 @@ class GardenBackupTransferTest {
                     .getPlantPreferences("garden-1", GardenPlantPreferenceKind.FAVOURITE)
                     .none { it.plantId == "plant_tomato" },
             )
+        }
+
+    @Test
+    fun import_as_new_copy_disambiguates_cultivar_names_and_warns_on_cleared_cultivar_ref() =
+        runTest {
+            val env = Env(listOf(samplePlant("plant_tomato")))
+            seedSourceGarden(env)
+            val customPlant = samplePlant("plant_custom_herb", origin = DataOrigin.USER_CREATED).copy(canonicalName = "Herb")
+            val customCultivar =
+                Cultivar(
+                    id = "cv_herb_1",
+                    plantId = customPlant.id,
+                    name = "Sweet Leaf",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                    dataOrigin = DataOrigin.USER_CREATED,
+                )
+            env.writeRepo.upsertPlant(customPlant)
+            env.writeRepo.upsertCultivar(customCultivar)
+            val (_, baseJson) = env.exporter("garden-1").getOrThrow()
+            val bundle = GardenBackupParser.parse(baseJson).bundle!!
+
+            // Import into a DB where plant_custom_herb exists with a cultivar of the same name under a different ID
+            val targetEnv = Env(listOf(samplePlant("plant_tomato")))
+            targetEnv.writeRepo.upsertPlant(samplePlant("plant_tomato_target", origin = DataOrigin.USER_CREATED))
+            val existingSameName =
+                customCultivar.copy(
+                    id = "cv_existing_diff_id",
+                    plantId = "plant_tomato",
+                    name = "Sweet Leaf",
+                )
+            targetEnv.writeRepo.upsertCultivar(existingSameName)
+
+            val collidingBundle =
+                bundle.copy(
+                    customCultivars =
+                        listOf(
+                            customCultivar.copy(id = "cv_incoming_dup", plantId = "plant_tomato", name = "sweet leaf"),
+                        ),
+                    plantInstances =
+                        bundle.plantInstances +
+                            PlantInstance(
+                                id = "inst_bad_cv",
+                                gardenId = bundle.garden.id,
+                                plantId = "plant_tomato",
+                                cultivarId = "cv_missing_ref",
+                                status = RecordStatus.ACTIVE,
+                                growingSpaceId = null,
+                                spatialObjectId = null,
+                                name = "Mystery Tomato",
+                                quantity = 1,
+                                plannedDate = null,
+                                plantedDate = null,
+                                expectedEndDate = null,
+                                removedDate = null,
+                                plantingStock = null,
+                                lifecycle = null,
+                                geometry = null,
+                                notes = null,
+                                createdAt = 1000L,
+                                updatedAt = 1000L,
+                            ),
+                )
+
+            val report = targetEnv.importer.apply(collidingBundle, ConflictPolicy.IMPORT_AS_NEW_COPY)
+            val tomatoCultivars = targetEnv.plantRepo.observeCultivarsForPlant("plant_tomato").first()
+            assertEquals(2, tomatoCultivars.size)
+            assertTrue(tomatoCultivars.any { it.name == "Sweet Leaf" })
+            assertTrue(tomatoCultivars.any { it.name == "sweet leaf (2)" })
+            assertTrue(report.warnings.any { it.contains("Renamed imported cultivar") })
+            assertTrue(report.warnings.any { it.contains("cv_missing_ref") && it.contains("Mystery Tomato") })
         }
 
     private suspend fun seedSourceGarden(env: Env) {
@@ -1239,6 +1313,7 @@ class GardenBackupTransferTest {
                 sourceRepo,
                 rotationGroupRepo,
                 clock,
+                txRunner,
             )
 
         val importer =

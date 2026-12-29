@@ -385,6 +385,25 @@ class SoilProfileEstimatorTest {
         assertEquals(Confidence.MODERATE, nzSummary.ph.confidence)
     }
 
+    @Test
+    fun partial_shade_and_full_sun_light_signals_flag_light_conflict() {
+        val fullSunMeasurement = sampleMeasurement("m-sun", MeasurementProperty.SUNLIGHT_HOURS, 7.5, QuantityUnit.HOUR)
+        val partialShadeObservation = sampleObservation("o-partial", ObservationType.GENERAL, "Partial shade after noon")
+
+        val summary =
+            estimator.summarize(
+                space = sampleSpace(),
+                measurements = listOf(fullSunMeasurement),
+                observations = listOf(partialShadeObservation),
+                soilRecords = emptyList(),
+                hemisphere = Hemisphere.NORTHERN,
+                nowMillis = mayMillis,
+            )
+
+        assertTrue(summary.hasConflict)
+        assertTrue(summary.conflictNotes.any { it.contains("light", ignoreCase = true) })
+    }
+
     private fun sampleSpace(spaceType: GrowingSpaceType = GrowingSpaceType.RAISED_BED): GrowingSpace =
         GrowingSpace(
             id = "space-1",

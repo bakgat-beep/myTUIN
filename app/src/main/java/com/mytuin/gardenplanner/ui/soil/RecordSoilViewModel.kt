@@ -32,12 +32,16 @@ import com.mytuin.gardenplanner.domain.validation.MeasurementValidator
 import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -63,6 +67,10 @@ class RecordSoilViewModel
         private val _uiState = MutableStateFlow(RecordSoilUiState())
         val uiState: StateFlow<RecordSoilUiState> = _uiState.asStateFlow()
 
+        private var lastInitialSpaceId: String? = null
+        private var lastInitialAreaId: String? = null
+        private var loadContextJob: Job? = null
+
         init {
             observeUnitPreferences()
             observeSources()
@@ -71,17 +79,26 @@ class RecordSoilViewModel
 
         private fun observeUnitPreferences() {
             viewModelScope.launch {
-                displayPreferencesRepository.preferences.collect { prefs ->
-                    _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
-                }
+                displayPreferencesRepository.preferences
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "Failed to observe display preferences", e)
+                    }.collect { prefs ->
+                        _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                    }
             }
         }
 
         private fun observeSources() {
             viewModelScope.launch {
-                sourceRepository.observeAllSources().collect { sources ->
-                    _uiState.update { it.copy(availableSources = sources) }
-                }
+                sourceRepository
+                    .observeAllSources()
+                    .catch { e ->
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "Failed to observe sources", e)
+                    }.collect { sources ->
+                        _uiState.update { it.copy(availableSources = sources) }
+                    }
             }
         }
 
@@ -90,44 +107,83 @@ class RecordSoilViewModel
             initialTab: SoilEntryTab? = null,
             initialAreaId: String? = null,
         ) {
-            if (initialTab != null) {
-                _uiState.update { it.copy(activeTab = initialTab) }
+            lastInitialSpaceId = initialSpaceId
+            lastInitialAreaId = initialAreaId
+            _uiState.update {
+                it.copy(
+                    activeTab = initialTab ?: SoilEntryTab.MEASUREMENT,
+                    selectedMeasurement = SoilMeasurementOption.PH,
+                    measurementValue = "",
+                    observationType = ObservationType.SOIL,
+                    selectedPresets = emptySet(),
+                    notes = "",
+                    selectedSourceId = null,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                    loadErrorRes = null,
+                )
             }
-            loadContext(initialSpaceId, initialAreaId)
+            loadContext(initialSpaceId, initialAreaId, resetTarget = true)
+        }
+
+        fun retryLoad() {
+            loadContext(lastInitialSpaceId, lastInitialAreaId, resetTarget = false)
         }
 
         private fun loadContext(
             initialSpaceId: String?,
             initialAreaId: String?,
+            resetTarget: Boolean = false,
         ) {
-            viewModelScope.launch {
-                val garden = observeActiveGarden().firstOrNull() ?: return@launch
-                val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(garden.id).firstOrNull().orEmpty()
-                val areas = observeAreasInGarden(garden.id).firstOrNull().orEmpty()
-                val chosenArea =
-                    when {
-                        initialAreaId != null && (areas.isEmpty() || areas.any { it.id == initialAreaId }) -> initialAreaId
-                        initialSpaceId != null -> spaces.firstOrNull { it.id == initialSpaceId }?.areaId
-                        else -> _uiState.value.selectedAreaId
+            loadContextJob?.cancel()
+            loadContextJob =
+                viewModelScope.launch {
+                    _uiState.update { it.copy(isLoading = true, loadErrorRes = null) }
+                    try {
+                        val garden = observeActiveGarden().firstOrNull()
+                        if (garden == null) {
+                            _uiState.update { it.copy(isLoading = false, garden = null, loadErrorRes = null) }
+                            return@launch
+                        }
+                        val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(garden.id).firstOrNull().orEmpty()
+                        val areas = observeAreasInGarden(garden.id).firstOrNull().orEmpty()
+                        val chosenArea =
+                            when {
+                                initialAreaId != null && (areas.isEmpty() || areas.any { it.id == initialAreaId }) -> initialAreaId
+                                initialSpaceId != null -> spaces.firstOrNull { it.id == initialSpaceId }?.areaId
+                                resetTarget -> null
+                                else -> _uiState.value.selectedAreaId
+                            }
+                        val chosenSpace =
+                            when {
+                                initialSpaceId != null && spaces.any { it.id == initialSpaceId } -> initialSpaceId
+                                initialAreaId != null -> null
+                                resetTarget -> spaces.firstOrNull()?.id
+                                else -> _uiState.value.selectedSpaceId ?: spaces.firstOrNull()?.id
+                            }
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                loadErrorRes = null,
+                                garden = garden,
+                                growingSpaces = spaces,
+                                areas = areas,
+                                selectedAreaId = chosenArea,
+                                selectedSpaceId = chosenSpace,
+                                errorMessage = null,
+                                errorMessageRes = null,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IllegalStateException) {
+                        Log.w(TAG, "Failed to load soil entry context", e)
+                        _uiState.update { it.copy(isLoading = false, loadErrorRes = R.string.soil_overview_error) }
+                    } catch (e: DomainError) {
+                        Log.w(TAG, "Failed to load soil entry context", e)
+                        _uiState.update { it.copy(isLoading = false, loadErrorRes = R.string.soil_overview_error) }
                     }
-                val chosenSpace =
-                    when {
-                        initialSpaceId != null && spaces.any { it.id == initialSpaceId } -> initialSpaceId
-                        initialAreaId != null -> null
-                        else -> _uiState.value.selectedSpaceId ?: spaces.firstOrNull()?.id
-                    }
-                _uiState.update {
-                    it.copy(
-                        garden = garden,
-                        growingSpaces = spaces,
-                        areas = areas,
-                        selectedAreaId = chosenArea,
-                        selectedSpaceId = chosenSpace,
-                        errorMessage = null,
-                        errorMessageRes = null,
-                    )
                 }
-            }
         }
 
         fun selectSpace(spaceId: String?) {
@@ -186,14 +242,37 @@ class RecordSoilViewModel
 
         fun createAndSelectSource(input: NewSource) {
             viewModelScope.launch {
-                val createdId = createSource(input)
-                _uiState.update { it.copy(selectedSourceId = createdId, errorMessage = null, errorMessageRes = null) }
+                try {
+                    val createdId = createSource(input)
+                    _uiState.update { it.copy(selectedSourceId = createdId, errorMessage = null, errorMessageRes = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to create source", e)
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.quick_log_error_save_failed) }
+                }
             }
         }
 
         fun save(onSuccess: () -> Unit) {
             val state = _uiState.value
-            if (state.isSaving) return
+            if (state.isSaving || state.isLoading || state.loadErrorRes != null) return
             val garden =
                 state.garden ?: run {
                     _uiState.update { it.copy(errorMessageRes = R.string.soil_error_no_garden, errorMessage = null) }
@@ -231,9 +310,11 @@ class RecordSoilViewModel
                     }
                     resetAfterSave(onSuccess)
                 } catch (e: DomainError) {
-                    applySaveError(e.message)
+                    Log.w(TAG, "Failed to save soil measurement", e)
+                    applySaveError(safeUserErrorMessage(e))
                 } catch (e: IllegalArgumentException) {
-                    applySaveError(e.message)
+                    Log.w(TAG, "Failed to save soil measurement", e)
+                    applySaveError(safeUserErrorMessage(e))
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to save soil measurement", e)
                     applySaveError(null)
@@ -274,7 +355,7 @@ class RecordSoilViewModel
                 it.copy(
                     isSaving = false,
                     errorMessage = message,
-                    errorMessageRes = R.string.quick_log_error_save_failed,
+                    errorMessageRes = if (message == null) R.string.quick_log_error_save_failed else null,
                 )
             }
         }
@@ -313,19 +394,21 @@ class RecordSoilViewModel
                     }
                     resetAfterSave(onSuccess)
                 } catch (e: DomainError) {
+                    val safe = safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = e.message,
-                            errorMessageRes = R.string.quick_log_error_save_failed,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.quick_log_error_save_failed else null,
                         )
                     }
                 } catch (e: IllegalArgumentException) {
+                    val safe = safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = e.message,
-                            errorMessageRes = R.string.quick_log_error_save_failed,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.quick_log_error_save_failed else null,
                         )
                     }
                 } catch (e: IllegalStateException) {

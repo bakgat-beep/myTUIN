@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.usecases.plant
 
 import com.mytuin.gardenplanner.domain.error.NotFoundError
+import com.mytuin.gardenplanner.domain.error.runSuspendCatching
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.time.Clock
@@ -21,12 +22,12 @@ class DeleteCultivar
         private val clock: Clock,
     ) {
         suspend operator fun invoke(cultivarId: String): Result<Unit> =
-            runCatching {
+            runSuspendCatching {
                 val existing =
                     plantRepository.getCultivar(cultivarId)
                         ?: throw NotFoundError("Cultivar", cultivarId)
                 if (existing.status == RecordStatus.ARCHIVED) {
-                    return@runCatching
+                    return@runSuspendCatching
                 }
                 writeRepository.upsertCultivar(
                     existing.copy(

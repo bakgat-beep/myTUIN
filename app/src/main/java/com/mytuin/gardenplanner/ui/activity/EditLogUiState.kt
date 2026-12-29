@@ -56,6 +56,8 @@ data class EditLogUiState(
     val availableSources: List<Source> = emptyList(),
     val selectedSourceId: String? = null,
     val hasMaterialChange: Boolean = false,
+    val isLoading: Boolean = false,
+    @StringRes val loadErrorRes: Int? = null,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,

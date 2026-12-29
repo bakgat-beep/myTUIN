@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -11,6 +12,7 @@ import com.mytuin.gardenplanner.domain.model.garden.evaluateLocationCompleteness
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 
 /**
  * Garden history ViewModel (Step 9i + "What was planted here?").
@@ -57,11 +60,13 @@ class GardenMapHistoryViewModel
         private val growingSpaceHistoryRepository: GrowingSpaceHistoryRepository,
         private val spatialObjectHistoryRepository: SpatialObjectHistoryRepository,
         private val plantInstanceHistoryRepository: PlantInstanceHistoryRepository,
+        private val displayPreferencesRepository: DisplayPreferencesRepository,
         private val clock: Clock,
     ) : ViewModel() {
         private val requestedTime = MutableStateFlow<Long?>(null)
         private val selectedSpaceFilter = MutableStateFlow<String?>(null)
         private val nowRefreshTrigger = MutableStateFlow(0)
+        private val retryTrigger = MutableStateFlow(0)
 
         private val baseState: Flow<GardenMapHistoryUiState> =
             observeActiveGarden()
@@ -74,34 +79,49 @@ class GardenMapHistoryViewModel
                 }
 
         val uiState: StateFlow<GardenMapHistoryUiState> =
-            combine(baseState, requestedTime, selectedSpaceFilter) { base, time, spaceFilterId ->
-                when (base) {
-                    is GardenMapHistoryUiState.Ready -> {
-                        val t =
-                            (time ?: base.timeline.maxTime)
-                                .coerceIn(base.timeline.minTime, base.timeline.maxTime)
-                        val plantings = base.timeline.plantingsAt(t)
-                        val filteredPlantings =
-                            if (spaceFilterId == null) {
-                                plantings
-                            } else {
-                                plantings.filter { it.growingSpaceId == spaceFilterId }
+            retryTrigger
+                .flatMapLatest {
+                    combine(
+                        baseState,
+                        requestedTime,
+                        selectedSpaceFilter,
+                        displayPreferencesRepository.preferences,
+                    ) { base, time, spaceFilterId, prefs ->
+                        when (base) {
+                            is GardenMapHistoryUiState.Ready -> {
+                                val t =
+                                    (time ?: base.timeline.maxTime)
+                                        .coerceIn(base.timeline.minTime, base.timeline.maxTime)
+                                val plantings = base.timeline.plantingsAt(t)
+                                val filteredPlantings =
+                                    if (spaceFilterId == null) {
+                                        plantings
+                                    } else {
+                                        plantings.filter { it.growingSpaceId == spaceFilterId }
+                                    }
+                                base.copy(
+                                    currentTime = t,
+                                    shapes = base.timeline.shapesAt(t),
+                                    plantingsAtTime = filteredPlantings,
+                                    selectedSpaceFilterId = spaceFilterId,
+                                    mapBasemap = prefs.mapBasemap,
+                                )
                             }
-                        base.copy(
-                            currentTime = t,
-                            shapes = base.timeline.shapesAt(t),
-                            plantingsAtTime = filteredPlantings,
-                            selectedSpaceFilterId = spaceFilterId,
-                        )
+                            else -> base
+                        }
+                    }.catch { e ->
+                        Log.w("GardenMapHistoryVM", "Failed to observe map history", e)
+                        emit(GardenMapHistoryUiState.Error)
                     }
-                    else -> base
-                }
-            }.catch { emit(GardenMapHistoryUiState.Error) }
-                .stateIn(
+                }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                     initialValue = GardenMapHistoryUiState.Loading,
                 )
+
+        fun retry() {
+            retryTrigger.update { it + 1 }
+        }
 
         fun setTime(t: Long) {
             requestedTime.value = t
@@ -178,6 +198,7 @@ class GardenMapHistoryViewModel
                         plantingsAtTime = timeline.plantingsAt(timeline.maxTime),
                         spaceFilterOptions = spaces.map { it.id to it.name }.sortedBy { it.second },
                         zoneId = zoneId,
+                        hasValidCoordinates = garden.evaluateLocationCompleteness().hasValidCoordinates,
                     )
             }
         }
@@ -201,7 +222,7 @@ class GardenMapHistoryViewModel
                 createdAt = createdAt,
                 currentGeometry = geometry,
                 history = history,
-                name = name ?: objectType.id,
+                name = name.orEmpty(),
                 isArchived = status == RecordStatus.ARCHIVED,
                 archivedAt = if (status == RecordStatus.ARCHIVED) updatedAt else null,
             )
@@ -220,7 +241,7 @@ class GardenMapHistoryViewModel
             val cultivar = instance.cultivarId?.let { cultivarMap[it] }
             return PlantingHistorySnapshot(
                 id = instance.id,
-                plantName = instance.name ?: species?.canonicalName ?: "Plant",
+                plantName = instance.name ?: species?.canonicalName.orEmpty(),
                 cultivarName = cultivar?.name,
                 activeFromMillis = startMillis,
                 activeUntilMillis = effectiveEnd,
@@ -234,6 +255,7 @@ class GardenMapHistoryViewModel
                 plantId = instance.plantId,
                 canonicalPlantName = species?.canonicalName,
                 plantFamily = species?.family,
+                createdAt = instance.createdAt,
             )
         }
 

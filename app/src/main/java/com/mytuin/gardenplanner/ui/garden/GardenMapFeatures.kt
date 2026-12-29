@@ -27,29 +27,35 @@ object GardenMapFeatures {
     private const val COARSE_GRID_STEP = 5
     private const val FINE_GRID_STEP = 1
     private const val MAX_GRID_LINES_PER_AXIS = 120
+    private const val MAX_GRID_COORD_METRES = 1_000_000.0
+
+    private fun MapViewport.hasFiniteBounds(): Boolean = minX.isFinite() && maxX.isFinite() && minY.isFinite() && maxY.isFinite()
 
     fun grid(
         viewport: MapViewport,
         origin: Wgs84,
     ): FeatureCollection {
-        val minX = kotlin.math.floor(viewport.minX - GRID_PADDING_METRES).toInt()
-        val maxX = kotlin.math.ceil(viewport.maxX + GRID_PADDING_METRES).toInt()
-        val minY = kotlin.math.floor(viewport.minY - GRID_PADDING_METRES).toInt()
-        val maxY = kotlin.math.ceil(viewport.maxY + GRID_PADDING_METRES).toInt()
-        val spanX = (maxX - minX).coerceAtLeast(1)
-        val spanY = (maxY - minY).coerceAtLeast(1)
+        if (!viewport.hasFiniteBounds()) {
+            return FeatureCollection.fromFeatures(emptyList())
+        }
+        val minX = kotlin.math.floor((viewport.minX - GRID_PADDING_METRES).coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)).toLong()
+        val maxX = kotlin.math.ceil((viewport.maxX + GRID_PADDING_METRES).coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)).toLong()
+        val minY = kotlin.math.floor((viewport.minY - GRID_PADDING_METRES).coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)).toLong()
+        val maxY = kotlin.math.ceil((viewport.maxY + GRID_PADDING_METRES).coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)).toLong()
+        val spanX = (maxX - minX).coerceAtLeast(1L)
+        val spanY = (maxY - minY).coerceAtLeast(1L)
         val baseStep =
             if (spanX > COARSE_GRID_THRESHOLD || spanY > COARSE_GRID_THRESHOLD) {
-                COARSE_GRID_STEP
+                COARSE_GRID_STEP.toLong()
             } else {
-                FINE_GRID_STEP
+                FINE_GRID_STEP.toLong()
             }
         val maxSpan = maxOf(spanX, spanY)
         val minSafeStep =
             kotlin.math
                 .ceil(maxSpan.toDouble() / MAX_GRID_LINES_PER_AXIS)
-                .toInt()
-                .coerceAtLeast(1)
+                .toLong()
+                .coerceAtLeast(1L)
         val step = maxOf(baseStep, minSafeStep)
         val features = mutableListOf<Feature>()
         var x = minX
@@ -90,6 +96,28 @@ object GardenMapFeatures {
         shapes: List<MapShape>,
         origin: Wgs84,
     ): FeatureCollection = collection(shapes.filter { it.kind is MapShapeKind.Plant }, origin)
+
+    fun plantUnits(
+        shapes: List<MapShape>,
+        origin: Wgs84,
+    ): FeatureCollection {
+        val features = mutableListOf<Feature>()
+        shapes.forEach { shape ->
+            val plantKind = shape.kind as? MapShapeKind.Plant ?: return@forEach
+            if (plantKind.spreadPoints.isEmpty()) return@forEach
+            val style = MapShapeStyle.forKind(shape.kind)
+            plantKind.spreadPoints.forEach { coord ->
+                features +=
+                    Feature.fromGeometry(point(coord, origin)).apply {
+                        addStringProperty(MapLibreStyleConstants.PROP_SHAPE_ID, shape.id)
+                        addStringProperty(MapLibreStyleConstants.PROP_FILL_COLOR, style.fillColor)
+                        addNumberProperty(MapLibreStyleConstants.PROP_FILL_OPACITY, 0.78)
+                        addStringProperty(MapLibreStyleConstants.PROP_STROKE_COLOR, style.strokeColor)
+                    }
+            }
+        }
+        return FeatureCollection.fromFeatures(features)
+    }
 
     private fun collection(
         shapes: List<MapShape>,
@@ -132,8 +160,16 @@ object GardenMapFeatures {
                         com.mytuin.gardenplanner.ui.components.PlantIconResolver.mapLibreImageId(
                             kind = plantKind.iconKind(),
                             isPlanned = plantKind.isPlanned,
+                            isHistorical = plantKind.isHistorical,
+                            quantity = plantKind.quantity,
                         )
                     addStringProperty(MapLibreStyleConstants.PROP_ICON_ID, iconId)
+                    addNumberProperty(
+                        MapLibreStyleConstants.PROP_ICON_SCALE,
+                        com.mytuin.gardenplanner.ui.components.PlantIconResolver
+                            .quantityScaleFor(plantKind.quantity)
+                            .toDouble(),
+                    )
                 }
             }
     }

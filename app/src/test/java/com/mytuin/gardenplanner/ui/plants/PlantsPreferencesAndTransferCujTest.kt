@@ -147,6 +147,7 @@ class PlantsPreferencesAndTransferCujTest {
                 displayPreferencesRepository = displayPrefs,
                 engine = RecommendationEngine(SoilProfileEstimator()),
                 clock = clock,
+                computeDispatcher = testDispatcher,
             )
         val viewModel =
             PlantsViewModel(
@@ -166,6 +167,7 @@ class PlantsPreferencesAndTransferCujTest {
                         clock,
                         FakeTransactionRunner(),
                     ),
+                displayPreferencesRepository = displayPrefs,
             )
         var addPlantClicked = false
         var addCultivarClicked = false

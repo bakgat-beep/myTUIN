@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.usecases.garden.ActivateGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveArea
 import com.mytuin.gardenplanner.domain.usecases.garden.ArchiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.CreateArea
@@ -15,6 +16,7 @@ import com.mytuin.gardenplanner.domain.usecases.garden.ObserveSpatialObjectsInGa
 import com.mytuin.gardenplanner.domain.usecases.garden.RestoreArea
 import com.mytuin.gardenplanner.domain.usecases.garden.SetActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateArea
+import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGardenDetails
 import com.mytuin.gardenplanner.domain.usecases.garden.UpdateGardenLocation
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
@@ -85,12 +87,12 @@ class GardenDetailViewModelTest {
             setActiveGarden = SetActiveGarden(activeGardenRepo),
             archiveGarden = ArchiveGarden(repository, clock),
             updateGardenLocation = update,
-            gardenRepository = repository,
+            updateGardenDetails = UpdateGardenDetails(repository, clock),
+            activateGardenUseCase = ActivateGarden(repository, clock),
             createAreaUseCase = CreateArea(areaRepo, FakeIdGenerator(), clock),
             updateAreaUseCase = UpdateArea(areaRepo, clock),
             archiveAreaUseCase = ArchiveArea(areaRepo, clock),
             restoreAreaUseCase = RestoreArea(areaRepo, clock),
-            clock = clock,
             countryRepository = FakeCountryRepository(),
         )
     }
@@ -198,6 +200,52 @@ class GardenDetailViewModelTest {
             advanceUntilIdle()
 
             assertEquals("NZ", repository.snapshot().single().countryCode)
+        }
+
+    @Test
+    fun undo_with_explicit_prior_restores_location_after_saved_event_cleared() =
+        runTest(testDispatcher) {
+            repository.insert(
+                sampleGarden().copy(countryCode = "NZ", hemisphere = Hemisphere.SOUTHERN),
+            )
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.openEditSheet()
+            vm.saveLocation(
+                com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation(
+                    countryCode = "AU",
+                    hemisphere = Hemisphere.SOUTHERN,
+                ),
+            )
+            advanceUntilIdle()
+            val prior = requireNotNull(vm.uiState.value.savedEvent).priorLocation
+            vm.onSavedEventHandled()
+            assertNull(vm.uiState.value.savedEvent)
+
+            vm.undoLocation(prior)
+            advanceUntilIdle()
+
+            assertEquals("NZ", repository.snapshot().single().countryCode)
+        }
+
+    @Test
+    fun failing_area_archive_and_restore_surface_actionError() =
+        runTest(testDispatcher) {
+            repository.insert(sampleGarden().copy(status = RecordStatus.ACTIVE))
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.archiveArea("missing_area")
+            advanceUntilIdle()
+            assertEquals(GardenDetailError.AREA_ARCHIVE_FAILED, vm.uiState.value.actionError)
+
+            vm.clearActionError()
+            assertNull(vm.uiState.value.actionError)
+
+            vm.restoreArea("missing_area")
+            advanceUntilIdle()
+            assertEquals(GardenDetailError.AREA_RESTORE_FAILED, vm.uiState.value.actionError)
         }
 
     @Test

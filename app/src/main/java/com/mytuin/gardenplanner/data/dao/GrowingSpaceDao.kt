@@ -17,6 +17,9 @@ interface GrowingSpaceDao {
     @Query("SELECT * FROM growing_space WHERE id = :id")
     suspend fun getById(id: String): GrowingSpaceEntity?
 
+    @Query("SELECT id FROM growing_space WHERE id IN (:ids)")
+    suspend fun getExistingIds(ids: List<String>): List<String>
+
     @Query(
         """
     SELECT * FROM growing_space

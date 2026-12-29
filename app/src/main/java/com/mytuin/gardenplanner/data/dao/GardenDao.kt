@@ -87,4 +87,28 @@ interface GardenDao {
         hemisphere: Hemisphere,
         updatedAt: Long,
     ): Int
+
+    @Query(
+        """
+        UPDATE garden
+        SET last_spring_frost_month = :lastSpringFrostMonth,
+            last_spring_frost_day = :lastSpringFrostDay,
+            first_autumn_frost_month = :firstAutumnFrostMonth,
+            first_autumn_frost_day = :firstAutumnFrostDay,
+            hardiness_zone = :hardinessZone,
+            frost_dates_user_confirmed = :userConfirmed,
+            updated_at = :updatedAt
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateFrostProfile(
+        id: String,
+        lastSpringFrostMonth: Int?,
+        lastSpringFrostDay: Int?,
+        firstAutumnFrostMonth: Int?,
+        firstAutumnFrostDay: Int?,
+        hardinessZone: String?,
+        userConfirmed: Boolean,
+        updatedAt: Long,
+    ): Int
 }

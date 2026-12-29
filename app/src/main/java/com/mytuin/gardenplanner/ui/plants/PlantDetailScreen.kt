@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +51,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +74,8 @@ import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.PlantIcon
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.dataOriginLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.droughtToleranceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.fertilityRequirementLabelRes
@@ -113,6 +121,7 @@ import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private const val HERO_SUBTITLE_ALPHA = 0.8f
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 fun PlantDetailScreen(
@@ -146,8 +155,11 @@ fun PlantDetailScreen(
 
     LaunchedEffect(deleteErrorText) {
         if (deleteErrorText != null) {
-            snackbarHostState.showSnackbar(deleteErrorText)
-            viewModel.clearDeleteError()
+            try {
+                snackbarHostState.showSnackbar(deleteErrorText)
+            } finally {
+                viewModel.clearDeleteError()
+            }
         }
     }
 
@@ -159,8 +171,11 @@ fun PlantDetailScreen(
         }
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier,
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             PlantDetailTopBar(
@@ -169,6 +184,7 @@ fun PlantDetailScreen(
                 onNavigateBack = onNavigateBack,
                 onEditPlantClick = onEditPlantClick,
                 onDeletePlantClick = { showDeletePlantDialog = true },
+                scrollBehavior = scrollBehavior,
             )
         },
         bottomBar = { uiState.plant?.let { PlantDetailBottomBar(onAddClick = { onAddPlant(it.id, null) }) } },
@@ -187,6 +203,7 @@ fun PlantDetailScreen(
             onRelatedPlantClick = onRelatedPlantClick,
             onSourceClick = onSourceClick,
             onOpenSourcesLibrary = onOpenSourcesLibrary,
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -241,6 +258,7 @@ fun PlantDetailScreen(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList")
 @Composable
 private fun PlantDetailTopBar(
     plant: Plant?,
@@ -248,9 +266,22 @@ private fun PlantDetailTopBar(
     onNavigateBack: () -> Unit,
     onEditPlantClick: (String) -> Unit,
     onDeletePlantClick: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     TopAppBar(
-        title = { Text(plant?.canonicalName ?: stringResource(R.string.plant_detail_title)) },
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = {
+            Text(
+                text = plant?.canonicalName ?: stringResource(R.string.plant_detail_title),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("plant_detail_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
@@ -294,6 +325,7 @@ private fun PlantDetailScaffoldBody(
     onRelatedPlantClick: (plantId: String) -> Unit,
     onSourceClick: (sourceId: String) -> Unit,
     onOpenSourcesLibrary: () -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val loadedPlant = uiState.plant
@@ -303,7 +335,11 @@ private fun PlantDetailScaffoldBody(
                 CircularProgressIndicator()
             }
         uiState.loadError || loadedPlant == null ->
-            ErrorState(message = stringResource(R.string.error_default_message), modifier = modifier)
+            ErrorState(
+                message = stringResource(R.string.error_default_message),
+                onRetry = onRetry,
+                modifier = modifier,
+            )
         else ->
             PlantDetailContent(
                 plant = loadedPlant,
@@ -370,6 +406,8 @@ private fun PlantDetailDialogs(
             onSave = onSaveCultivar,
             onDismiss = onDismissEditor,
             onDelete = editingResolved?.let { target -> { onRequestDeleteCultivar(target) } },
+            unitSystem = uiState.unitSystem,
+            parentPlant = currentPlant,
         )
     }
     PlantDetailDeleteDialogs(
@@ -575,8 +613,11 @@ private fun isPlantToxic(
     plant: Plant,
     multiValues: List<PlantMultiValue>,
 ): Boolean =
-    (plant.toxicity != null && plant.toxicity != Toxicity.NON_TOXIC && plant.toxicity != Toxicity.UNKNOWN) ||
-        multiValues.any { it is PlantMultiValue.Toxic }
+    plant.toxicity != Toxicity.NON_TOXIC &&
+        (
+            (plant.toxicity != null && plant.toxicity != Toxicity.UNKNOWN) ||
+                multiValues.any { it is PlantMultiValue.Toxic }
+        )
 
 @Composable
 private fun ToxicityWarningBanner(
@@ -588,7 +629,14 @@ private fun ToxicityWarningBanner(
     if (!isPlantToxic(plant = plant, multiValues = multiValues)) return
     val toxicityLabel = stringResource(toxicityLabelRes(plant.toxicity ?: Toxicity.TOXIC))
     val partsText = toxicParts.map { stringResource(toxicPartLabelRes(it.part)) }.distinct().joinToString()
-    val safetyNotes = notes.firstOrNull { it.noteKind == PlantNoteKind.SAFETY_NOTES }?.text
+    val safetyNotes =
+        notes
+            .filter { it.noteKind == PlantNoteKind.SAFETY_NOTES }
+            .map { it.text.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(separator = "\n\n")
+            .takeIf { it.isNotEmpty() }
 
     Card(
         modifier = Modifier.fillMaxWidth().testTag("plant_detail_toxicity_banner"),
@@ -783,11 +831,27 @@ private fun PlantHeroCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
         Column(modifier = Modifier.padding(Spacing.m)) {
-            Text(
-                text = plant.canonicalName,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                PlantIcon(
+                    kind =
+                        PlantIconResolver.resolve(
+                            plantId = plant.id,
+                            plantName = plant.canonicalName,
+                            family = plant.family,
+                            plantIconKey = plant.iconKey,
+                        ),
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(
+                    text = plant.canonicalName,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             plant.scientificName?.let {
                 Text(
                     text = it,

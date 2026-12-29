@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.ui.garden
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,8 +40,96 @@ class GrowingSpaceFormState(
     var areaId by mutableStateOf(seed.areaId)
     var attempted by mutableStateOf(initialAttempted)
 
+    private var seedLengthText: String = seed.lengthText
+    private var seedWidthText: String = seed.widthText
+    private var seedHeightText: String = seed.heightText
+    private var seedDiameterText: String = seed.diameterText
+    private var seedAreaText: String = seed.areaText
+    private var seedVolumeText: String = seed.volumeText
+    private var canonicalDimensions: CanonicalDimensions = seed.canonicalDimensions
+
     val errors: GrowingSpaceFormErrors
         get() = if (attempted) validate() else GrowingSpaceFormErrors.NONE
+
+    fun isDirty(seed: GrowingSpaceFormSeed): Boolean {
+        val current =
+            listOf(
+                name,
+                spaceType,
+                description,
+                lengthText,
+                widthText,
+                heightText,
+                diameterText,
+                areaText,
+                volumeText,
+                notes,
+                rectX1,
+                rectY1,
+                rectX2,
+                rectY2,
+                areaId,
+            )
+        val baseline =
+            listOf(
+                seed.name,
+                seed.spaceType,
+                seed.description,
+                seedLengthText,
+                seedWidthText,
+                seedHeightText,
+                seedDiameterText,
+                seedAreaText,
+                seedVolumeText,
+                seed.notes,
+                seed.rectX1,
+                seed.rectY1,
+                seed.rectX2,
+                seed.rectY2,
+                seed.areaId,
+            )
+        return current != baseline
+    }
+
+    internal fun savedCanonicalDimensions(): CanonicalDimensions = canonicalDimensions
+
+    internal fun savedSeedDimensionTexts(): List<String> =
+        listOf(
+            seedLengthText,
+            seedWidthText,
+            seedHeightText,
+            seedDiameterText,
+            seedAreaText,
+            seedVolumeText,
+        )
+
+    fun syncSeedIfUnedited(newSeed: GrowingSpaceFormSeed) {
+        if (lengthText == seedLengthText) {
+            lengthText = newSeed.lengthText
+            seedLengthText = newSeed.lengthText
+        }
+        if (widthText == seedWidthText) {
+            widthText = newSeed.widthText
+            seedWidthText = newSeed.widthText
+        }
+        if (heightText == seedHeightText) {
+            heightText = newSeed.heightText
+            seedHeightText = newSeed.heightText
+        }
+        if (diameterText == seedDiameterText) {
+            diameterText = newSeed.diameterText
+            seedDiameterText = newSeed.diameterText
+        }
+        if (areaText == seedAreaText) {
+            areaText = newSeed.areaText
+            seedAreaText = newSeed.areaText
+        }
+        if (volumeText == seedVolumeText) {
+            volumeText = newSeed.volumeText
+            seedVolumeText = newSeed.volumeText
+        }
+        canonicalDimensions = newSeed.canonicalDimensions
+    }
 
     fun toFormData(unitSystem: UnitSystem = UnitSystem.DEFAULT): GrowingSpaceFormData? {
         if (!validate().isValid) return null
@@ -50,17 +139,51 @@ class GrowingSpaceFormState(
                     name = name.trim(),
                     spaceType = spaceType,
                     description = description.trim().ifBlank { null },
-                    lengthMetres = parseNumber(lengthText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
-                    widthMetres = parseNumber(widthText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
-                    heightMetres = parseNumber(heightText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
-                    diameterMetres = parseNumber(diameterText)?.let { UnitConverter.lengthToMetres(it, unitSystem) },
-                    areaSquareMetres = parseNumber(areaText)?.let { UnitConverter.areaToSqMetres(it, unitSystem) },
-                    volumeCubicMetres = parseNumber(volumeText)?.let { UnitConverter.volumeToCuMetres(it, unitSystem) },
+                    lengthMetres =
+                        resolveLength(lengthText, seedLengthText, canonicalDimensions.lengthMetres, unitSystem),
+                    widthMetres =
+                        resolveLength(widthText, seedWidthText, canonicalDimensions.widthMetres, unitSystem),
+                    heightMetres =
+                        resolveLength(heightText, seedHeightText, canonicalDimensions.heightMetres, unitSystem),
+                    diameterMetres =
+                        resolveLength(diameterText, seedDiameterText, canonicalDimensions.diameterMetres, unitSystem),
+                    areaSquareMetres =
+                        resolveDimension(
+                            text = areaText,
+                            seedText = seedAreaText,
+                            canonical = canonicalDimensions.areaSquareMetres,
+                        ) { UnitConverter.areaToSqMetres(it, unitSystem) },
+                    volumeCubicMetres =
+                        resolveDimension(
+                            text = volumeText,
+                            seedText = seedVolumeText,
+                            canonical = canonicalDimensions.volumeCubicMetres,
+                        ) { UnitConverter.volumeToCuMetres(it, unitSystem) },
                     notes = notes.trim().ifBlank { null },
                     areaId = areaId,
                 ),
             geometryEdit = computeGeometryEdit(),
         )
+    }
+
+    private fun resolveLength(
+        text: String,
+        seedText: String,
+        canonical: Double?,
+        unitSystem: UnitSystem,
+    ): Double? =
+        resolveDimension(text, seedText, canonical) {
+            UnitConverter.lengthToMetres(it, unitSystem)
+        }
+
+    private fun resolveDimension(
+        text: String,
+        seedText: String,
+        canonical: Double?,
+        convertToMetric: (Double) -> Double,
+    ): Double? {
+        if (canonical != null && text == seedText) return canonical
+        return parseNumber(text)?.let(convertToMetric)
     }
 
     private fun parseNumber(text: String): Double? = NumberInputParser.parseFiniteDouble(text)
@@ -126,9 +249,32 @@ class GrowingSpaceFormState(
     )
 }
 
+private const val SAVED_IDX_LENGTH = 3
+private const val SAVED_IDX_WIDTH = 4
+private const val SAVED_IDX_HEIGHT = 5
+private const val SAVED_IDX_DIAMETER = 6
+private const val SAVED_IDX_AREA = 7
+private const val SAVED_IDX_VOLUME = 8
+private const val SAVED_IDX_ATTEMPTED = 14
+private const val SAVED_IDX_AREA_ID = 15
+private const val SAVED_IDX_CANONICAL_LENGTH = 16
+private const val SAVED_IDX_CANONICAL_WIDTH = 17
+private const val SAVED_IDX_CANONICAL_HEIGHT = 18
+private const val SAVED_IDX_CANONICAL_DIAMETER = 19
+private const val SAVED_IDX_CANONICAL_AREA = 20
+private const val SAVED_IDX_CANONICAL_VOLUME = 21
+private const val SAVED_IDX_SEED_LENGTH = 22
+private const val SAVED_IDX_SEED_WIDTH = 23
+private const val SAVED_IDX_SEED_HEIGHT = 24
+private const val SAVED_IDX_SEED_DIAMETER = 25
+private const val SAVED_IDX_SEED_AREA = 26
+private const val SAVED_IDX_SEED_VOLUME = 27
+
 private val GrowingSpaceFormStateSaver =
     listSaver<GrowingSpaceFormState, String>(
         save = { state ->
+            val canonical = state.savedCanonicalDimensions()
+            val seedDims = state.savedSeedDimensionTexts()
             listOf(
                 state.name,
                 state.spaceType.id,
@@ -146,30 +292,59 @@ private val GrowingSpaceFormStateSaver =
                 state.rectY2,
                 state.attempted.toString(),
                 state.areaId.orEmpty(),
+                canonical.lengthMetres?.toString().orEmpty(),
+                canonical.widthMetres?.toString().orEmpty(),
+                canonical.heightMetres?.toString().orEmpty(),
+                canonical.diameterMetres?.toString().orEmpty(),
+                canonical.areaSquareMetres?.toString().orEmpty(),
+                canonical.volumeCubicMetres?.toString().orEmpty(),
+                seedDims[0],
+                seedDims[1],
+                seedDims[2],
+                seedDims[3],
+                seedDims[4],
+                seedDims[5],
             )
         },
         restore = { saved ->
+            val seed =
+                GrowingSpaceFormSeed(
+                    name = saved[0],
+                    spaceType = GrowingSpaceType.fromId(saved[1]) ?: GrowingSpaceType.GARDEN_BED,
+                    description = saved[2],
+                    lengthText = saved.getOrElse(SAVED_IDX_SEED_LENGTH) { saved[SAVED_IDX_LENGTH] },
+                    widthText = saved.getOrElse(SAVED_IDX_SEED_WIDTH) { saved[SAVED_IDX_WIDTH] },
+                    heightText = saved.getOrElse(SAVED_IDX_SEED_HEIGHT) { saved[SAVED_IDX_HEIGHT] },
+                    diameterText = saved.getOrElse(SAVED_IDX_SEED_DIAMETER) { saved[SAVED_IDX_DIAMETER] },
+                    areaText = saved.getOrElse(SAVED_IDX_SEED_AREA) { saved[SAVED_IDX_AREA] },
+                    volumeText = saved.getOrElse(SAVED_IDX_SEED_VOLUME) { saved[SAVED_IDX_VOLUME] },
+                    notes = saved[9],
+                    rectX1 = saved[10],
+                    rectY1 = saved[11],
+                    rectX2 = saved[12],
+                    rectY2 = saved[13],
+                    areaId = saved.getOrNull(SAVED_IDX_AREA_ID)?.ifBlank { null },
+                    canonicalDimensions =
+                        CanonicalDimensions(
+                            lengthMetres = saved.getOrNull(SAVED_IDX_CANONICAL_LENGTH)?.toDoubleOrNull(),
+                            widthMetres = saved.getOrNull(SAVED_IDX_CANONICAL_WIDTH)?.toDoubleOrNull(),
+                            heightMetres = saved.getOrNull(SAVED_IDX_CANONICAL_HEIGHT)?.toDoubleOrNull(),
+                            diameterMetres = saved.getOrNull(SAVED_IDX_CANONICAL_DIAMETER)?.toDoubleOrNull(),
+                            areaSquareMetres = saved.getOrNull(SAVED_IDX_CANONICAL_AREA)?.toDoubleOrNull(),
+                            volumeCubicMetres = saved.getOrNull(SAVED_IDX_CANONICAL_VOLUME)?.toDoubleOrNull(),
+                        ),
+                )
             GrowingSpaceFormState(
-                seed =
-                    GrowingSpaceFormSeed(
-                        name = saved[0],
-                        spaceType = GrowingSpaceType.fromId(saved[1]) ?: GrowingSpaceType.GARDEN_BED,
-                        description = saved[2],
-                        lengthText = saved[3],
-                        widthText = saved[4],
-                        heightText = saved[5],
-                        diameterText = saved[6],
-                        areaText = saved[7],
-                        volumeText = saved[8],
-                        notes = saved[9],
-                        rectX1 = saved[10],
-                        rectY1 = saved[11],
-                        rectX2 = saved[12],
-                        rectY2 = saved[13],
-                        areaId = saved.getOrNull(15)?.ifBlank { null },
-                    ),
-                initialAttempted = saved[14].toBooleanStrictOrNull() ?: false,
-            )
+                seed = seed,
+                initialAttempted = saved[SAVED_IDX_ATTEMPTED].toBooleanStrictOrNull() ?: false,
+            ).apply {
+                lengthText = saved[SAVED_IDX_LENGTH]
+                widthText = saved[SAVED_IDX_WIDTH]
+                heightText = saved[SAVED_IDX_HEIGHT]
+                diameterText = saved[SAVED_IDX_DIAMETER]
+                areaText = saved[SAVED_IDX_AREA]
+                volumeText = saved[SAVED_IDX_VOLUME]
+            }
         },
     )
 
@@ -177,9 +352,15 @@ private val GrowingSpaceFormStateSaver =
 fun rememberGrowingSpaceFormState(
     seed: GrowingSpaceFormSeed,
     initialAttempted: Boolean = false,
-    @Suppress("UNUSED_PARAMETER")
     unitSystem: UnitSystem = UnitSystem.DEFAULT,
-): GrowingSpaceFormState =
-    rememberSaveable(saver = GrowingSpaceFormStateSaver) {
-        GrowingSpaceFormState(seed = seed, initialAttempted = initialAttempted)
+    key: String? = null,
+): GrowingSpaceFormState {
+    val formState =
+        rememberSaveable(key, saver = GrowingSpaceFormStateSaver) {
+            GrowingSpaceFormState(seed = seed, initialAttempted = initialAttempted)
+        }
+    LaunchedEffect(seed, unitSystem) {
+        formState.syncSeedIfUnedited(seed)
     }
+    return formState
+}

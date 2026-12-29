@@ -13,7 +13,7 @@ interface ExperimentLinkDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(link: ExperimentLinkEntity)
 
-    @Query("SELECT * FROM experiment_link WHERE experiment_id = :experimentId")
+    @Query("SELECT * FROM experiment_link WHERE experiment_id = :experimentId ORDER BY linked_type ASC, linked_id ASC")
     fun observeForExperiment(experimentId: String): Flow<List<ExperimentLinkEntity>>
 
     @Query(
@@ -21,14 +21,27 @@ interface ExperimentLinkDao {
         SELECT el.* FROM experiment_link el
         INNER JOIN experiment e ON e.id = el.experiment_id
         WHERE e.garden_id = :gardenId
+        ORDER BY el.experiment_id ASC, el.linked_type ASC, el.linked_id ASC
         """,
     )
     fun observeForGarden(gardenId: String): Flow<List<ExperimentLinkEntity>>
 
-    @Query("SELECT * FROM experiment_link WHERE linked_type = :linkedType AND linked_id = :linkedId")
+    @Query(
+        "SELECT * FROM experiment_link WHERE linked_type = :linkedType AND linked_id = :linkedId " +
+            "ORDER BY experiment_id ASC",
+    )
     suspend fun getByLinkedRef(
         linkedType: ExperimentLinkType,
         linkedId: String,
+    ): List<ExperimentLinkEntity>
+
+    @Query(
+        "SELECT * FROM experiment_link WHERE linked_type = :linkedType AND linked_id IN (:linkedIds) " +
+            "ORDER BY experiment_id ASC, linked_id ASC",
+    )
+    suspend fun getByLinkedRefs(
+        linkedType: ExperimentLinkType,
+        linkedIds: List<String>,
     ): List<ExperimentLinkEntity>
 
     @Query(

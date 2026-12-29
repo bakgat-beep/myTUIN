@@ -109,4 +109,5 @@ data class PlantInstanceEntity(
     val geometry_type: GeometryType? = null,
     val geometry_data: String? = null,
     val notes: String? = null,
+    val icon_key: String? = null,
 )

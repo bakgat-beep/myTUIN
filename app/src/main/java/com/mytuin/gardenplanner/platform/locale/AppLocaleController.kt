@@ -32,6 +32,17 @@ object AppLocaleController {
         }
     }
 
+    /**
+     * Reads the OS-managed per-app language code on API 33+, or null on older APIs
+     * (or if LocaleManager is unavailable).
+     */
+    fun readSystemAppLanguageCode(context: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val manager = context.getSystemService(LocaleManager::class.java) ?: return null
+        val currentTags = manager.applicationLocales.toLanguageTags()
+        return normalizeLanguageTags(currentTags)
+    }
+
     fun applyLocale(
         context: Context,
         languageCode: String,

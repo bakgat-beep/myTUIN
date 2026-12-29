@@ -37,6 +37,22 @@ interface PlanDao {
         """
     SELECT * FROM plan
     WHERE garden_id = :gardenId
+      AND (record_status IS NULL OR record_status != 'archived')
+      AND status IN (:statuses)
+    ORDER BY updated_at DESC, id ASC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentWithStatusesForGarden(
+        gardenId: String,
+        statuses: List<PlanningStatus>,
+        limit: Int,
+    ): Flow<List<PlanEntity>>
+
+    @Query(
+        """
+    SELECT * FROM plan
+    WHERE garden_id = :gardenId
     ORDER BY updated_at DESC
     """,
     )

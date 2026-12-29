@@ -27,6 +27,31 @@ class FakeInboxItemRepository : InboxItemRepository {
                 }.sortedByDescending { it.createdAt }
         }
 
+    override fun observeTopPriorityPendingInGarden(
+        gardenId: String,
+        nowMillis: Long,
+        limit: Int,
+    ): Flow<List<InboxItem>> =
+        store.map { rows ->
+            rows
+                .filter {
+                    it.gardenId == gardenId &&
+                        it.status == InboxItemStatus.PENDING &&
+                        (it.mutedUntil == null || it.mutedUntil <= nowMillis)
+                }.sortedWith(
+                    compareByDescending<InboxItem> {
+                        when (it.priority) {
+                            com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority.CRITICAL -> 4
+                            com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority.HIGH -> 3
+                            com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority.NORMAL -> 2
+                            com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority.LOW -> 1
+                        }
+                    }.thenBy { it.dueAt ?: Long.MAX_VALUE }
+                        .thenByDescending { it.updatedAt }
+                        .thenBy { it.id },
+                ).take(limit.coerceAtLeast(0))
+        }
+
     override fun observeInboxItem(id: String): Flow<InboxItem?> = store.map { rows -> rows.firstOrNull { it.id == id } }
 
     override suspend fun getInboxItem(id: String): InboxItem? = store.value.firstOrNull { it.id == id }

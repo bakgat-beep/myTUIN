@@ -26,7 +26,7 @@ enum class ThemeMode(
     ;
 
     companion object {
-        val DEFAULT: ThemeMode = SYSTEM
+        val DEFAULT: ThemeMode = LIGHT
 
         fun fromId(id: String): ThemeMode? = entries.firstOrNull { it.id == id }
     }

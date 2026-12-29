@@ -21,9 +21,12 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @HiltViewModel
 class CreateGrowingSpaceViewModel
@@ -45,7 +48,9 @@ class CreateGrowingSpaceViewModel
             savedStateHandle
                 .get<String>(Routes.CREATE_GROWING_SPACE_ARG_AREA_ID)
                 ?.takeIf { it.isNotBlank() && it !in PLACEHOLDER_IDS }
-        private var resolvedGardenId: String? = initialGardenId
+        private var resolvedGardenId: String? =
+            initialGardenId?.takeIf { it.isNotBlank() && it !in PLACEHOLDER_IDS }
+        private val gardenResolutionMutex = Mutex()
 
         private val _uiState =
             MutableStateFlow(
@@ -55,47 +60,58 @@ class CreateGrowingSpaceViewModel
 
         init {
             viewModelScope.launch {
-                val targetGardenId = resolveTargetGardenId()
-                resolvedGardenId = targetGardenId
-                observeAreasInGarden(targetGardenId).collect { areas ->
-                    _uiState.update { it.copy(areas = areas) }
-                }
+                val existingGardenId = resolveExistingGardenId() ?: return@launch
+                observeAreasInGarden(existingGardenId)
+                    .catch { e -> Log.w(TAG, "Failed to observe areas in $existingGardenId", e) }
+                    .collect { areas ->
+                        _uiState.update { it.copy(areas = areas) }
+                    }
             }
             viewModelScope.launch {
-                displayPreferencesRepository.preferences.collect { prefs ->
-                    _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
-                }
+                displayPreferencesRepository.preferences
+                    .catch { e -> Log.w(TAG, "Failed to observe display preferences", e) }
+                    .collect { prefs ->
+                        _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                    }
             }
         }
 
-        private suspend fun resolveTargetGardenId(): String {
-            val raw = initialGardenId
-            if (!raw.isNullOrBlank() && raw !in PLACEHOLDER_IDS) {
-                return raw
+        private suspend fun resolveExistingGardenId(): String? =
+            gardenResolutionMutex.withLock {
+                resolvedGardenId?.let { return@withLock it }
+                val activeGarden = observeActiveGarden().firstOrNull()
+                if (activeGarden != null) {
+                    resolvedGardenId = activeGarden.id
+                    return@withLock activeGarden.id
+                }
+                val anyGarden = observeGardens().firstOrNull()?.firstOrNull()
+                if (anyGarden != null) {
+                    setActiveGarden(anyGarden.id)
+                    resolvedGardenId = anyGarden.id
+                    return@withLock anyGarden.id
+                }
+                null
             }
-            val activeGarden = observeActiveGarden().firstOrNull()
-            if (activeGarden != null) {
-                return activeGarden.id
+
+        private suspend fun resolveOrCreateTargetGardenId(defaultGardenName: String): String =
+            resolveExistingGardenId() ?: gardenResolutionMutex.withLock {
+                resolvedGardenId?.let { return@withLock it }
+                val newId = createGarden(NewGarden(name = defaultGardenName))
+                setActiveGarden(newId)
+                resolvedGardenId = newId
+                newId
             }
-            val anyGarden = observeGardens().firstOrNull()?.firstOrNull()
-            if (anyGarden != null) {
-                setActiveGarden(anyGarden.id)
-                return anyGarden.id
-            }
-            val newId = createGarden(NewGarden(name = "My Garden"))
-            setActiveGarden(newId)
-            return newId
-        }
 
         fun save(
             formData: GrowingSpaceFormData,
             autoPlaceOnMap: Boolean = false,
+            defaultGardenName: String = "",
         ) {
             if (_uiState.value.isSaving) return
             _uiState.update { it.copy(isSaving = true, saveError = false) }
             viewModelScope.launch {
                 try {
-                    val targetGardenId = resolvedGardenId ?: resolveTargetGardenId()
+                    val targetGardenId = resolveOrCreateTargetGardenId(defaultGardenName)
                     val explicitGeometry = (formData.geometryEdit as? GeometryEdit.Replace)?.geometry
                     val geometry =
                         explicitGeometry ?: if (autoPlaceOnMap) {
@@ -126,6 +142,9 @@ class CreateGrowingSpaceViewModel
                     Log.e(TAG, "Failed to create growing space", e)
                     _uiState.update { it.copy(isSaving = false, saveError = true) }
                 } catch (e: IllegalArgumentException) {
+                    Log.e(TAG, "Failed to create growing space", e)
+                    _uiState.update { it.copy(isSaving = false, saveError = true) }
+                } catch (e: IllegalStateException) {
                     Log.e(TAG, "Failed to create growing space", e)
                     _uiState.update { it.copy(isSaving = false, saveError = true) }
                 }

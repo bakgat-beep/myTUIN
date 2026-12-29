@@ -66,14 +66,22 @@ object SimpleJson {
         pretty: Boolean = true,
     ): String {
         val sb = StringBuilder()
-        writeValue(sb, value, indent = if (pretty) 0 else -1)
+        encodeTo(sb, value, pretty = pretty)
         return sb.toString()
+    }
+
+    fun encodeTo(
+        out: Appendable,
+        value: JsonValue,
+        pretty: Boolean = false,
+    ) {
+        writeValue(out, value, indent = if (pretty) 0 else -1)
     }
 
     fun parse(input: String): JsonValue = Parser(input).parseRoot()
 
     private fun writeValue(
-        sb: StringBuilder,
+        sb: Appendable,
         value: JsonValue,
         indent: Int,
     ) {
@@ -87,8 +95,26 @@ object SimpleJson {
         }
     }
 
+    private const val PRECOMPUTED_INDENT_LEVELS = 16
+    private val INDENT_CACHE: Array<String> = Array(PRECOMPUTED_INDENT_LEVELS) { "  ".repeat(it) }
+
+    private fun appendIndent(
+        sb: Appendable,
+        indent: Int,
+    ) {
+        if (indent <= 0) return
+        if (indent < PRECOMPUTED_INDENT_LEVELS) {
+            sb.append(INDENT_CACHE[indent])
+        } else {
+            val fullChunks = indent / (PRECOMPUTED_INDENT_LEVELS - 1)
+            val remainder = indent % (PRECOMPUTED_INDENT_LEVELS - 1)
+            repeat(fullChunks) { sb.append(INDENT_CACHE[PRECOMPUTED_INDENT_LEVELS - 1]) }
+            if (remainder > 0) sb.append(INDENT_CACHE[remainder])
+        }
+    }
+
     private fun writeArray(
-        sb: StringBuilder,
+        sb: Appendable,
         items: List<JsonValue>,
         indent: Int,
     ) {
@@ -100,16 +126,20 @@ object SimpleJson {
         items.forEachIndexed { index, item ->
             if (index > 0) sb.append(',')
             if (indent >= 0) {
-                sb.append('\n').append("  ".repeat(indent + 1))
+                sb.append('\n')
+                appendIndent(sb, indent + 1)
             }
             writeValue(sb, item, if (indent >= 0) indent + 1 else -1)
         }
-        if (indent >= 0) sb.append('\n').append("  ".repeat(indent))
+        if (indent >= 0) {
+            sb.append('\n')
+            appendIndent(sb, indent)
+        }
         sb.append(']')
     }
 
     private fun writeObject(
-        sb: StringBuilder,
+        sb: Appendable,
         fields: Map<String, JsonValue>,
         indent: Int,
     ) {
@@ -123,18 +153,22 @@ object SimpleJson {
             if (!first) sb.append(',')
             first = false
             if (indent >= 0) {
-                sb.append('\n').append("  ".repeat(indent + 1))
+                sb.append('\n')
+                appendIndent(sb, indent + 1)
             }
             writeEscapedString(sb, k)
             sb.append(if (indent >= 0) ": " else ":")
             writeValue(sb, v, if (indent >= 0) indent + 1 else -1)
         }
-        if (indent >= 0) sb.append('\n').append("  ".repeat(indent))
+        if (indent >= 0) {
+            sb.append('\n')
+            appendIndent(sb, indent)
+        }
         sb.append('}')
     }
 
     private fun writeEscapedString(
-        sb: StringBuilder,
+        sb: Appendable,
         text: String,
     ) {
         sb.append('"')

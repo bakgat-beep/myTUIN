@@ -23,10 +23,10 @@ interface GardenPreferenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlantPreference(preference: GardenPlantPreferenceEntity)
 
-    @Query("SELECT * FROM garden_preference WHERE garden_id = :gardenId")
+    @Query("SELECT * FROM garden_preference WHERE garden_id = :gardenId ORDER BY preference_key ASC")
     suspend fun getPreferences(gardenId: String): List<GardenPreferenceEntity>
 
-    @Query("SELECT * FROM garden_preference WHERE garden_id = :gardenId")
+    @Query("SELECT * FROM garden_preference WHERE garden_id = :gardenId ORDER BY preference_key ASC")
     fun observePreferences(gardenId: String): Flow<List<GardenPreferenceEntity>>
 
     @Query(
@@ -49,7 +49,7 @@ interface GardenPreferenceDao {
 
     @Query(
         "SELECT * FROM garden_plant_preference " +
-            "WHERE garden_id = :gardenId AND kind = :kind",
+            "WHERE garden_id = :gardenId AND kind = :kind ORDER BY plant_id ASC",
     )
     suspend fun getPlantPreferences(
         gardenId: String,
@@ -58,7 +58,7 @@ interface GardenPreferenceDao {
 
     @Query(
         "SELECT * FROM garden_plant_preference " +
-            "WHERE garden_id = :gardenId AND kind = :kind",
+            "WHERE garden_id = :gardenId AND kind = :kind ORDER BY plant_id ASC",
     )
     fun observePlantPreferences(
         gardenId: String,

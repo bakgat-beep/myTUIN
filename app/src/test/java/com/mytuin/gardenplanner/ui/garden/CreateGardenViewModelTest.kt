@@ -142,4 +142,114 @@ class CreateGardenViewModelTest {
 
             assertNull(viewModel.uiState.value.savedGardenId)
         }
+
+    @Test
+    fun onUseCurrentLocation_populates_coordinates_metadata_and_persists_on_save() =
+        runTest(testDispatcher) {
+            viewModel.onNameChange("Home Plot")
+            viewModel.onUseCurrentLocation(
+                DeviceLocationResult(
+                    latitude = -33.9249,
+                    longitude = 18.4241,
+                    accuracyMetres = 5f,
+                    countryCode = "za",
+                    region = "Western Cape",
+                    locality = "Cape Town",
+                ),
+            )
+            viewModel.onSave()
+            advanceUntilIdle()
+
+            val saved = repository.snapshot().single()
+            assertEquals(-33.9249, saved.latitude!!, 1e-6)
+            assertEquals(18.4241, saved.longitude!!, 1e-6)
+            assertEquals("ZA", saved.countryCode)
+            assertEquals("Western Cape", saved.region)
+            assertEquals("Cape Town", saved.locality)
+            assertEquals(Hemisphere.SOUTHERN, saved.hemisphere)
+        }
+
+    @Test
+    fun onClearCoordinates_removes_captured_coordinates() {
+        viewModel.onUseCurrentLocation(DeviceLocationResult(latitude = 52.0907, longitude = 5.1214))
+        assertEquals(52.0907, viewModel.uiState.value.latitude!!, 1e-6)
+        assertEquals(5.1214, viewModel.uiState.value.longitude!!, 1e-6)
+
+        viewModel.onClearCoordinates()
+
+        assertNull(viewModel.uiState.value.latitude)
+        assertNull(viewModel.uiState.value.longitude)
+    }
+
+    @Test
+    fun deviceLocationMath_formats_coordinates_infers_hemisphere_and_checks_freshness() {
+        assertEquals("-33.924900", DeviceLocationMath.formatCoordinate(-33.9249))
+        assertEquals("5.121400", DeviceLocationMath.formatCoordinate(5.1214))
+
+        assertEquals(Hemisphere.SOUTHERN, DeviceLocationMath.inferHemisphere(-33.9249))
+        assertEquals(Hemisphere.NORTHERN, DeviceLocationMath.inferHemisphere(52.0907))
+        assertEquals(Hemisphere.EQUATORIAL, DeviceLocationMath.inferHemisphere(0.1))
+        assertEquals(Hemisphere.UNKNOWN, DeviceLocationMath.inferHemisphere(Double.NaN))
+
+        assertEquals(true, DeviceLocationMath.isFresh(locationTimeMs = 1_000L, nowMs = 60_000L, maxAgeMs = 300_000L))
+        assertEquals(false, DeviceLocationMath.isFresh(locationTimeMs = 1_000L, nowMs = 500_000L, maxAgeMs = 300_000L))
+        assertEquals(false, DeviceLocationMath.isFresh(locationTimeMs = 0L, nowMs = 60_000L, maxAgeMs = 300_000L))
+    }
+
+    @Test
+    fun deviceLocationMath_isUsableCachedFix_requires_freshness_and_accuracy() {
+        val now = 200_000L
+        assertEquals(true, DeviceLocationMath.isUsableCachedFix(now - 30_000L, now, 25f))
+        assertEquals(true, DeviceLocationMath.isUsableCachedFix(now - 30_000L, now, 50f))
+        assertEquals(false, DeviceLocationMath.isUsableCachedFix(now - 30_000L, now, 51f))
+        assertEquals(false, DeviceLocationMath.isUsableCachedFix(now - 30_000L, now, null))
+        assertEquals(false, DeviceLocationMath.isUsableCachedFix(now - 30_000L, now, Float.NaN))
+        assertEquals(false, DeviceLocationMath.isUsableCachedFix(now - 180_000L, now, 10f))
+    }
+
+    @Test
+    fun deviceLocationMath_isBetterFix_balances_recency_and_accuracy() {
+        val base = 500_000L
+        // Significantly newer fix wins even if slightly less accurate
+        assertEquals(true, DeviceLocationMath.isBetterFix(base + 180_000L, 40f, base, 10f))
+        // Significantly older fix loses even if more accurate
+        assertEquals(false, DeviceLocationMath.isBetterFix(base - 180_000L, 5f, base, 100f))
+        // Within 2 minutes, better accuracy wins
+        assertEquals(true, DeviceLocationMath.isBetterFix(base + 30_000L, 10f, base, 30f))
+        assertEquals(false, DeviceLocationMath.isBetterFix(base + 30_000L, 40f, base, 15f))
+        // Equal accuracy prefers newer
+        assertEquals(true, DeviceLocationMath.isBetterFix(base + 10_000L, 15f, base, 15f))
+        assertEquals(false, DeviceLocationMath.isBetterFix(base - 10_000L, 15f, base, 15f))
+    }
+
+    @Test
+    fun deviceLocationMath_matchCuratedRegion_handles_exact_substring_and_fallback() {
+        assertEquals("Western Cape", DeviceLocationMath.matchCuratedRegion("ZA", "western cape"))
+        assertEquals("Western Cape", DeviceLocationMath.matchCuratedRegion("ZA", "Western Cape Province"))
+        assertEquals("Custom District", DeviceLocationMath.matchCuratedRegion("ZA", "  Custom District  "))
+        assertNull(DeviceLocationMath.matchCuratedRegion("ZA", "   "))
+        assertNull(DeviceLocationMath.matchCuratedRegion("ZA", null))
+    }
+
+    @Test
+    fun onUseCurrentLocation_updates_timezone_and_clears_stale_region_when_country_changes() {
+        viewModel.onCountrySelected("AU")
+        viewModel.onRegionChange("Victoria")
+        assertEquals("Australia/Sydney", viewModel.uiState.value.timezone)
+        assertEquals("Victoria", viewModel.uiState.value.region)
+
+        viewModel.onUseCurrentLocation(
+            DeviceLocationResult(
+                latitude = 51.5074,
+                longitude = -0.1278,
+                countryCode = "GB",
+                region = null,
+            ),
+        )
+
+        assertEquals("GB", viewModel.uiState.value.countryCode)
+        assertEquals("", viewModel.uiState.value.region)
+        assertEquals("Europe/London", viewModel.uiState.value.timezone)
+        assertEquals(Hemisphere.NORTHERN, viewModel.uiState.value.hemisphere)
+    }
 }

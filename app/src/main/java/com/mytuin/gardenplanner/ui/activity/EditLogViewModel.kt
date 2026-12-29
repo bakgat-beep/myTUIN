@@ -47,6 +47,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
 import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalDate
@@ -54,9 +55,11 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -81,43 +84,69 @@ class EditLogViewModel
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(EditLogUiState())
         val uiState: StateFlow<EditLogUiState> = _uiState.asStateFlow()
+        private var initializeJob: Job? = null
 
         init {
             viewModelScope.launch {
-                sourceRepository.observeAllSources().collect { sources ->
-                    _uiState.update { it.copy(availableSources = sources) }
-                }
+                sourceRepository
+                    .observeAllSources()
+                    .catch { e ->
+                        Log.w(TAG, "Failed to observe sources", e)
+                    }.collect { sources ->
+                        _uiState.update { it.copy(availableSources = sources) }
+                    }
             }
         }
 
         fun initialize(record: EditableLogRecord) {
-            viewModelScope.launch {
-                val unitSystem = displayPreferencesRepository.preferences.firstOrNull()?.unitSystem ?: UnitSystem.DEFAULT
-                val gardenId = gardenIdFor(record)
-                val zoneId = gardenRepository.getGarden(gardenId)?.resolvedZoneId() ?: ZoneOffset.UTC
-                val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(gardenId).firstOrNull().orEmpty()
-                val instances =
-                    plantInstanceRepository
-                        .observePlantInstancesInGarden(gardenId)
-                        .firstOrNull()
-                        .orEmpty()
-                        .filter { it.status == RecordStatus.ACTIVE }
-                val plants =
-                    plantRepository
-                        .observePlants()
-                        .firstOrNull()
-                        .orEmpty()
-                        .associateBy { it.id }
-                val labels =
-                    instances.associate { inst ->
-                        val plantName = plants[inst.plantId]?.canonicalName
-                        inst.id to (inst.name ?: plantName ?: inst.id)
-                    }
-                val currentSources = _uiState.value.availableSources
-                _uiState.value =
-                    initialStateFor(record, unitSystem, zoneId, spaces, instances, labels)
-                        .copy(availableSources = currentSources)
+            initializeJob?.cancel()
+            _uiState.update { current ->
+                EditLogUiState(
+                    source = record,
+                    availableSources = current.availableSources,
+                    isLoading = true,
+                )
             }
+            initializeJob =
+                viewModelScope.launch {
+                    try {
+                        val unitSystem = displayPreferencesRepository.preferences.firstOrNull()?.unitSystem ?: UnitSystem.DEFAULT
+                        val gardenId = gardenIdFor(record)
+                        val zoneId = gardenRepository.getGarden(gardenId)?.resolvedZoneId() ?: ZoneOffset.UTC
+                        val spaces = growingSpaceRepository.observeGrowingSpacesInGarden(gardenId).firstOrNull().orEmpty()
+                        val instances =
+                            plantInstanceRepository
+                                .observePlantInstancesInGarden(gardenId)
+                                .firstOrNull()
+                                .orEmpty()
+                                .filter { it.status == RecordStatus.ACTIVE }
+                        val plants =
+                            plantRepository
+                                .observePlants()
+                                .firstOrNull()
+                                .orEmpty()
+                                .associateBy { it.id }
+                        val labels =
+                            instances.mapNotNull { inst ->
+                                val label = inst.name ?: plants[inst.plantId]?.canonicalName
+                                label?.let { inst.id to it }
+                            }.toMap()
+                        _uiState.update { current ->
+                            initialStateFor(record, unitSystem, zoneId, spaces, instances, labels)
+                                .copy(availableSources = current.availableSources, isLoading = false, loadErrorRes = null)
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to initialize edit log dialog", e)
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                loadErrorRes = R.string.edit_log_error_load,
+                            )
+                        }
+                    }
+                }
         }
 
         fun setRecordDate(date: LocalDate) = updateWithMaterialCheck { it.copy(recordDate = date) }
@@ -183,14 +212,37 @@ class EditLogViewModel
 
         fun createAndSelectMeasurementSource(input: NewSource) {
             viewModelScope.launch {
-                val createdId = createSource(input)
-                updateWithMaterialCheck { it.copy(selectedSourceId = createdId) }
+                try {
+                    val createdId = createSource(input)
+                    updateWithMaterialCheck { it.copy(selectedSourceId = createdId, errorMessage = null, errorMessageRes = null) }
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to create source", e)
+                    val msg = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = msg,
+                            errorMessageRes = if (msg == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    val msg = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = msg,
+                            errorMessageRes = if (msg == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to create source", e)
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.quick_log_error_save_failed) }
+                }
             }
         }
 
         fun save(onSaved: () -> Unit) {
             val state = _uiState.value
-            if (state.isSaving) return
+            if (state.isSaving || state.isLoading || state.loadErrorRes != null) return
             val source = state.source ?: return
             val errorRes = validateState(source, state)
             if (errorRes != null) {
@@ -204,9 +256,23 @@ class EditLogViewModel
                     _uiState.update { it.copy(isSaving = false) }
                     onSaved()
                 } catch (e: DomainError) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message) }
+                    val msg = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = msg,
+                            errorMessageRes = if (msg == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message) }
+                    val msg = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = msg,
+                            errorMessageRes = if (msg == null) R.string.quick_log_error_save_failed else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update log entry", e)
                     _uiState.update {
@@ -261,7 +327,7 @@ class EditLogViewModel
             notes: String?,
             reason: String?,
         ) {
-            val qty = convertedQuantity(state)
+            val qty = EditLogNumericSupport.resolvePersistedQuantity(state, source.activity.quantity, source.activity.unit)
             val unit = if (qty != null) state.selectedDisplayUnit?.canonicalUnit ?: state.selectedUnit ?: QuantityUnit.COUNT else null
             val detail = selectedActivityDetail(state)
             val occurredMillis =
@@ -336,11 +402,13 @@ class EditLogViewModel
         ) {
             val raw = requireNotNull(NumberInputParser.parseFiniteDouble(state.quantityText))
             val canonicalUnit = state.selectedUnit ?: source.measurement.unit
+            val displayChanged = EditLogNumericSupport.isMeasurementValueChanged(state, source.measurement)
             val canonicalVal =
-                if (state.unitSystem == UnitSystem.IMPERIAL && canonicalUnit == QuantityUnit.CELSIUS) {
-                    UnitConverter.fahrenheitToCelsius(raw)
-                } else {
-                    raw
+                when {
+                    !displayChanged -> source.measurement.value
+                    state.unitSystem == UnitSystem.IMPERIAL && canonicalUnit == QuantityUnit.CELSIUS ->
+                        UnitConverter.fahrenheitToCelsius(raw)
+                    else -> raw
                 }
             val knownDate = KnownDate(state.recordDate, source.measurement.measuredAt.time)
             updateMeasurement(
@@ -370,7 +438,7 @@ class EditLogViewModel
             notes: String?,
             reason: String?,
         ) {
-            val qty = requireNotNull(convertedQuantity(state))
+            val qty = requireNotNull(EditLogNumericSupport.resolvePersistedQuantity(state, source.harvest.quantity, source.harvest.unit))
             val unit = state.selectedDisplayUnit?.canonicalUnit ?: state.selectedUnit ?: source.harvest.unit
             updateHarvest(
                 UpdateHarvestInput(
@@ -395,7 +463,7 @@ class EditLogViewModel
             notes: String?,
             reason: String?,
         ) {
-            val qty = requireNotNull(convertedQuantity(state))
+            val qty = requireNotNull(EditLogNumericSupport.resolvePersistedQuantity(state, source.loss.quantity, source.loss.unit))
             val unit = state.selectedDisplayUnit?.canonicalUnit ?: state.selectedUnit ?: source.loss.unit
             updateHarvestLoss(
                 UpdateHarvestLossInput(
@@ -440,7 +508,7 @@ class EditLogViewModel
                 selectedActivityDetail(state) != act.detail ||
                 state.selectedSpaceId != act.growingSpaceId ||
                 state.selectedPlantInstanceId != act.plantInstanceId ||
-                convertedQuantity(state) != act.quantity
+                EditLogNumericSupport.isQuantityChanged(state, act.quantity, act.unit)
 
         private fun isObservationChanged(
             state: EditLogUiState,
@@ -462,7 +530,7 @@ class EditLogViewModel
                 state.selectedSpaceId != meas.growingSpaceId ||
                 state.selectedPlantInstanceId != meas.plantInstanceId ||
                 state.selectedSourceId != meas.sourceId ||
-                NumberInputParser.parseFiniteDouble(state.quantityText) != displayNumericValue(meas.value, meas.unit, state.unitSystem)
+                EditLogNumericSupport.isMeasurementValueChanged(state, meas)
 
         private fun isHarvestChanged(
             state: EditLogUiState,
@@ -473,7 +541,7 @@ class EditLogViewModel
                 state.preservationMethod != har.preservationMethod ||
                 state.selectedSpaceId != har.growingSpaceId ||
                 state.selectedPlantInstanceId != har.plantInstanceId ||
-                convertedQuantity(state) != har.quantity
+                EditLogNumericSupport.isQuantityChanged(state, har.quantity, har.unit)
 
         private fun isHarvestLossChanged(
             state: EditLogUiState,
@@ -484,7 +552,7 @@ class EditLogViewModel
                 state.lossSeverity != (loss.severity ?: HarvestLossSeverity.MODERATE) ||
                 state.selectedSpaceId != loss.growingSpaceId ||
                 state.selectedPlantInstanceId != loss.plantInstanceId ||
-                convertedQuantity(state) != loss.quantity
+                EditLogNumericSupport.isQuantityChanged(state, loss.quantity, loss.unit)
 
         private fun initialStateFor(
             record: EditableLogRecord,
@@ -518,7 +586,7 @@ class EditLogViewModel
             unitSystem: UnitSystem,
             zoneId: ZoneId,
         ): EditLogUiState {
-            val (displayQty, displayOpt) = displayQuantityAndUnit(act.quantity, act.unit, unitSystem)
+            val (displayQty, displayOpt) = EditLogNumericSupport.displayQuantityAndUnit(act.quantity, act.unit, unitSystem)
             return base.copy(
                 recordDate = epochToLocalDate(act.occurredAt, zoneId),
                 selectedSpaceId = act.growingSpaceId,
@@ -556,14 +624,14 @@ class EditLogViewModel
             meas: com.mytuin.gardenplanner.domain.model.garden.Measurement,
             unitSystem: UnitSystem,
         ): EditLogUiState {
-            val shown = displayNumericValue(meas.value, meas.unit, unitSystem)
+            val shown = EditLogNumericSupport.displayNumericValue(meas.value, meas.unit, unitSystem)
             return base.copy(
                 recordDate = meas.measuredAt.date,
                 selectedSpaceId = meas.growingSpaceId,
                 selectedPlantInstanceId = meas.plantInstanceId,
                 measurementProperty = meas.property,
                 confidence = meas.confidence,
-                quantityText = formatNumeric(shown),
+                quantityText = EditLogNumericSupport.formatNumeric(shown),
                 selectedUnit = meas.unit,
                 selectedSourceId = meas.sourceId,
                 notes = meas.notes.orEmpty(),
@@ -575,7 +643,7 @@ class EditLogViewModel
             har: com.mytuin.gardenplanner.domain.model.garden.Harvest,
             unitSystem: UnitSystem,
         ): EditLogUiState {
-            val (displayQty, displayOpt) = displayQuantityAndUnit(har.quantity, har.unit, unitSystem)
+            val (displayQty, displayOpt) = EditLogNumericSupport.displayQuantityAndUnit(har.quantity, har.unit, unitSystem)
             return base.copy(
                 recordDate = har.date.date,
                 selectedSpaceId = har.growingSpaceId,
@@ -594,7 +662,7 @@ class EditLogViewModel
             loss: com.mytuin.gardenplanner.domain.model.garden.HarvestLoss,
             unitSystem: UnitSystem,
         ): EditLogUiState {
-            val (displayQty, displayOpt) = displayQuantityAndUnit(loss.quantity, loss.unit, unitSystem)
+            val (displayQty, displayOpt) = EditLogNumericSupport.displayQuantityAndUnit(loss.quantity, loss.unit, unitSystem)
             return base.copy(
                 recordDate = loss.date.date,
                 selectedSpaceId = loss.growingSpaceId,
@@ -606,40 +674,6 @@ class EditLogViewModel
                 lossSeverity = loss.severity ?: HarvestLossSeverity.MODERATE,
                 notes = loss.notes.orEmpty(),
             )
-        }
-
-        private fun displayQuantityAndUnit(
-            canonicalQty: Double?,
-            canonicalUnit: QuantityUnit?,
-            unitSystem: UnitSystem,
-        ): Pair<String, QuickLogDisplayUnit?> {
-            if (canonicalQty == null || canonicalUnit == null) return "" to null
-            return if (unitSystem == UnitSystem.IMPERIAL) {
-                when (canonicalUnit) {
-                    QuantityUnit.LITRE -> formatNumeric(UnitConverter.litresToGallons(canonicalQty)) to QuickLogDisplayUnit.US_GALLON
-                    QuantityUnit.KILOGRAM -> formatNumeric(UnitConverter.kgToPounds(canonicalQty)) to QuickLogDisplayUnit.POUND
-                    QuantityUnit.GRAM -> formatNumeric(UnitConverter.gramsToOunces(canonicalQty)) to QuickLogDisplayUnit.OUNCE
-                    else -> formatNumeric(canonicalQty) to QuickLogDisplayUnit.fromCanonicalUnit(canonicalUnit)
-                }
-            } else {
-                formatNumeric(canonicalQty) to QuickLogDisplayUnit.fromCanonicalUnit(canonicalUnit)
-            }
-        }
-
-        private fun displayNumericValue(
-            canonicalValue: Double,
-            canonicalUnit: QuantityUnit,
-            unitSystem: UnitSystem,
-        ): Double =
-            if (unitSystem == UnitSystem.IMPERIAL && canonicalUnit == QuantityUnit.CELSIUS) {
-                UnitConverter.celsiusToFahrenheit(canonicalValue)
-            } else {
-                canonicalValue
-            }
-
-        private fun convertedQuantity(state: EditLogUiState): Double? {
-            val raw = NumberInputParser.parsePositiveDouble(state.quantityText) ?: return null
-            return state.selectedDisplayUnit?.toCanonicalValue(raw) ?: raw
         }
 
         private fun selectedActivityDetail(state: EditLogUiState): ActivityDetail =
@@ -678,10 +712,80 @@ class EditLogViewModel
             zoneId: ZoneId,
         ): LocalDate = Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate()
 
-        private fun formatNumeric(value: Double): String = "%.2f".format(Locale.US, value).trimEnd('0').trimEnd('.')
-
         private companion object {
             const val TAG = "EditLogViewModel"
             const val NOON_HOUR = 12
         }
     }
+
+private object EditLogNumericSupport {
+    fun isMeasurementValueChanged(
+        state: EditLogUiState,
+        meas: com.mytuin.gardenplanner.domain.model.garden.Measurement,
+    ): Boolean {
+        if (state.measurementProperty != meas.property || state.selectedUnit != meas.unit) return true
+        val entered = NumberInputParser.parseFiniteDouble(state.quantityText) ?: return true
+        val displayed = displayNumericValue(meas.value, meas.unit, state.unitSystem)
+        val roundedExpected = NumberInputParser.parseFiniteDouble(formatNumeric(displayed)) ?: displayed
+        return entered != roundedExpected
+    }
+
+    fun isQuantityChanged(
+        state: EditLogUiState,
+        originalQty: Double?,
+        originalUnit: QuantityUnit?,
+    ): Boolean {
+        val (expectedText, expectedUnit) = displayQuantityAndUnit(originalQty, originalUnit, state.unitSystem)
+        if (state.selectedDisplayUnit != expectedUnit) return true
+        val entered = NumberInputParser.parsePositiveDouble(state.quantityText)
+        val expected = NumberInputParser.parsePositiveDouble(expectedText)
+        return entered != expected
+    }
+
+    fun resolvePersistedQuantity(
+        state: EditLogUiState,
+        originalQty: Double?,
+        originalUnit: QuantityUnit?,
+    ): Double? =
+        if (!isQuantityChanged(state, originalQty, originalUnit)) {
+            originalQty
+        } else {
+            convertedQuantity(state)
+        }
+
+    fun displayQuantityAndUnit(
+        canonicalQty: Double?,
+        canonicalUnit: QuantityUnit?,
+        unitSystem: UnitSystem,
+    ): Pair<String, QuickLogDisplayUnit?> {
+        if (canonicalQty == null || canonicalUnit == null) return "" to null
+        return if (unitSystem == UnitSystem.IMPERIAL) {
+            when (canonicalUnit) {
+                QuantityUnit.LITRE -> formatNumeric(UnitConverter.litresToGallons(canonicalQty)) to QuickLogDisplayUnit.US_GALLON
+                QuantityUnit.KILOGRAM -> formatNumeric(UnitConverter.kgToPounds(canonicalQty)) to QuickLogDisplayUnit.POUND
+                QuantityUnit.GRAM -> formatNumeric(UnitConverter.gramsToOunces(canonicalQty)) to QuickLogDisplayUnit.OUNCE
+                else -> formatNumeric(canonicalQty) to QuickLogDisplayUnit.fromCanonicalUnit(canonicalUnit)
+            }
+        } else {
+            formatNumeric(canonicalQty) to QuickLogDisplayUnit.fromCanonicalUnit(canonicalUnit)
+        }
+    }
+
+    fun displayNumericValue(
+        canonicalValue: Double,
+        canonicalUnit: QuantityUnit,
+        unitSystem: UnitSystem,
+    ): Double =
+        if (unitSystem == UnitSystem.IMPERIAL && canonicalUnit == QuantityUnit.CELSIUS) {
+            UnitConverter.celsiusToFahrenheit(canonicalValue)
+        } else {
+            canonicalValue
+        }
+
+    fun convertedQuantity(state: EditLogUiState): Double? {
+        val raw = NumberInputParser.parsePositiveDouble(state.quantityText) ?: return null
+        return state.selectedDisplayUnit?.toCanonicalValue(raw) ?: raw
+    }
+
+    fun formatNumeric(value: Double): String = "%.2f".format(Locale.US, value).trimEnd('0').trimEnd('.')
+}

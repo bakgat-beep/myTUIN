@@ -30,6 +30,7 @@ sealed interface MapShapeKind {
         val overlayBadgeArgs: List<Any> = emptyList(),
         val areaId: String? = null,
         val containedPlantTags: List<SpacePlantFilterTag> = emptyList(),
+        val totalPlantCount: Int = 0,
     ) : MapShapeKind
 
     data class SpatialObject(
@@ -59,6 +60,11 @@ sealed interface MapShapeKind {
         val cultivarId: String? = null,
         val cultivarName: String? = null,
         val seasonMatch: MapSeasonMatch = MapSeasonMatch.NONE,
+        val quantity: Int? = null,
+        val plantIconKey: String? = null,
+        val cultivarIconKey: String? = null,
+        val instanceIconKey: String? = null,
+        val spreadPoints: List<com.mytuin.gardenplanner.domain.model.garden.Coordinate> = emptyList(),
     ) : MapShapeKind {
         fun iconKind(): PlantIconKind =
             PlantIconResolver.resolve(
@@ -66,6 +72,9 @@ sealed interface MapShapeKind {
                 plantName = plantName,
                 canonicalName = canonicalPlantName,
                 family = plantFamily,
+                plantIconKey = plantIconKey,
+                cultivarIconKey = cultivarIconKey,
+                instanceIconKey = instanceIconKey,
             )
     }
 }

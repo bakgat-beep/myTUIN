@@ -46,10 +46,17 @@ class CompletePlanOccurrence
                 val baseStart =
                     plan.plannedStart?.date
                         ?: Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
-                val nextStart = KnownDate(date = recurrence.nextDate(baseStart), time = plan.plannedStart?.time)
+                val nextStart =
+                    KnownDate(
+                        date = recurrence.nextDate(baseStart, plan.recurrenceIntervalDays, plan.recurrenceDaysOfWeek),
+                        time = plan.plannedStart?.time,
+                    )
                 val nextEnd =
                     plan.plannedEnd?.let { end ->
-                        KnownDate(date = recurrence.nextDate(end.date), time = end.time)
+                        KnownDate(
+                            date = recurrence.nextDate(end.date, plan.recurrenceIntervalDays, plan.recurrenceDaysOfWeek),
+                            time = end.time,
+                        )
                     }
                 val nextId = idGenerator.newPlanId()
                 repository.insert(
@@ -68,6 +75,9 @@ class CompletePlanOccurrence
                         priority = plan.priority,
                         notes = plan.notes,
                         recurrence = recurrence,
+                        recurrenceIntervalDays = plan.recurrenceIntervalDays,
+                        recurrenceDaysOfWeek = plan.recurrenceDaysOfWeek,
+                        skippedOccurrenceCount = 0,
                     ),
                 )
                 resolvedTargets.forEach { target ->

@@ -43,4 +43,6 @@ class UndoGrowingSpaceGeometry
                 historyRepository.deleteById(latest.id)
                 true
             }
+
+        suspend fun hasHistory(growingSpaceId: String): Boolean = historyRepository.getHistoryForSpace(growingSpaceId).isNotEmpty()
     }

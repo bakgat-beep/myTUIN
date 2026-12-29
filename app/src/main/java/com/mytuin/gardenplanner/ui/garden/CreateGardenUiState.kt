@@ -17,6 +17,8 @@ data class CreateGardenUiState(
     val locality: String = "",
     val timezone: String = "",
     val hemisphere: Hemisphere = Hemisphere.UNKNOWN,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val countries: List<Country> = emptyList(),
     val nameError: NameError? = null,
     val isSaving: Boolean = false,
@@ -29,5 +31,6 @@ data class CreateGardenUiState(
 
     enum class SaveError {
         GENERIC,
+        ACTIVATE_FAILED,
     }
 }

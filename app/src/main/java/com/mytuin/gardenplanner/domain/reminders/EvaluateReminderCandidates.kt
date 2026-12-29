@@ -88,10 +88,7 @@ class EvaluateReminderCandidates
             val selected = scored.take(MAX_NOTIFICATIONS_PER_RUN)
             val overflowCount = (scored.size - selected.size).coerceAtLeast(0)
             val updatedSignatures =
-                (prunedSignatures.toList() + selected.map { it.signature })
-                    .distinct()
-                    .takeLast(MAX_STORED_SIGNATURES)
-                    .toSet()
+                (prunedSignatures + selected.map { it.signature })
 
             return ReminderPlan(
                 candidates = selected,
@@ -199,7 +196,6 @@ class EvaluateReminderCandidates
 
         companion object {
             const val MAX_NOTIFICATIONS_PER_RUN = 3
-            const val MAX_STORED_SIGNATURES = 100
             private const val MILLIS_IN_DAY = 24L * 60L * 60L * 1000L
             private const val SCHEDULE_TOLERANCE_MILLIS = 2L * 60L * 60L * 1000L
             private const val DUE_SOON_WINDOW_MILLIS = 48L * 60L * 60L * 1000L

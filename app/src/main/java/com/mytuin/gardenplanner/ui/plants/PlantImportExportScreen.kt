@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -85,14 +88,26 @@ fun PlantImportExportScreen(
                     }
                 is TransferMessage.Raw -> msg.text
             }
-        snackbarHostState.showSnackbar(resolved)
-        viewModel.clearMessages()
+        try {
+            snackbarHostState.showSnackbar(resolved)
+        } finally {
+            viewModel.clearMessages()
+        }
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.testTag("plant_import_export_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("plant_import_export_screen"),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 title = { Text(stringResource(R.string.plant_transfer_screen_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("plant_import_export_back_button")) {
@@ -349,7 +364,13 @@ private fun CandidateDiffRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = candidate.entry.plant.canonicalName, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = candidate.entry.plant.canonicalName,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = Spacing.s),
+            )
             Surface(
                 color =
                     if (candidate.existingPlant == null) {

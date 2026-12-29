@@ -32,6 +32,7 @@ class SeedDataConverterTest {
 
     @Before
     fun setUp() {
+        SeedCallback.resetVerifiedCache()
         context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase(dbName)
     }
@@ -48,7 +49,12 @@ class SeedDataConverterTest {
             .databaseBuilder(context, GardenDatabase::class.java, dbName)
             .addCallback(GardenDatabaseFactory.foreignKeysCallback)
             .addCallback(SeedCallback)
-            .addMigrations(Migrations.MIGRATION_19_20)
+            .addMigrations(
+                Migrations.MIGRATION_19_20,
+                Migrations.MIGRATION_32_34,
+                Migrations.MIGRATION_33_34,
+                Migrations.MIGRATION_34_35,
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -71,7 +77,7 @@ class SeedDataConverterTest {
         runBlocking {
             val firstOpen = openSeededDatabase().also { db = it }
             val plantRepo = createPlantRepository(firstOpen)
-            val rotationRepo = RotationGroupRepositoryImpl(firstOpen.rotationGroupDao())
+            val rotationRepo = RotationGroupRepositoryImpl(firstOpen.rotationGroupDao(), firstOpen.gardenDao())
 
             val plants = plantRepo.observePlants().first()
             assertTrue("Expected at least 33 seeded plants, got ${plants.size}", plants.size >= 33)
@@ -181,6 +187,7 @@ class SeedDataConverterTest {
 
             initialDb.close()
             db = null
+            SeedCallback.resetVerifiedCache()
 
             val healedDb = openSeededDatabase().also { db = it }
             val healedPlants = createPlantRepository(healedDb).observePlants().first()

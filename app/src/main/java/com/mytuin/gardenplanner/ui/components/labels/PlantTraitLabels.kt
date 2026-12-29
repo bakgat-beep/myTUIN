@@ -204,3 +204,52 @@ fun fertilityRequirementLabelRes(value: FertilityRequirement): Int =
         FertilityRequirement.VERY_HIGH -> R.string.trait_level_very_high
         FertilityRequirement.UNKNOWN -> R.string.vocab_common_unknown
     }
+
+@StringRes
+fun plantRoleLabelRes(role: com.mytuin.gardenplanner.domain.vocabulary.PlantRole): Int =
+    when (role) {
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.FOOD_CROP -> R.string.plant_role_food_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.FRUIT_CROP -> R.string.plant_role_fruit_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.HERB -> R.string.plant_role_herb
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.LEAFY_GREEN -> R.string.plant_role_leafy_green
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.ROOT_CROP -> R.string.plant_role_root_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.BULB_CROP -> R.string.plant_role_bulb_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.TUBER_CROP -> R.string.plant_role_tuber_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.LEGUME -> R.string.plant_role_legume
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.GRAIN_CROP -> R.string.plant_role_grain_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.COVER_CROP -> R.string.plant_role_cover_crop
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.GREEN_MANURE -> R.string.plant_role_green_manure
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.ORNAMENTAL -> R.string.plant_role_ornamental
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.POLLINATOR_SUPPORT -> R.string.plant_role_pollinator_support
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.WILDLIFE_SUPPORT -> R.string.plant_role_wildlife_support
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.MEDICINAL -> R.string.plant_role_medicinal
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.AROMATIC -> R.string.plant_role_aromatic
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.CULINARY -> R.string.plant_role_culinary
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.NITROGEN_FIXER -> R.string.plant_role_nitrogen_fixer
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.COMPANION -> R.string.plant_role_companion
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.HEDGE -> R.string.plant_role_hedge
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.SCREENING -> R.string.plant_role_screening
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.WINDBREAK -> R.string.plant_role_windbreak
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.GROUND_COVER -> R.string.plant_role_ground_cover
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.SOIL_IMPROVEMENT -> R.string.plant_role_soil_improvement
+        com.mytuin.gardenplanner.domain.vocabulary.PlantRole.UNKNOWN -> R.string.vocab_common_unknown
+    }
+
+@StringRes
+fun foodProductionCategoryLabelRes(category: com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory): Int =
+    when (category) {
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.FRUIT -> R.string.food_part_fruit
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.LEAF -> R.string.food_part_leaf
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.STEM -> R.string.food_part_stem
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.FLOWER -> R.string.food_part_flower
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.ROOT -> R.string.food_part_root
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.BULB -> R.string.food_part_bulb
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.TUBER -> R.string.food_part_tuber
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.SEED -> R.string.food_part_seed
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.GRAIN -> R.string.food_part_grain
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.POD -> R.string.food_part_pod
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.SHOOT -> R.string.food_part_shoot
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.WHOLE_PLANT -> R.string.food_part_whole_plant
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.MULTIPLE -> R.string.food_part_multiple
+        com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory.UNKNOWN -> R.string.vocab_common_unknown
+    }

@@ -1,5 +1,7 @@
 package com.mytuin.gardenplanner.ui.soil
 
+import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.display.UnitConverter
@@ -29,6 +31,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -47,6 +53,7 @@ import kotlinx.coroutines.launch
 class SoilOverviewViewModel
     @Inject
     constructor(
+        private val savedStateHandle: SavedStateHandle,
         observeActiveGarden: ObserveActiveGarden,
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val measurementRepository: MeasurementRepository,
@@ -58,41 +65,98 @@ class SoilOverviewViewModel
         private val clock: Clock,
         private val sourceRepository: SourceRepository,
     ) : ViewModel() {
-        private val selectedSpaceId = MutableStateFlow<String?>(null)
-        private val entryFilter = MutableStateFlow(SoilOverviewEntryFilter.ALL)
+        constructor(
+            observeActiveGarden: ObserveActiveGarden,
+            growingSpaceRepository: GrowingSpaceRepository,
+            measurementRepository: MeasurementRepository,
+            observationRepository: ObservationRepository,
+            activityRepository: ActivityRepository,
+            soilRecordRepository: SoilRecordRepository,
+            displayPreferencesRepository: DisplayPreferencesRepository,
+            soilProfileEstimator: SoilProfileEstimator,
+            clock: Clock,
+            sourceRepository: SourceRepository,
+        ) : this(
+            savedStateHandle = SavedStateHandle(),
+            observeActiveGarden = observeActiveGarden,
+            growingSpaceRepository = growingSpaceRepository,
+            measurementRepository = measurementRepository,
+            observationRepository = observationRepository,
+            activityRepository = activityRepository,
+            soilRecordRepository = soilRecordRepository,
+            displayPreferencesRepository = displayPreferencesRepository,
+            soilProfileEstimator = soilProfileEstimator,
+            clock = clock,
+            sourceRepository = sourceRepository,
+        )
+
+        private val selectedSpaceId = MutableStateFlow(savedStateHandle.get<String>(KEY_SELECTED_SPACE_ID))
+        private val entryFilter =
+            MutableStateFlow(
+                savedStateHandle
+                    .get<String>(KEY_ENTRY_FILTER)
+                    ?.let { name -> SoilOverviewEntryFilter.entries.firstOrNull { it.name == name } }
+                    ?: SoilOverviewEntryFilter.ALL,
+            )
+        private val reloadTrigger = MutableStateFlow(0)
+        internal var computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 
         val uiState: StateFlow<SoilOverviewUiState> =
-            observeActiveGarden()
-                .flatMapLatest { garden ->
-                    if (garden == null) {
-                        flowOf(SoilOverviewUiState.NoGarden)
-                    } else {
-                        observeGardenSoil(garden)
-                    }
-                }.catch { emit(SoilOverviewUiState.Error) }
-                .stateIn(
+            reloadTrigger
+                .flatMapLatest {
+                    observeActiveGarden()
+                        .flatMapLatest { garden ->
+                            if (garden == null) {
+                                flowOf(SoilOverviewUiState.NoGarden)
+                            } else {
+                                observeGardenSoil(garden)
+                            }
+                        }.catch { e ->
+                            if (e is CancellationException) throw e
+                            Log.w(TAG, "Failed to observe soil overview", e)
+                            emit(SoilOverviewUiState.Error)
+                        }
+                }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                     initialValue = SoilOverviewUiState.Loading,
                 )
 
+        fun retry() {
+            reloadTrigger.value += 1
+        }
+
         fun selectSpaceFilter(spaceId: String?) {
+            savedStateHandle[KEY_SELECTED_SPACE_ID] = spaceId
             selectedSpaceId.value = spaceId
         }
 
         fun selectEntryFilter(filter: SoilOverviewEntryFilter) {
+            savedStateHandle[KEY_ENTRY_FILTER] = filter.name
             entryFilter.value = filter
         }
 
         fun dismissTestingPrompt() {
             viewModelScope.launch {
-                displayPreferencesRepository.setDismissedSoilTestingPrompt(true)
+                try {
+                    displayPreferencesRepository.setDismissedSoilTestingPrompt(true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to dismiss soil testing prompt", e)
+                }
             }
         }
 
         fun restoreTestingPrompt() {
             viewModelScope.launch {
-                displayPreferencesRepository.setDismissedSoilTestingPrompt(false)
+                try {
+                    displayPreferencesRepository.setDismissedSoilTestingPrompt(false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to restore soil testing prompt", e)
+                }
             }
         }
 
@@ -132,7 +196,7 @@ class SoilOverviewViewModel
                     spaceFilter = spaceFilter,
                     currentFilter = currentFilter,
                 )
-            }
+            }.flowOn(computeDispatcher)
         }
 
         private fun buildReadyState(
@@ -321,6 +385,9 @@ class SoilOverviewViewModel
         )
 
         private companion object {
+            const val TAG = "SoilOverviewVM"
+            const val KEY_SELECTED_SPACE_ID = "soil_selected_space_id"
+            const val KEY_ENTRY_FILTER = "soil_entry_filter"
             const val STOP_TIMEOUT_MS = 5_000L
             val SITE_MEASUREMENT_PROPERTIES =
                 setOf(

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Yard
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -43,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +52,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -71,12 +73,10 @@ import com.mytuin.gardenplanner.ui.components.labels.evidenceSourceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.sources.SourceCitationBadge
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 
 private val SOIL_BOTTOM_CLEARANCE = 88.dp
@@ -94,32 +94,34 @@ fun SoilOverviewScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var editingRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
+    var editingRecordKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val editingRecord =
+        remember(editingRecordKey, uiState) {
+            val key = editingRecordKey ?: return@remember null
+            val ready = uiState as? SoilOverviewUiState.Ready ?: return@remember null
+            ready.entries
+                .asSequence()
+                .mapNotNull { it.editableRecord }
+                .firstOrNull { it.savedKey == key }
+        }
     val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
 
     editingRecord?.let { record ->
         EditLogDialog(
             record = record,
-            onDismiss = { editingRecord = null },
+            onDismiss = { editingRecordKey = null },
             onSaved = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
         )
     }
 
     val currentSpaceId = (uiState as? SoilOverviewUiState.Ready)?.selectedSpaceId
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier.testTag("soil_overview_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("soil_overview_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.soil_overview_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("soil_overview_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
-                    }
-                },
-            )
-        },
+        topBar = { SoilOverviewTopBar(scrollBehavior = scrollBehavior, onNavigateBack = onNavigateBack) },
         floatingActionButton = {
             if (uiState is SoilOverviewUiState.Ready) {
                 FloatingActionButton(
@@ -139,11 +141,34 @@ fun SoilOverviewScreen(
             onDismissTestingPrompt = viewModel::dismissTestingPrompt,
             onRestoreTestingPrompt = viewModel::restoreTestingPrompt,
             onNavigateToSpaceDetail = onNavigateToSpaceDetail,
-            onEditLogRecord = { editingRecord = it },
+            onEditLogRecord = { editingRecordKey = it.savedKey },
             onSourceClick = onSourceClick,
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SoilOverviewTopBar(
+    scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior,
+    onNavigateBack: () -> Unit,
+) {
+    TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = { Text(stringResource(R.string.soil_overview_title)) },
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("soil_overview_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
+            }
+        },
+    )
 }
 
 @Suppress("LongParameterList")
@@ -159,6 +184,7 @@ internal fun SoilOverviewContent(
     onEditLogRecord: (EditableLogRecord) -> Unit,
     modifier: Modifier = Modifier,
     onSourceClick: (sourceId: String) -> Unit = {},
+    onRetry: (() -> Unit)? = null,
 ) {
     when (uiState) {
         SoilOverviewUiState.Loading ->
@@ -173,7 +199,11 @@ internal fun SoilOverviewContent(
                 modifier = modifier.fillMaxSize(),
             )
         SoilOverviewUiState.Error ->
-            ErrorState(message = stringResource(R.string.soil_overview_error), modifier = modifier)
+            ErrorState(
+                message = stringResource(R.string.soil_overview_error),
+                onRetry = onRetry,
+                modifier = modifier,
+            )
         is SoilOverviewUiState.Ready ->
             SoilOverviewReadyBody(
                 state = uiState,
@@ -234,6 +264,16 @@ private fun SoilOverviewReadyBody(
                     onAddMeasurement = { onOpenRecordSoil(profile.space.id, SoilEntryTab.MEASUREMENT) },
                     onAddObservation = { onOpenRecordSoil(profile.space.id, SoilEntryTab.OBSERVATION) },
                     onInspectSpace = { onNavigateToSpaceDetail(profile.space.id) },
+                )
+            }
+        }
+        if (state.gardenWideSoilRecordCount > 0) {
+            item {
+                Text(
+                    text = stringResource(R.string.soil_overview_garden_wide_count_format, state.gardenWideSoilRecordCount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("soil_garden_wide_count"),
                 )
             }
         }
@@ -322,7 +362,9 @@ private fun SoilTestingPromptCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("soil_testing_prompt_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = PaperCardDefaults.sandstoneWashColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(
@@ -384,7 +426,9 @@ private fun SoilSpaceProfileCard(
     val summary = profile.summary
     Card(
         modifier = Modifier.fillMaxWidth().testTag("soil_profile_card_${profile.space.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Row(
@@ -541,7 +585,11 @@ private fun SoilProfileEvidenceDetails(summary: SpaceConditionSummary) {
         )
     } else {
         lines.forEach { line ->
-            Text(text = "• $line", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = stringResource(R.string.common_bullet_item_format, line),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -587,7 +635,9 @@ private fun SoilLogEntryCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("soil_log_entry_${entry.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(Spacing.m),
@@ -617,7 +667,12 @@ private fun SoilEntryTitle(entry: SoilOverviewLogEntry) {
     when (entry) {
         is SoilOverviewLogEntry.MeasurementItem ->
             Text(
-                text = "${stringResource(measurementPropertyLabelRes(entry.measurement.property))}: ${entry.formattedValue}",
+                text =
+                    stringResource(
+                        R.string.common_label_value_format,
+                        stringResource(measurementPropertyLabelRes(entry.measurement.property)),
+                        entry.formattedValue,
+                    ),
                 style = MaterialTheme.typography.titleSmall,
             )
         is SoilOverviewLogEntry.ObservationItem ->
@@ -640,22 +695,17 @@ private fun SoilEntryDetails(
     onSourceClick: (String) -> Unit = {},
 ) {
     val dateText =
-        remember(entry.timestampMillis, zoneId) {
-            Instant
-                .ofEpochMilli(entry.timestampMillis)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        }
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(entry.timestampMillis, zoneId)
     val subLine =
         when (entry) {
             is SoilOverviewLogEntry.MeasurementItem -> {
                 val conf = stringResource(confidenceLabelRes(entry.measurement.confidence))
-                "$dateText • $conf"
+                stringResource(R.string.common_dot_pair_format, dateText, conf)
             }
             is SoilOverviewLogEntry.ObservationItem -> {
                 val conf = stringResource(confidenceLabelRes(entry.observation.confidence))
-                "$dateText • $conf"
+                stringResource(R.string.common_dot_pair_format, dateText, conf)
             }
             is SoilOverviewLogEntry.SoilContainerItem -> dateText
         }

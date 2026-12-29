@@ -370,14 +370,18 @@ class ImportPlantKnowledge
             } else {
                 writeRepository.upsertPlant(mergePlantFields(existing, entry.plant, now))
             }
-            val (addedCultivars, cultivarMap) =
-                mergeCultivarsForPlant(entry, targetId, existingCultivars, existingCultivarIds, now)
+            val (addedCultivars, cultivarMap, protectedCultivarIds) =
+                mergeCultivarsForPlant(entry, targetId, existingCultivars, existingCultivarIds, now, warnings)
             entry.cultivarOverrides.forEach { ov ->
                 val resolvedCid = cultivarMap[ov.cultivarId] ?: ov.cultivarId
-                if (resolvedCid in existingCultivarIds) {
-                    writeRepository.upsertCultivarOverride(ov.copy(cultivarId = resolvedCid))
-                } else {
-                    warnings += "Skipped trait override for missing cultivar '${ov.cultivarId}'."
+                when {
+                    resolvedCid in protectedCultivarIds ||
+                        existingCultivars.any { it.id == resolvedCid && it.dataOrigin == DataOrigin.BUILT_IN } ->
+                        warnings += "Protected built-in cultivar override for '$resolvedCid' was kept unchanged."
+                    resolvedCid in existingCultivarIds ->
+                        writeRepository.upsertCultivarOverride(ov.copy(cultivarId = resolvedCid))
+                    else ->
+                        warnings += "Skipped trait override for missing cultivar '${ov.cultivarId}'."
                 }
             }
             mergeAliases(entry, targetId)
@@ -385,14 +389,17 @@ class ImportPlantKnowledge
             return addedCultivars to DeferredPlantLinks(entry, targetId, preserveExisting = isBuiltIn, cultivarMap = cultivarMap)
         }
 
+        @Suppress("LongParameterList")
         private suspend fun mergeCultivarsForPlant(
             entry: PlantPackEntry,
             targetId: String,
             existingCultivars: MutableList<Cultivar>,
             existingCultivarIds: MutableSet<String>,
             now: Long,
-        ): Pair<Int, Map<String, String>> {
+            warnings: MutableList<String>,
+        ): Triple<Int, Map<String, String>, Set<String>> {
             val cultivarMap = mutableMapOf<String, String>()
+            val protectedCultivarIds = mutableSetOf<String>()
             var added = 0
             val cultivarsForPlant = existingCultivars.filter { it.plantId == targetId }.toMutableList()
             entry.cultivars.forEach { cv ->
@@ -404,16 +411,33 @@ class ImportPlantKnowledge
                 val resolvedId = matched?.id ?: fallbackId
                 cultivarMap[cv.id] = resolvedId
                 existingCultivarIds += resolvedId
-                if (matched?.dataOrigin == DataOrigin.BUILT_IN) return@forEach
-                val updated = mergeSingleCultivar(cv, matched, resolvedId, targetId, now)
+                if (matched?.dataOrigin == DataOrigin.BUILT_IN) {
+                    protectedCultivarIds += resolvedId
+                    return@forEach
+                }
+                val trimmedName = cv.name.trim()
+                val otherNames =
+                    cultivarsForPlant
+                        .filter { it.id != resolvedId }
+                        .mapTo(HashSet()) { it.name.trim().lowercase() }
+                val finalName = uniqueCultivarName(trimmedName, otherNames)
+                if (finalName != trimmedName) {
+                    warnings += "Renamed merged cultivar '$trimmedName' to '$finalName' to avoid a name collision."
+                }
+                val updated = mergeSingleCultivar(cv.copy(name = finalName), matched, resolvedId, targetId, now)
                 writeRepository.upsertCultivar(updated)
                 if (matched == null) {
                     cultivarsForPlant += updated
                     existingCultivars += updated
                     added++
+                } else {
+                    val plantIdx = cultivarsForPlant.indexOfFirst { it.id == matched.id }
+                    if (plantIdx >= 0) cultivarsForPlant[plantIdx] = updated
+                    val allIdx = existingCultivars.indexOfFirst { it.id == matched.id }
+                    if (allIdx >= 0) existingCultivars[allIdx] = updated
                 }
             }
-            return added to cultivarMap
+            return Triple(added, cultivarMap, protectedCultivarIds)
         }
 
         private fun mergeSingleCultivar(
@@ -426,11 +450,13 @@ class ImportPlantKnowledge
             incoming.copy(
                 id = resolvedId,
                 plantId = targetId,
+                name = incoming.name.trim(),
                 description = incoming.description ?: matched?.description,
                 notes = incoming.notes ?: matched?.notes,
                 createdAt = matched?.createdAt ?: incoming.createdAt.takeIf { it > 0L } ?: now,
                 updatedAt = now,
                 dataOrigin = incoming.dataOrigin.takeIf { it != DataOrigin.BUILT_IN } ?: DataOrigin.USER_IMPORTED,
+                iconKey = incoming.iconKey ?: matched?.iconKey,
             )
 
         private suspend fun mergeAliases(
@@ -482,6 +508,7 @@ class ImportPlantKnowledge
             warnings: MutableList<String>,
         ): Map<String, String> {
             val cultivarMap = mutableMapOf<String, String>()
+            val usedLowerNames = mutableSetOf<String>()
             entry.cultivars.forEach { cv ->
                 val newCid =
                     if (remapIds || cv.id.isBlank() || cv.id in existingCultivarIds) {
@@ -489,13 +516,19 @@ class ImportPlantKnowledge
                     } else {
                         cv.id
                     }
+                val trimmedName = cv.name.trim()
+                val finalName = uniqueCultivarName(trimmedName, usedLowerNames)
+                if (finalName != trimmedName) {
+                    warnings += "Renamed duplicate cultivar '$trimmedName' to '$finalName' on '${entry.plant.canonicalName}'."
+                }
+                usedLowerNames += finalName.lowercase()
                 cultivarMap[cv.id] = newCid
                 existingCultivarIds += newCid
                 writeRepository.upsertCultivar(
                     Cultivar(
                         id = newCid,
                         plantId = targetPlantId,
-                        name = cv.name,
+                        name = finalName,
                         description = cv.description,
                         notes = cv.notes,
                         status = cv.status,
@@ -503,6 +536,7 @@ class ImportPlantKnowledge
                         updatedAt = now,
                         dataOrigin = cv.dataOrigin.takeIf { it != DataOrigin.BUILT_IN } ?: DataOrigin.USER_IMPORTED,
                         packId = cv.packId,
+                        iconKey = cv.iconKey,
                     ),
                 )
             }

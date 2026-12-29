@@ -223,6 +223,9 @@ class ReminderNotificationsRobolectricTest {
                             plantRepository = FakePlantRepository(),
                             observationRepository = FakeObservationRepository(),
                             measurementRepository = FakeMeasurementRepository(),
+                            soilRecordRepository =
+                                com.mytuin.gardenplanner.testdoubles
+                                    .FakeSoilRecordRepository(),
                             planRepository = FakePlanRepository(),
                             problemRepository = problemRepo,
                             experimentRepository = FakeExperimentRepository(),
@@ -325,6 +328,9 @@ class ReminderNotificationsRobolectricTest {
                             plantRepository = FakePlantRepository(),
                             observationRepository = FakeObservationRepository(),
                             measurementRepository = FakeMeasurementRepository(),
+                            soilRecordRepository =
+                                com.mytuin.gardenplanner.testdoubles
+                                    .FakeSoilRecordRepository(),
                             planRepository = FakePlanRepository(),
                             problemRepository = problemRepo,
                             experimentRepository = FakeExperimentRepository(),
@@ -406,6 +412,9 @@ class ReminderNotificationsRobolectricTest {
                             plantRepository = FakePlantRepository(),
                             observationRepository = FakeObservationRepository(),
                             measurementRepository = FakeMeasurementRepository(),
+                            soilRecordRepository =
+                                com.mytuin.gardenplanner.testdoubles
+                                    .FakeSoilRecordRepository(),
                             planRepository = FakePlanRepository(),
                             problemRepository = problemRepo,
                             experimentRepository = FakeExperimentRepository(),

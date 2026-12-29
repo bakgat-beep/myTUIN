@@ -24,7 +24,9 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,12 +41,14 @@ import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.labels.geographicScopeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.hemisphereLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.sourceStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.sourceTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 private data class SourceEditorDraft(
@@ -60,6 +64,47 @@ private data class SourceEditorDraft(
     val context: String = "",
     val notes: String = "",
 )
+
+internal fun isValidSourceUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    return trimmed.isEmpty() ||
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+}
+
+private val SourceEditorDraftSaver: Saver<SourceEditorDraft, Any> =
+    listSaver(
+        save = { draft ->
+            listOf(
+                draft.title,
+                draft.author,
+                draft.sourceType.name,
+                draft.status.name,
+                draft.pubDate?.date?.toString().orEmpty(),
+                draft.accessDate?.date?.toString().orEmpty(),
+                draft.geoScope?.name.orEmpty(),
+                draft.hemisphere?.name.orEmpty(),
+                draft.url,
+                draft.context,
+                draft.notes,
+            )
+        },
+        restore = { list ->
+            SourceEditorDraft(
+                title = list[0],
+                author = list[1],
+                sourceType = SourceType.entries.firstOrNull { it.name == list[2] } ?: SourceType.USER,
+                status = SourceStatus.entries.firstOrNull { it.name == list[3] } ?: SourceStatus.UNVERIFIED,
+                pubDate = list[4].takeIf { it.isNotEmpty() }?.let { runCatching { KnownDate(LocalDate.parse(it)) }.getOrNull() },
+                accessDate = list[5].takeIf { it.isNotEmpty() }?.let { runCatching { KnownDate(LocalDate.parse(it)) }.getOrNull() },
+                geoScope = list[6].takeIf { it.isNotEmpty() }?.let { name -> GeographicScope.entries.firstOrNull { it.name == name } },
+                hemisphere = list[7].takeIf { it.isNotEmpty() }?.let { name -> Hemisphere.entries.firstOrNull { it.name == name } },
+                url = list[8],
+                context = list[9],
+                notes = list[10],
+            )
+        },
+    )
 
 private fun Source?.toEditorDraft(): SourceEditorDraft =
     SourceEditorDraft(
@@ -97,10 +142,12 @@ fun SourceEditorDialog(
         notes: String,
     ) -> Unit,
 ) {
-    var draft by remember(initialSource?.id) { mutableStateOf(initialSource.toEditorDraft()) }
-    var localError by remember(initialSource?.id) { mutableStateOf<Int?>(null) }
-    var pickingPubDate by remember { mutableStateOf(false) }
-    var pickingAccessDate by remember { mutableStateOf(false) }
+    var draft by rememberSaveable(initialSource?.id, stateSaver = SourceEditorDraftSaver) {
+        mutableStateOf(initialSource.toEditorDraft())
+    }
+    var localError by rememberSaveable(initialSource?.id) { mutableStateOf<Int?>(null) }
+    var pickingPubDate by rememberSaveable(initialSource?.id) { mutableStateOf(false) }
+    var pickingAccessDate by rememberSaveable(initialSource?.id) { mutableStateOf(false) }
 
     SourceEditorDatePickers(
         draft = draft,
@@ -130,10 +177,13 @@ fun SourceEditorDialog(
         onPickPubDate = { pickingPubDate = true },
         onPickAccessDate = { pickingAccessDate = true },
         onConfirm = {
-            if (draft.title.isBlank() && draft.author.isBlank()) {
-                localError = R.string.source_editor_error_title_or_author
-            } else {
-                saveSourceDraft(initialSource?.id, draft, onSave)
+            when {
+                draft.title.isBlank() && draft.author.isBlank() ->
+                    localError = R.string.source_editor_error_title_or_author
+                !isValidSourceUrl(draft.url) ->
+                    localError = R.string.source_editor_error_invalid_url
+                else ->
+                    saveSourceDraft(initialSource?.id, draft, onSave)
             }
         },
         onDismiss = onDismiss,
@@ -165,13 +215,26 @@ private fun SourceEditorAlertDialog(
             )
         },
         text = {
-            SourceEditorFormBody(
-                draft = draft,
-                effectiveError = effectiveError,
-                onDraftChange = onDraftChange,
-                onPickPubDate = onPickPubDate,
-                onPickAccessDate = onPickAccessDate,
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                SourceEditorFormBody(
+                    draft = draft,
+                    onDraftChange = onDraftChange,
+                    onPickPubDate = onPickPubDate,
+                    onPickAccessDate = onPickAccessDate,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                effectiveError?.let { err ->
+                    Text(
+                        text = stringResource(err),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth().testTag("source_editor_error_text"),
+                    )
+                }
+            }
         },
         confirmButton = {
             TextButton(
@@ -246,13 +309,13 @@ private fun saveSourceDraft(
 @Composable
 private fun SourceEditorFormBody(
     draft: SourceEditorDraft,
-    effectiveError: Int?,
     onDraftChange: (SourceEditorDraft) -> Unit,
     onPickPubDate: () -> Unit,
     onPickAccessDate: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         OutlinedTextField(
@@ -269,9 +332,6 @@ private fun SourceEditorFormBody(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("source_editor_author_input"),
         )
-        effectiveError?.let { err ->
-            Text(text = stringResource(err), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
         SourceTypeAndStatusSelectors(draft = draft, onDraftChange = onDraftChange)
         DatePickerRow(
             labelRes = R.string.source_editor_pub_date_label,
@@ -420,7 +480,7 @@ private fun DatePickerRow(
         Column(modifier = Modifier.weight(1f).padding(end = Spacing.xs)) {
             Text(stringResource(labelRes), style = MaterialTheme.typography.labelLarge)
             Text(
-                text = date?.date?.toString() ?: stringResource(R.string.source_editor_none_selected),
+                text = date?.date?.let { DateFormatters.rememberMediumDate(it) } ?: stringResource(R.string.source_editor_none_selected),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

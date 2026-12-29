@@ -42,6 +42,7 @@ data class PlantInstance(
     val notes: String?,
     val createdAt: Long,
     val updatedAt: Long,
+    val iconKey: String? = null,
 )
 
 data class PlantInstanceDetailsUpdate(
@@ -52,4 +53,5 @@ data class PlantInstanceDetailsUpdate(
     val plantedDate: KnownDate?,
     val plantingStock: PlantingStockType?,
     val notes: String?,
+    val iconKey: String? = null,
 )

@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,8 +41,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -55,6 +62,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
 import com.mytuin.gardenplanner.domain.vocabulary.ToxicPart
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.ui.components.PlantIconPickerField
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.frostSensitivityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthHabitLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthRateLabelRes
@@ -67,6 +76,7 @@ import com.mytuin.gardenplanner.ui.components.labels.toxicityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.waterRequirementLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlantEditorScreen(
     onNavigateBack: () -> Unit,
@@ -78,24 +88,20 @@ fun PlantEditorScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
+    var showCultivarDialog by rememberSaveable { mutableStateOf(false) }
+    var editingCultivarLocalId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val attemptBack = {
-        if (uiState.hasUnsavedChanges) {
-            showDiscardDialog = true
-        } else {
-            onNavigateBack()
-        }
-    }
+    val attemptBack = { if (uiState.hasUnsavedChanges) showDiscardDialog = true else onNavigateBack() }
+    BackHandler(enabled = uiState.hasUnsavedChanges) { showDiscardDialog = true }
 
-    BackHandler(enabled = uiState.hasUnsavedChanges) {
-        showDiscardDialog = true
-    }
-
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier.testTag("plant_editor_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("plant_editor_screen"),
         topBar = {
             PlantEditorTopBar(
                 uiState = uiState,
+                scrollBehavior = scrollBehavior,
                 onBackClick = attemptBack,
                 onSaveClick = { viewModel.save(onPlantSaved) },
                 onDeleteClick = { showDeleteDialog = true },
@@ -111,6 +117,15 @@ fun PlantEditorScreen(
                 uiState = uiState,
                 viewModel = viewModel,
                 onSaveClick = { viewModel.save(onPlantSaved) },
+                onAddCultivarClick = {
+                    editingCultivarLocalId = null
+                    showCultivarDialog = true
+                },
+                onEditCultivarClick = { item ->
+                    editingCultivarLocalId = item.localId
+                    showCultivarDialog = true
+                },
+                onRemoveCultivarClick = { item -> viewModel.removeInlineCultivar(item.localId) },
                 modifier = Modifier.padding(innerPadding),
             )
         }
@@ -131,6 +146,37 @@ fun PlantEditorScreen(
         },
         onDismissDelete = { showDeleteDialog = false },
     )
+
+    if (showCultivarDialog) {
+        val editingItem = editingCultivarLocalId?.let { id -> uiState.cultivars.firstOrNull { it.localId == id } }
+        val previewPlant = uiState.toPreviewPlant()
+        CultivarEditorDialog(
+            plantId = previewPlant.id,
+            initial = editingItem?.toResolvedTraits(previewPlant),
+            initialOverride = editingItem?.toOverride(),
+            isSaving = false,
+            errorMessage = null,
+            onSave = { draft ->
+                viewModel.upsertInlineCultivar(editingCultivarLocalId, draft)
+                showCultivarDialog = false
+                editingCultivarLocalId = null
+            },
+            onDismiss = {
+                showCultivarDialog = false
+                editingCultivarLocalId = null
+            },
+            onDelete =
+                editingItem?.let { target ->
+                    {
+                        viewModel.removeInlineCultivar(target.localId)
+                        showCultivarDialog = false
+                        editingCultivarLocalId = null
+                    }
+                },
+            unitSystem = uiState.unitSystem,
+            parentPlant = previewPlant,
+        )
+    }
 }
 
 @Composable
@@ -161,6 +207,7 @@ private fun PlantEditorDialogs(
 @Composable
 private fun PlantEditorTopBar(
     uiState: PlantEditorUiState,
+    scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior,
     onBackClick: () -> Unit,
     onSaveClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -175,7 +222,19 @@ private fun PlantEditorTopBar(
             else -> R.string.plant_editor_create_title
         }
     TopAppBar(
-        title = { Text(stringResource(titleRes)) },
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = {
+            Text(
+                text = stringResource(titleRes),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(onClick = onBackClick, modifier = Modifier.testTag("plant_editor_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_action))
@@ -233,12 +292,16 @@ private fun PlantEditorFormBody(
     uiState: PlantEditorUiState,
     viewModel: PlantEditorViewModel,
     onSaveClick: () -> Unit,
+    onAddCultivarClick: () -> Unit,
+    onEditCultivarClick: (EditableCultivarItem) -> Unit,
+    onRemoveCultivarClick: (EditableCultivarItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier =
             modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
@@ -256,7 +319,18 @@ private fun PlantEditorFormBody(
             HorizontalDivider()
             GrowingConditionsSection(uiState = uiState, viewModel = viewModel)
             HorizontalDivider()
+            PlantRolesAndFoodSection(uiState = uiState, viewModel = viewModel)
+            HorizontalDivider()
+            PlantTolerancesAndCareSection(uiState = uiState, viewModel = viewModel)
+            HorizontalDivider()
             TraitsAndCalendarSection(uiState = uiState, viewModel = viewModel)
+            HorizontalDivider()
+            PlantInlineCultivarsSection(
+                uiState = uiState,
+                onAddClick = onAddCultivarClick,
+                onEditClick = onEditCultivarClick,
+                onRemoveClick = onRemoveCultivarClick,
+            )
             HorizontalDivider()
         }
         PlantEditorKnowledgeSectionsBlock(uiState = uiState, viewModel = viewModel, isOverlayMode = isOverlayMode)
@@ -350,6 +424,7 @@ private fun IdentitySection(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("plant_editor_scientific_input"),
     )
+    TaxonomyExtraFields(uiState = uiState, viewModel = viewModel)
     OutlinedTextField(
         value = uiState.family,
         onValueChange = { value -> viewModel.updateTextFields { it.copy(family = value) } },
@@ -369,6 +444,17 @@ private fun IdentitySection(
         label = { Text(stringResource(R.string.plant_editor_description_label)) },
         minLines = 2,
         modifier = Modifier.fillMaxWidth(),
+    )
+    PlantIconPickerField(
+        selectedIconKey = uiState.iconKey,
+        automaticIcon =
+            PlantIconResolver.resolve(
+                plantId = uiState.plantId,
+                plantName = uiState.canonicalName.ifBlank { null },
+                family = uiState.family.ifBlank { null },
+            ),
+        onSelect = viewModel::setIconKey,
+        testTagPrefix = "plant_editor_icon",
     )
 }
 
@@ -525,6 +611,7 @@ private fun PlantMetricsFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(spacingCm = value) } },
             label = { Text(stringResource(R.string.plant_editor_spacing_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
@@ -532,6 +619,7 @@ private fun PlantMetricsFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(matureHeightCm = value) } },
             label = { Text(stringResource(R.string.plant_editor_height_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f),
         )
     }
@@ -541,6 +629,7 @@ private fun PlantMetricsFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(daysToMaturityMin = value) } },
             label = { Text(stringResource(R.string.plant_editor_dtm_min_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
@@ -548,6 +637,7 @@ private fun PlantMetricsFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(daysToMaturityMax = value) } },
             label = { Text(stringResource(R.string.plant_editor_dtm_max_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
     }
@@ -564,6 +654,7 @@ private fun PlantCalendarFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(sowingStartMonth = value) } },
             label = { Text(stringResource(R.string.plant_editor_sow_start_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
@@ -571,7 +662,26 @@ private fun PlantCalendarFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(sowingEndMonth = value) } },
             label = { Text(stringResource(R.string.plant_editor_sow_end_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        OutlinedTextField(
+            value = uiState.transplantStartMonth,
+            onValueChange = { value -> viewModel.updateTextFields { it.copy(transplantStartMonth = value) } },
+            label = { Text(stringResource(R.string.plant_editor_transplant_start_label)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f).testTag("plant_editor_transplant_start_input"),
+        )
+        OutlinedTextField(
+            value = uiState.transplantEndMonth,
+            onValueChange = { value -> viewModel.updateTextFields { it.copy(transplantEndMonth = value) } },
+            label = { Text(stringResource(R.string.plant_editor_transplant_end_label)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f).testTag("plant_editor_transplant_end_input"),
         )
     }
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
@@ -580,6 +690,7 @@ private fun PlantCalendarFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(harvestStartMonth = value) } },
             label = { Text(stringResource(R.string.plant_editor_harvest_start_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
         OutlinedTextField(
@@ -587,6 +698,7 @@ private fun PlantCalendarFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(harvestEndMonth = value) } },
             label = { Text(stringResource(R.string.plant_editor_harvest_end_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
     }

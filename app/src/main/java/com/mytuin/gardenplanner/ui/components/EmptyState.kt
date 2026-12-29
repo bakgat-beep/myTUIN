@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -40,6 +43,7 @@ import com.mytuin.gardenplanner.ui.theme.TouchTarget
  * All dimensions come from the design tokens (PHASE_0_PROJECT_FOUNDATION
  * §30 item 20; V1_VISUAL_DESIGN_SPECIFICATION §63). No literal values.
  */
+@Suppress("LongParameterList")
 @Composable
 fun EmptyState(
     title: String,
@@ -48,11 +52,14 @@ fun EmptyState(
     icon: ImageVector? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    actionTestTag: String? = null,
+    scrollable: Boolean = true,
 ) {
     Column(
         modifier =
             modifier
                 .fillMaxSize()
+                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(Spacing.screenMargin),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -87,7 +94,10 @@ fun EmptyState(
             Spacer(Modifier.height(Spacing.xl))
             Button(
                 onClick = onAction,
-                modifier = Modifier.heightIn(min = TouchTarget.minimum),
+                modifier =
+                    Modifier
+                        .heightIn(min = TouchTarget.minimum)
+                        .then(if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier),
             ) {
                 Text(actionLabel)
             }

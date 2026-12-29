@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.data.entities
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -44,6 +45,7 @@ data class PlantAliasEntity(
     @PrimaryKey
     val id: String,
     val plant_id: String,
+    @ColumnInfo(collate = ColumnInfo.NOCASE)
     val alias: String,
     val alias_type: PlantAliasType,
     val language: String? = null,

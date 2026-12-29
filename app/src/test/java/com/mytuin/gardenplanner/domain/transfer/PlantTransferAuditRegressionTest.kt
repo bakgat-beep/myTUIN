@@ -525,4 +525,55 @@ class PlantTransferAuditRegressionTest {
             assertFalse(insertedCultivar.id == "cv_verbena_1")
             assertEquals("Standard", insertedCultivar.name)
         }
+
+    @Test
+    fun `plant pack import preserves cultivar iconKey on write and merge and deduplicates duplicate names`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val importer = makeImporter(plantRepo, writeRepo)
+
+            val newPlant = blankPlant("plant_chili", "Chili Pepper", DataOrigin.USER_IMPORTED)
+            val cv1 =
+                Cultivar(
+                    id = "cv_jal_1",
+                    plantId = newPlant.id,
+                    name = "Jalapeno",
+                    description = "First",
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.USER_IMPORTED,
+                    iconKey = "chili",
+                )
+            val cv2 = cv1.copy(id = "cv_jal_2", name = "jalapeno", description = "Second", iconKey = "pepper")
+            val json = PlantPackSerializer.serialize(PlantPack(entries = listOf(PlantPackEntry(newPlant, cultivars = listOf(cv1, cv2)))))
+            val preview = importer.inspect(json, PlantImportFormat.JSON_PACK)
+            val report = importer.apply(preview, emptyMap())
+
+            assertEquals(2, report.importedCultivars)
+            assertTrue(report.warnings.any { it.contains("Renamed duplicate cultivar") })
+            val stored = plantRepo.observeCultivarsForPlant(newPlant.id).first()
+            assertEquals(2, stored.size)
+            assertEquals("chili", stored.first { it.id == "cv_jal_1" }.iconKey)
+            assertEquals("pepper", stored.first { it.id == "cv_jal_2" }.iconKey)
+            assertEquals("jalapeno (2)", stored.first { it.id == "cv_jal_2" }.name)
+
+            // Merge with null iconKey preserves existing iconKey; non-null iconKey updates it
+            val mergeCv1 = cv1.copy(iconKey = null, description = "Updated desc")
+            val mergeCv2 = cv2.copy(name = "Jalapeno", iconKey = "hot_pepper")
+            val mergeJson =
+                PlantPackSerializer.serialize(
+                    PlantPack(entries = listOf(PlantPackEntry(newPlant, cultivars = listOf(mergeCv1, mergeCv2)))),
+                )
+            val mergePreview = importer.inspect(mergeJson, PlantImportFormat.JSON_PACK)
+            val mergeReport = importer.apply(mergePreview, mapOf(mergePreview.candidates.single().key to ImportConflictChoice.MERGE))
+
+            assertTrue(mergeReport.warnings.any { it.contains("Renamed merged cultivar") })
+            assertEquals("chili", plantRepo.getCultivar("cv_jal_1")?.iconKey)
+            assertEquals("Updated desc", plantRepo.getCultivar("cv_jal_1")?.description)
+            assertEquals("hot_pepper", plantRepo.getCultivar("cv_jal_2")?.iconKey)
+            assertEquals("Jalapeno (2)", plantRepo.getCultivar("cv_jal_2")?.name)
+        }
 }

@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.domain.usecases.plant
 
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.error.ValidationError
+import com.mytuin.gardenplanner.domain.error.runSuspendCatching
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.model.garden.Source
@@ -24,11 +25,14 @@ import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
+import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
@@ -51,7 +55,9 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.domain.vocabulary.ShadeTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
@@ -60,6 +66,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
 import com.mytuin.gardenplanner.domain.vocabulary.ToxicPart
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 
@@ -166,6 +173,15 @@ data class PlantDraft(
     val preservedMultiValues: List<PlantMultiValue> = emptyList(),
     val preservedNumericFacts: List<PlantNumericFact> = emptyList(),
     val preservedTemporalFacts: List<PlantTemporalFact> = emptyList(),
+    val iconKey: String? = null,
+    val shadeTolerance: ShadeTolerance? = null,
+    val heatTolerance: HeatTolerance? = null,
+    val droughtTolerance: DroughtTolerance? = null,
+    val salinityTolerance: SalinityTolerance? = null,
+    val waterloggingTolerance: WaterloggingTolerance? = null,
+    val fertilityRequirement: FertilityRequirement? = null,
+    val inlineCultivars: List<CultivarDraft>? = null,
+    val removedCultivarIds: List<String> = emptyList(),
 )
 
 /**
@@ -191,7 +207,7 @@ class SaveCustomPlant
         private val transactionRunner: TransactionRunner,
     ) {
         suspend operator fun invoke(draft: PlantDraft): Result<Plant> =
-            runCatching {
+            runSuspendCatching {
                 validatePlantDraft(draft)
                 val now = clock.nowMillis()
                 val existing = draft.plantId?.let { plantRepository.getPlant(it) }
@@ -199,15 +215,32 @@ class SaveCustomPlant
                     throw ValidationError("plantId", "Archived plants cannot be edited or annotated.")
                 }
                 if (existing?.dataOrigin == DataOrigin.BUILT_IN && draft.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY) {
-                    return@runCatching applyPersonalOverlay(existing, draft, now)
+                    return@runSuspendCatching applyPersonalOverlay(existing, draft, now)
                 }
                 val isCloningBuiltIn =
                     existing?.dataOrigin == DataOrigin.BUILT_IN && draft.builtInSaveMode == BuiltInSaveMode.CLONE_AS_CUSTOM
                 val targetId = resolveTargetPlantId(existing, isCloningBuiltIn)
                 val origin = if (existing == null || isCloningBuiltIn) DataOrigin.USER_CREATED else existing.dataOrigin
                 val plant = buildPlantEntity(draft, targetId, existing, isCloningBuiltIn, origin, now)
-                val clonedCultivarsAndOverrides = prepareClonedCultivars(existing, targetId, isCloningBuiltIn, now)
-                persistAllPlantRecords(plant, targetId, draft, clonedCultivarsAndOverrides, now)
+                val inlineChanges =
+                    draft.inlineCultivars?.let { inlineDrafts ->
+                        prepareInlineCultivarChanges(
+                            targetPlantId = targetId,
+                            drafts = inlineDrafts,
+                            removedCultivarIds = draft.removedCultivarIds,
+                            isCloningBuiltIn = isCloningBuiltIn,
+                            plantRepository = plantRepository,
+                            idGenerator = idGenerator,
+                            now = now,
+                        )
+                    }
+                val clonedCultivarsAndOverrides =
+                    if (inlineChanges == null) {
+                        prepareClonedCultivars(existing, targetId, isCloningBuiltIn, now)
+                    } else {
+                        emptyList()
+                    }
+                persistAllPlantRecords(plant, targetId, draft, clonedCultivarsAndOverrides, inlineChanges, now)
                 plant
             }
 
@@ -253,6 +286,7 @@ class SaveCustomPlant
             targetId: String,
             draft: PlantDraft,
             clonedCultivarsAndOverrides: List<Pair<Cultivar, CultivarTraitOverride?>>,
+            inlineChanges: PreparedInlineCultivarChanges?,
             now: Long,
         ) {
             transactionRunner.runInTransaction {
@@ -269,6 +303,13 @@ class SaveCustomPlant
                     writeRepository.upsertCultivar(clonedCv)
                     if (clonedOverride != null) {
                         writeRepository.upsertCultivarOverride(clonedOverride)
+                    }
+                }
+                inlineChanges?.let { changes ->
+                    changes.toArchive.forEach { writeRepository.upsertCultivar(it) }
+                    changes.toUpsert.forEach { (cultivar, override) ->
+                        writeRepository.upsertCultivar(cultivar)
+                        writeRepository.upsertCultivarOverride(override)
                     }
                 }
             }
@@ -811,22 +852,23 @@ private fun buildPlantEntity(
         growthRate = draft.growthRate,
         supportRequirement = draft.supportRequirement,
         lightRequirement = draft.lightRequirement,
-        shadeTolerance = existing?.shadeTolerance,
+        shadeTolerance = draft.shadeTolerance ?: existing?.shadeTolerance,
         temperatureClass = draft.temperatureClass,
         frostSensitivity = draft.frostSensitivity,
-        heatTolerance = existing?.heatTolerance,
-        droughtTolerance = existing?.droughtTolerance,
-        salinityTolerance = existing?.salinityTolerance,
-        waterloggingTolerance = existing?.waterloggingTolerance,
+        heatTolerance = draft.heatTolerance ?: existing?.heatTolerance,
+        droughtTolerance = draft.droughtTolerance ?: existing?.droughtTolerance,
+        salinityTolerance = draft.salinityTolerance ?: existing?.salinityTolerance,
+        waterloggingTolerance = draft.waterloggingTolerance ?: existing?.waterloggingTolerance,
         maturity = draft.maturity ?: existing?.maturity,
         maintenanceDemand = draft.maintenanceDemand ?: existing?.maintenanceDemand,
         pollinationRequirement = draft.pollinationRequirement ?: existing?.pollinationRequirement,
         containerSuitable = draft.containerSuitable,
-        fertilityRequirement = existing?.fertilityRequirement,
+        fertilityRequirement = draft.fertilityRequirement ?: existing?.fertilityRequirement,
         toxicity = draft.toxicity,
         dataOrigin = origin,
         packId = if (isCloningBuiltIn) null else existing?.packId,
         packVersion = if (isCloningBuiltIn) null else existing?.packVersion,
+        iconKey = draft.iconKey?.trim()?.takeIf { it.isNotEmpty() },
     )
 
 private fun PlantMultiValue.isFormManagedMultiValue(): Boolean =

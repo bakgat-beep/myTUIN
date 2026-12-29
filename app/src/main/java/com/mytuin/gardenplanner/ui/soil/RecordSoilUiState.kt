@@ -86,6 +86,8 @@ data class RecordSoilUiState(
     val notes: String = "",
     val availableSources: List<Source> = emptyList(),
     val selectedSourceId: String? = null,
+    val isLoading: Boolean = false,
+    @StringRes val loadErrorRes: Int? = null,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,

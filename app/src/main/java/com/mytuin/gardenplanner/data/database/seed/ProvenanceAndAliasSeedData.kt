@@ -10,6 +10,8 @@ package com.mytuin.gardenplanner.data.database.seed
  */
 @Suppress("LongMethod", "LargeClass")
 internal object ProvenanceAndAliasSeedData {
+    private val SLUG_SEPARATOR_REGEX = Regex("[^a-z0-9]+")
+
     @Suppress("LongParameterList")
     private fun sourceSql(
         id: String,
@@ -51,7 +53,7 @@ internal object ProvenanceAndAliasSeedData {
         val slug =
             alias
                 .lowercase()
-                .replace(Regex("[^a-z0-9]+"), "_")
+                .replace(SLUG_SEPARATOR_REGEX, "_")
                 .trim('_')
         return "INSERT OR IGNORE INTO plant_alias (id, plant_id, alias, alias_type, language) " +
             "VALUES ('plantalias_${plantId}_$slug', '$plantId', '$alias', '$type', '$language')"

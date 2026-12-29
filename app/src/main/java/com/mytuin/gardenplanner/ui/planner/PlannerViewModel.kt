@@ -1,9 +1,11 @@
 package com.mytuin.gardenplanner.ui.planner
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
@@ -11,15 +13,15 @@ import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
-import com.mytuin.gardenplanner.domain.recommendations.PLANT_KNOWLEDGE_VERSION
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
-import com.mytuin.gardenplanner.domain.recommendations.RECOMMENDATION_RULE_VERSION
 import com.mytuin.gardenplanner.domain.recommendations.SpaceEvaluationReport
+import com.mytuin.gardenplanner.domain.repository.AreaRepository
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.PlanRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SpatialObjectRepository
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
@@ -60,12 +62,14 @@ import kotlinx.coroutines.launch
 class PlannerViewModel
     @Inject
     constructor(
-        savedStateHandle: SavedStateHandle,
+        private val savedStateHandle: SavedStateHandle,
         private val observeActiveGarden: ObserveActiveGarden,
         private val growingSpaceRepository: GrowingSpaceRepository,
         private val plantRepository: PlantRepository,
         private val plantInstanceRepository: PlantInstanceRepository,
         private val planRepository: PlanRepository,
+        private val areaRepository: AreaRepository,
+        private val spatialObjectRepository: SpatialObjectRepository,
         private val evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
         private val persistRecommendationAssessment: PersistRecommendationAssessment,
         private val createUserDecision: CreateUserDecision,
@@ -84,9 +88,11 @@ class PlannerViewModel
         private val transactionRunner: TransactionRunner,
     ) : ViewModel() {
         private val initialSpaceId: String? = savedStateHandle[Routes.PLANNER_ARG_SPACE_ID]
-        private val _uiState = MutableStateFlow(PlannerUiState())
+        private val _uiState = MutableStateFlow(restoreInitialState(savedStateHandle, initialSpaceId))
         val uiState: StateFlow<PlannerUiState> = _uiState.asStateFlow()
+        private var plannerDataJob: Job? = null
         private var inspectedSnapshotJob: Job? = null
+        private var cultivarEvaluationJob: Job? = null
 
         private var evaluationJob: Job? = null
         private var lastEvaluatedKey: PlannerEvaluationKey? = null
@@ -96,6 +102,19 @@ class PlannerViewModel
         private var latestTriggerTick: Long = 0L
         private val planCompletionJobs = mutableMapOf<String, Job>()
         private val planCompletionUndos = mutableMapOf<String, PlanActivityCompletionUndo>()
+        private val activeMutations = mutableSetOf<String>()
+        private val recDeps =
+            PlannerRecDeps(persistRecommendationAssessment, createPlan, addPlanTarget, createUserDecision, clock)
+        private val targetDeps =
+            PlannerTargetDeps(
+                completePlanTarget,
+                uncompletePlanTarget,
+                completePlanOccurrence,
+                updatePlanStatus,
+                archivePlan,
+                plantInstanceRepository,
+                planRepository,
+            )
 
         init {
             val nowMillis = clock.nowMillis()
@@ -111,31 +130,55 @@ class PlannerViewModel
 
         private fun observeUnitPreferences() {
             viewModelScope.launch {
-                displayPreferencesRepository.preferences.collect { prefs ->
-                    _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
-                }
+                displayPreferencesRepository.preferences
+                    .catch { e ->
+                        Log.w(TAG, "Failed to observe display preferences", e)
+                    }.collect { prefs ->
+                        _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                    }
             }
         }
 
-        private fun observePlannerData() {
-            viewModelScope.launch {
-                PlannerSnapshotSupport
-                    .observePlannerSnapshots(
-                        observeActiveGarden = observeActiveGarden,
-                        plantRepository = plantRepository,
-                        growingSpaceRepository = growingSpaceRepository,
-                        plantInstanceRepository = plantInstanceRepository,
-                        planRepository = planRepository,
-                        evaluateSpaceRecommendations = evaluateSpaceRecommendations,
-                        observeGardenFindings = observeGardenFindings,
-                        observeRecommendationHistory = observeRecommendationHistory,
-                    ).catch { e ->
-                        Log.w(TAG, "Failed to observe planner data", e)
-                        _uiState.update { it.copy(isLoading = false, errorMessage = "Failed to load planner") }
-                    }.collect { snapshot ->
-                        handleGardenSnapshot(snapshot)
-                    }
+        fun retryLoad() {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    loadFailed = false,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
             }
+            observePlannerData()
+        }
+
+        private fun observePlannerData() {
+            plannerDataJob?.cancel()
+            plannerDataJob =
+                viewModelScope.launch {
+                    PlannerSnapshotSupport
+                        .observePlannerSnapshots(
+                            observeActiveGarden,
+                            plantRepository,
+                            growingSpaceRepository,
+                            plantInstanceRepository,
+                            planRepository,
+                            areaRepository,
+                            spatialObjectRepository,
+                            evaluateSpaceRecommendations,
+                            observeGardenFindings,
+                            observeRecommendationHistory,
+                        ).catch { e ->
+                            Log.w(TAG, "Failed to observe planner data", e)
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    loadFailed = true,
+                                    errorMessage = null,
+                                    errorMessageRes = PlannerMessage(R.string.planner_error_load),
+                                )
+                            }
+                        }.collect(::handleGardenSnapshot)
+                }
         }
 
         private fun handleGardenSnapshot(snapshot: PlannerSnapshot) {
@@ -147,14 +190,34 @@ class PlannerViewModel
                 lastForwardKey = null
                 evaluationJob?.cancel()
                 forwardPlanJob?.cancel()
-                _uiState.update { PlannerSnapshotSupport.clearedState(it, snapshot.plants, clock.nowMillis()) }
+                inspectedSnapshotJob?.cancel()
+                cultivarEvaluationJob?.cancel()
+                savedStateHandle.remove<String>(KEY_SELECTED_SPACE_ID)
+                savedStateHandle.remove<Int>(KEY_SELECTED_TARGET_MONTH)
+                _uiState.update {
+                    PlannerSnapshotSupport
+                        .clearedState(it, snapshot.availablePlants, clock.nowMillis())
+                        .copy(isEvaluating = false, isLoadingForwardPlan = false, loadFailed = false)
+                }
                 return
             }
-            val nextState =
-                PlannerSnapshotSupport.readyState(_uiState.value, garden, snapshot, initialSpaceId, clock.nowMillis())
-            _uiState.value = nextState
-            maybeRunEvaluation(garden.id, nextState.selectedSpaceId, snapshot.evaluationTriggerTick)
-            if (nextState.activeSection == PlannerSection.FORWARD_PLAN) maybeBuildForwardForecasts()
+            val switchedGarden = _uiState.value.garden?.let { it.id != garden.id } == true
+            if (switchedGarden) {
+                cultivarEvaluationJob?.cancel()
+                savedStateHandle.remove<String>(KEY_SELECTED_SPACE_ID)
+                savedStateHandle.remove<Int>(KEY_SELECTED_TARGET_MONTH)
+            }
+            var nextState: PlannerUiState? = null
+            _uiState.update { current ->
+                PlannerEvaluationSupport
+                    .buildReconciledReadyState(current, garden, snapshot, initialSpaceId, clock.nowMillis())
+                    .copy(loadFailed = false)
+                    .also { nextState = it }
+            }
+            val resolved = nextState ?: return
+            persistSelectedSpaceAndMonth(resolved.selectedSpaceId, resolved.selectedTargetMonth)
+            maybeRunEvaluation(garden.id, resolved.selectedSpaceId, snapshot.evaluationTriggerTick)
+            if (resolved.activeSection == PlannerSection.FORWARD_PLAN) maybeBuildForwardForecasts()
         }
 
         private fun maybeRunEvaluation(
@@ -171,7 +234,14 @@ class PlannerViewModel
             } else {
                 lastEvaluatedKey = null
                 evaluationJob?.cancel()
-                _uiState.update { it.copy(evaluationReport = null) }
+                _uiState.update {
+                    it.copy(
+                        isEvaluating = false,
+                        evaluationReport = null,
+                        compareCandidateIds = emptyList(),
+                        showCompareSheet = false,
+                    )
+                }
             }
         }
 
@@ -179,27 +249,47 @@ class PlannerViewModel
             gardenId: String,
             spaceId: String,
             targetMonth: Int?,
-            triggerTick: Long = lastEvaluatedKey?.triggerTick ?: 0L,
+            triggerTick: Long = latestTriggerTick,
         ) {
+            val prevKey = lastEvaluatedKey
+            val contextChanged =
+                prevKey == null ||
+                    prevKey.gardenId != gardenId ||
+                    prevKey.spaceId != spaceId ||
+                    prevKey.targetMonth != targetMonth
             lastEvaluatedKey = PlannerEvaluationKey(gardenId, spaceId, targetMonth, triggerTick)
             evaluationJob?.cancel()
             evaluationJob =
                 viewModelScope.launch {
-                    _uiState.update { it.copy(isEvaluating = true) }
+                    _uiState.update {
+                        it.copy(
+                            isEvaluating = true,
+                            evaluationReport = if (contextChanged) null else it.evaluationReport,
+                        )
+                    }
                     try {
                         val report = evaluateSpaceRecommendations(gardenId, spaceId, targetMonth)
-                        _uiState.update { it.copy(isEvaluating = false, evaluationReport = report) }
+                        _uiState.update { PlannerEvaluationSupport.withEvaluationReport(it, report) }
                     } catch (e: DomainError) {
-                        Log.w(TAG, "Evaluation failed for space $spaceId", e)
-                        _uiState.update { it.copy(isEvaluating = false, errorMessage = e.message) }
+                        handleEvalFailure(spaceId, e)
                     } catch (e: IllegalStateException) {
-                        Log.w(TAG, "Evaluation failed for space $spaceId", e)
-                        _uiState.update { it.copy(isEvaluating = false, errorMessage = "Failed to evaluate space") }
+                        handleEvalFailure(spaceId, e)
                     }
                 }
         }
 
+        private fun handleEvalFailure(
+            spaceId: String,
+            error: Throwable,
+        ) {
+            Log.w(TAG, "Evaluation failed for space $spaceId", error)
+            _uiState.update {
+                PlannerEvaluationSupport.evaluationErrorState(it, error, R.string.planner_error_evaluate, clearEvaluating = true)
+            }
+        }
+
         fun selectSection(section: PlannerSection) {
+            savedStateHandle[KEY_ACTIVE_SECTION] = section.name
             _uiState.update { it.copy(activeSection = section) }
             if (section == PlannerSection.FORWARD_PLAN) {
                 maybeBuildForwardForecasts()
@@ -207,6 +297,7 @@ class PlannerViewModel
         }
 
         fun setForwardHorizon(months: Int) {
+            savedStateHandle[KEY_FORWARD_HORIZON] = months
             _uiState.update { it.copy(forwardPlanHorizonMonths = months) }
             if (_uiState.value.activeSection == PlannerSection.FORWARD_PLAN) {
                 maybeBuildForwardForecasts(forceRefresh = true)
@@ -214,11 +305,14 @@ class PlannerViewModel
         }
 
         fun setForwardGroupBy(groupBy: ForwardPlanGroupBy) {
+            savedStateHandle[KEY_FORWARD_GROUP_BY] = groupBy.name
             _uiState.update { it.copy(forwardPlanGroupBy = groupBy) }
         }
 
         fun toggleForwardUnplannedOnly() {
-            _uiState.update { it.copy(forwardUnplannedOnly = !it.forwardUnplannedOnly) }
+            val next = !_uiState.value.forwardUnplannedOnly
+            savedStateHandle[KEY_FORWARD_UNPLANNED_ONLY] = next
+            _uiState.update { it.copy(forwardUnplannedOnly = next) }
         }
 
         fun openGrowHereFor(
@@ -226,6 +320,9 @@ class PlannerViewModel
             targetMonth: Int?,
         ) {
             val gardenId = _uiState.value.garden?.id ?: return
+            savedStateHandle[KEY_ACTIVE_SECTION] = PlannerSection.GROW_HERE.name
+            persistSelectedSpaceAndMonth(spaceId, targetMonth)
+            cultivarEvaluationJob?.cancel()
             _uiState.update {
                 it.copy(
                     activeSection = PlannerSection.GROW_HERE,
@@ -233,57 +330,49 @@ class PlannerViewModel
                     selectedTargetMonth = targetMonth,
                     compareCandidateIds = emptyList(),
                     showCompareSheet = false,
+                    selectedEvaluation = null,
+                    inspectedSpaceId = null,
+                    inspectedTargetMonth = null,
+                    inspectedRuleVersion = null,
+                    inspectedKnowledgeVersion = null,
+                    isEvaluatingCultivar = false,
+                    pendingCultivarId = null,
                 )
             }
-            runEvaluation(gardenId, spaceId, targetMonth)
+            runEvaluation(gardenId, spaceId, targetMonth, triggerTick = latestTriggerTick)
         }
 
         fun planForwardCrop(
             spaceId: String,
             targetMonth: Int,
             evaluation: PlantRecommendationEvaluation,
+            noteOverride: String? = null,
         ) {
-            val garden = _uiState.value.garden ?: return
-            val spacesSnapshot = _uiState.value.growingSpaces
-            launchPlanAction("Failed to save plan") {
-                val cropLabel =
+            val state = _uiState.value
+            if (state.garden == null) return
+            val mutationKey = "forward_plan_${spaceId}_${targetMonth}_${evaluation.plant.id}"
+            launchSingleMutation(mutationKey, R.string.planner_error_save_plan) {
+                val label =
                     transactionRunner.runInTransaction {
-                        PlannerPlanSupport.createPlanFromRecommendation(
-                            gardenId = garden.id,
-                            spaceId = spaceId,
-                            spaces = spacesSnapshot,
-                            targetMonth = targetMonth,
-                            evaluation = evaluation,
-                            selectedCultivar = evaluation.matchedCultivar,
-                            decisionType = UserDecisionType.ACCEPTED,
-                            reason = null,
-                            persistRecommendationAssessment = persistRecommendationAssessment,
-                            createPlan = createPlan,
-                            addPlanTarget = addPlanTarget,
-                            createUserDecision = createUserDecision,
-                            clock = clock,
-                        )
-                    }
-                _uiState.update { it.copy(actionMessage = "Planned $cropLabel") }
+                        recDeps.createForwardCropPlan(state, spaceId, targetMonth, evaluation, noteOverride)
+                    } ?: return@launchSingleMutation
+                _uiState.update {
+                    it.copy(
+                        actionMessage = null,
+                        actionMessageRes = PlannerMessage(R.string.planner_planned_crop_msg, listOf(label)),
+                    )
+                }
             }
         }
 
         private fun maybeBuildForwardForecasts(forceRefresh: Boolean = false) {
             val state = _uiState.value
             val garden = state.garden ?: return
-            val spaces = state.growingSpaces
-            if (spaces.isEmpty()) {
+            if (state.growingSpaces.isEmpty()) {
                 _uiState.update { it.copy(forwardSpaceForecasts = emptyList(), isLoadingForwardPlan = false) }
                 return
             }
-            val key =
-                PlannerForwardKey(
-                    gardenId = garden.id,
-                    currentMonth = state.currentMonth,
-                    horizonMonths = state.forwardPlanHorizonMonths,
-                    spaceIds = spaces.map { it.id },
-                    triggerTick = latestTriggerTick,
-                )
+            val key = PlannerEvaluationSupport.forwardKeyFor(state, latestTriggerTick) ?: return
             if (!forceRefresh && lastForwardKey == key) return
             lastForwardKey = key
             forwardPlanJob?.cancel()
@@ -292,40 +381,88 @@ class PlannerViewModel
                     _uiState.update { it.copy(isLoadingForwardPlan = true) }
                     try {
                         val forecasts =
-                            ForwardPlanSupport.buildForecasts(
-                                gardenId = garden.id,
-                                spaces = spaces,
-                                plantInstances = latestPlantInstances,
-                                plans = state.plans,
-                                currentMonth = state.currentMonth,
-                                horizonMonths = state.forwardPlanHorizonMonths,
-                                evaluateSpaceRecommendations = evaluateSpaceRecommendations,
+                            PlannerEvaluationSupport.loadForwardForecasts(
+                                garden.id,
+                                state.growingSpaces,
+                                latestPlantInstances,
+                                state.plans,
+                                state.currentMonth,
+                                state.forwardPlanHorizonMonths,
+                                evaluateSpaceRecommendations,
                             )
                         _uiState.update { it.copy(isLoadingForwardPlan = false, forwardSpaceForecasts = forecasts) }
                     } catch (e: DomainError) {
-                        Log.w(TAG, "Forward plan failed", e)
-                        _uiState.update { it.copy(isLoadingForwardPlan = false, errorMessage = e.message) }
+                        handleForwardFailure(e)
                     } catch (e: IllegalStateException) {
-                        Log.w(TAG, "Forward plan failed", e)
-                        _uiState.update { it.copy(isLoadingForwardPlan = false, errorMessage = "Failed to build forward plan") }
+                        handleForwardFailure(e)
                     }
                 }
         }
 
+        private fun handleForwardFailure(error: Throwable) {
+            Log.w(TAG, "Forward plan failed", error)
+            _uiState.update {
+                PlannerEvaluationSupport.evaluationErrorState(
+                    state = it,
+                    error = error,
+                    fallbackRes = R.string.planner_error_forward_plan,
+                    clearForwardLoading = true,
+                )
+            }
+        }
+
         fun selectSpace(spaceId: String) {
             val gardenId = _uiState.value.garden?.id ?: return
-            _uiState.update { it.copy(selectedSpaceId = spaceId, compareCandidateIds = emptyList(), showCompareSheet = false) }
-            runEvaluation(gardenId, spaceId, _uiState.value.selectedTargetMonth)
+            val targetMonth = _uiState.value.selectedTargetMonth
+            persistSelectedSpaceAndMonth(spaceId, targetMonth)
+            cultivarEvaluationJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedSpaceId = spaceId,
+                    compareCandidateIds = emptyList(),
+                    showCompareSheet = false,
+                    selectedEvaluation = null,
+                    inspectedSpaceId = null,
+                    inspectedTargetMonth = null,
+                    inspectedRuleVersion = null,
+                    inspectedKnowledgeVersion = null,
+                    isEvaluatingCultivar = false,
+                    pendingCultivarId = null,
+                )
+            }
+            runEvaluation(gardenId, spaceId, targetMonth, triggerTick = latestTriggerTick)
         }
 
         fun selectTargetMonth(targetMonth: Int?) {
-            val gardenId = _uiState.value.garden?.id
-            val spaceId = _uiState.value.selectedSpaceId
-            _uiState.update { it.copy(selectedTargetMonth = targetMonth) }
-            if (gardenId != null && spaceId != null) runEvaluation(gardenId, spaceId, targetMonth)
+            val current = _uiState.value
+            val gardenId = current.garden?.id
+            val spaceId = current.selectedSpaceId
+            val changed = current.selectedTargetMonth != targetMonth
+            persistSelectedSpaceAndMonth(spaceId, targetMonth)
+            if (changed) {
+                cultivarEvaluationJob?.cancel()
+            }
+            _uiState.update {
+                it.copy(
+                    selectedTargetMonth = targetMonth,
+                    compareCandidateIds = if (changed) emptyList() else it.compareCandidateIds,
+                    showCompareSheet = if (changed) false else it.showCompareSheet,
+                    selectedEvaluation = if (changed) null else it.selectedEvaluation,
+                    inspectedSpaceId = if (changed) null else it.inspectedSpaceId,
+                    inspectedTargetMonth = if (changed) null else it.inspectedTargetMonth,
+                    inspectedRuleVersion = if (changed) null else it.inspectedRuleVersion,
+                    inspectedKnowledgeVersion = if (changed) null else it.inspectedKnowledgeVersion,
+                    isEvaluatingCultivar = if (changed) false else it.isEvaluatingCultivar,
+                    pendingCultivarId = if (changed) null else it.pendingCultivarId,
+                )
+            }
+            if (gardenId != null && spaceId != null) {
+                runEvaluation(gardenId, spaceId, targetMonth, triggerTick = latestTriggerTick)
+            }
         }
 
         fun selectFilter(filter: SuitabilityFilter) {
+            savedStateHandle[KEY_SUITABILITY_FILTER] = filter.name
             _uiState.update { it.copy(suitabilityFilter = filter) }
         }
 
@@ -333,26 +470,36 @@ class PlannerViewModel
             plantId: String,
             cultivarId: String,
         ) {
-            val gardenId = _uiState.value.garden?.id ?: return
-            val spaceId = _uiState.value.selectedSpaceId ?: return
-            launchPlanAction("Failed to evaluate cultivar", reportError = false) {
-                val updated =
-                    evaluateSpaceRecommendations.evaluatePlantCultivarInSpace(
-                        gardenId = gardenId,
-                        growingSpaceId = spaceId,
-                        plantId = plantId,
-                        cultivarId = cultivarId,
-                        targetMonth = _uiState.value.selectedTargetMonth,
-                    ) ?: return@launchPlanAction
-                _uiState.update { state ->
-                    val updatedReport =
-                        state.evaluationReport?.let { report ->
-                            report.copy(evaluations = report.evaluations.map { if (it.plant.id == plantId) updated else it })
+            val context = PlannerEvaluationSupport.resolveInspectionContext(_uiState.value) ?: return
+            cultivarEvaluationJob?.cancel()
+            _uiState.update { it.copy(isEvaluatingCultivar = true, pendingCultivarId = cultivarId) }
+            cultivarEvaluationJob =
+                launchPlanAction(R.string.planner_error_evaluate_cultivar, reportError = true) {
+                    try {
+                        val updated =
+                            evaluateSpaceRecommendations.evaluatePlantCultivarInSpace(
+                                gardenId = context.gardenId,
+                                growingSpaceId = context.spaceId,
+                                plantId = plantId,
+                                cultivarId = cultivarId,
+                                targetMonth = context.targetMonth,
+                            )
+                        if (updated != null) {
+                            _uiState.update { state ->
+                                PlannerEvaluationSupport.applyCultivarEvaluationUpdate(
+                                    state,
+                                    context.spaceId,
+                                    context.targetMonth,
+                                    plantId,
+                                    cultivarId,
+                                    updated,
+                                )
+                            }
                         }
-                    val nextSelected = if (state.selectedEvaluation?.plant?.id == plantId) updated else state.selectedEvaluation
-                    state.copy(selectedEvaluation = nextSelected, evaluationReport = updatedReport)
+                    } finally {
+                        _uiState.update { PlannerEvaluationSupport.clearCultivarLoadingIfPending(it, cultivarId) }
+                    }
                 }
-            }
         }
 
         fun toggleCompareCandidate(plantId: String) {
@@ -378,17 +525,54 @@ class PlannerViewModel
 
         fun clearCompareSelection() = _uiState.update { it.copy(compareCandidateIds = emptyList(), showCompareSheet = false) }
 
-        fun openDetailSheet(evaluation: PlantRecommendationEvaluation) = _uiState.update { it.copy(selectedEvaluation = evaluation) }
+        fun openDetailSheet(
+            evaluation: PlantRecommendationEvaluation,
+            spaceId: String? = _uiState.value.selectedSpaceId,
+            targetMonth: Int? = _uiState.value.selectedTargetMonth,
+            ruleVersion: String? = _uiState.value.evaluationReport?.ruleVersion,
+            knowledgeVersion: String? = _uiState.value.evaluationReport?.knowledgeVersion,
+        ) {
+            cultivarEvaluationJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedEvaluation = evaluation,
+                    inspectedSpaceId = spaceId ?: it.selectedSpaceId,
+                    inspectedTargetMonth = targetMonth,
+                    inspectedRuleVersion = ruleVersion ?: it.evaluationReport?.ruleVersion,
+                    inspectedKnowledgeVersion = knowledgeVersion ?: it.evaluationReport?.knowledgeVersion,
+                    isEvaluatingCultivar = false,
+                    pendingCultivarId = null,
+                )
+            }
+        }
 
-        fun dismissDetailSheet() = _uiState.update { it.copy(selectedEvaluation = null) }
+        fun dismissDetailSheet() {
+            cultivarEvaluationJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedEvaluation = null,
+                    inspectedSpaceId = null,
+                    inspectedTargetMonth = null,
+                    inspectedRuleVersion = null,
+                    inspectedKnowledgeVersion = null,
+                    isEvaluatingCultivar = false,
+                    pendingCultivarId = null,
+                )
+            }
+        }
 
         fun inspectRecommendationSnapshot(recommendationId: String) {
             inspectedSnapshotJob?.cancel()
+            _uiState.update { it.copy(snapshotNowMillis = clock.nowMillis()) }
             inspectedSnapshotJob =
                 viewModelScope.launch {
-                    observeRecommendationHistory.observeRecommendationSnapshot(recommendationId).collect { snapshot ->
-                        _uiState.update { it.copy(inspectedSnapshot = snapshot) }
-                    }
+                    observeRecommendationHistory
+                        .observeRecommendationSnapshot(recommendationId)
+                        .catch { e ->
+                            Log.w(TAG, "Failed to observe recommendation snapshot $recommendationId", e)
+                        }.collect { snapshot ->
+                            _uiState.update { it.copy(inspectedSnapshot = snapshot, snapshotNowMillis = clock.nowMillis()) }
+                        }
                 }
         }
 
@@ -396,6 +580,8 @@ class PlannerViewModel
             inspectedSnapshotJob?.cancel()
             _uiState.update { it.copy(inspectedSnapshot = null) }
         }
+
+        fun nowMillis(): Long = clock.nowMillis()
 
         fun requestOverride(
             evaluation: PlantRecommendationEvaluation,
@@ -407,55 +593,49 @@ class PlannerViewModel
         fun acceptAndCreatePlan(
             evaluation: PlantRecommendationEvaluation,
             selectedCultivar: Cultivar? = evaluation.matchedCultivar,
-        ) = createPlanFromEvaluation(evaluation, selectedCultivar, UserDecisionType.ACCEPTED, reason = null)
+            noteOverride: String? = null,
+        ) = createPlanFromEvaluation(evaluation, selectedCultivar, UserDecisionType.ACCEPTED, reason = null, noteOverride = noteOverride)
 
         fun confirmOverrideAndCreatePlan(
             evaluation: PlantRecommendationEvaluation,
             reason: String,
             selectedCultivar: Cultivar? = _uiState.value.overrideCultivar ?: evaluation.matchedCultivar,
+            noteOverride: String? = null,
         ) {
             createPlanFromEvaluation(
                 evaluation = evaluation,
                 selectedCultivar = selectedCultivar,
                 decisionType = UserDecisionType.OVERRIDDEN,
-                reason = reason.ifBlank { "Gardener chose to override warning" },
+                reason = reason.trim().ifBlank { null },
                 clearOverrideOnSuccess = true,
+                noteOverride = noteOverride,
             )
         }
 
         fun deferRecommendation(evaluation: PlantRecommendationEvaluation) =
-            recordStandaloneDecision(evaluation, UserDecisionType.DEFERRED, "Saved ${evaluation.plant.canonicalName} for later")
+            recordStandaloneDecision(
+                evaluation = evaluation,
+                decisionType = UserDecisionType.DEFERRED,
+                message = PlannerMessage(R.string.planner_decision_deferred_msg, listOf(evaluation.plant.canonicalName)),
+            )
 
         fun rejectRecommendation(evaluation: PlantRecommendationEvaluation) =
             recordStandaloneDecision(
-                evaluation,
-                UserDecisionType.REJECTED,
-                "Marked ${evaluation.plant.canonicalName} as not interested",
+                evaluation = evaluation,
+                decisionType = UserDecisionType.REJECTED,
+                message = PlannerMessage(R.string.planner_decision_rejected_msg, listOf(evaluation.plant.canonicalName)),
             )
 
         private fun recordStandaloneDecision(
             evaluation: PlantRecommendationEvaluation,
             decisionType: UserDecisionType,
-            message: String,
+            message: PlannerMessage,
         ) {
-            val garden = _uiState.value.garden ?: return
-            val spaceId = _uiState.value.selectedSpaceId ?: return
-            val report = _uiState.value.evaluationReport
-            launchPlanAction("Failed to record decision") {
-                transactionRunner.runInTransaction {
-                    PlannerPlanSupport.recordStandaloneDecision(
-                        gardenId = garden.id,
-                        spaceId = spaceId,
-                        evaluation = evaluation,
-                        decisionType = decisionType,
-                        persistRecommendationAssessment = persistRecommendationAssessment,
-                        createUserDecision = createUserDecision,
-                        clock = clock,
-                        ruleVersion = report?.ruleVersion,
-                        knowledgeVersion = report?.knowledgeVersion,
-                    )
-                }
-                _uiState.update { it.copy(selectedEvaluation = null, actionMessage = message) }
+            val context = PlannerEvaluationSupport.resolveInspectionContext(_uiState.value) ?: return
+            val mutationKey = "decision_${decisionType.id}_${context.spaceId}_${evaluation.plant.id}"
+            launchSingleMutation(mutationKey, R.string.planner_error_decision) {
+                transactionRunner.runInTransaction { recDeps.recordDecision(context, evaluation, decisionType) }
+                _uiState.update { PlannerEvaluationSupport.afterDecisionState(it, message) }
             }
         }
 
@@ -465,51 +645,30 @@ class PlannerViewModel
             decisionType: UserDecisionType,
             reason: String?,
             clearOverrideOnSuccess: Boolean = false,
+            noteOverride: String? = null,
         ) {
-            val garden = _uiState.value.garden ?: return
-            val spaceId = _uiState.value.selectedSpaceId ?: return
-            val report = _uiState.value.evaluationReport
-            val spacesSnapshot = _uiState.value.growingSpaces
-            val targetMonth = _uiState.value.selectedTargetMonth
-            launchPlanAction("Failed to save plan") {
+            val context = PlannerEvaluationSupport.resolveInspectionContext(_uiState.value) ?: return
+            val mutationKey = "plan_eval_${decisionType.id}_${context.spaceId}_${context.targetMonth}_${evaluation.plant.id}"
+            launchSingleMutation(mutationKey, R.string.planner_error_save_plan) {
                 val cropLabel =
                     transactionRunner.runInTransaction {
-                        PlannerPlanSupport.createPlanFromRecommendation(
-                            gardenId = garden.id,
-                            spaceId = spaceId,
-                            spaces = spacesSnapshot,
-                            targetMonth = targetMonth,
-                            evaluation = evaluation,
-                            selectedCultivar = selectedCultivar,
-                            decisionType = decisionType,
-                            reason = reason,
-                            persistRecommendationAssessment = persistRecommendationAssessment,
-                            createPlan = createPlan,
-                            addPlanTarget = addPlanTarget,
-                            createUserDecision = createUserDecision,
-                            clock = clock,
-                            ruleVersion = report?.ruleVersion ?: RECOMMENDATION_RULE_VERSION,
-                            knowledgeVersion = report?.knowledgeVersion ?: PLANT_KNOWLEDGE_VERSION,
-                        )
+                        recDeps.createPlanFromContext(context, evaluation, selectedCultivar, decisionType, reason, noteOverride)
                     }
-                _uiState.update {
-                    it.copy(
-                        selectedEvaluation = null,
-                        overrideTarget = if (clearOverrideOnSuccess) null else it.overrideTarget,
-                        overrideCultivar = if (clearOverrideOnSuccess) null else it.overrideCultivar,
-                        actionMessage = "Planned $cropLabel",
-                    )
-                }
+                _uiState.update { PlannerEvaluationSupport.afterPlanCreatedState(it, cropLabel, clearOverrideOnSuccess) }
             }
         }
 
-        fun createRestOrAmendPlan(report: SpaceEvaluationReport) {
+        fun createRestOrAmendPlan(
+            report: SpaceEvaluationReport,
+            noteOverride: String? = null,
+        ) {
             val garden = _uiState.value.garden ?: return
-            launchPlanAction("Failed to create soil rest plan") {
+            val mutationKey = "rest_amend_${report.space.id}"
+            launchSingleMutation(mutationKey, R.string.planner_error_rest_amend) {
                 transactionRunner.runInTransaction {
-                    PlannerPlanSupport.createRestOrAmendPlan(garden.id, report, createPlan, addPlanTarget)
+                    PlannerPlanSupport.createRestOrAmendPlan(garden.id, report, createPlan, addPlanTarget, noteOverride)
                 }
-                _uiState.update { it.copy(actionMessage = "Planned bed rest & amendment for ${report.space.name}") }
+                _uiState.update { PlannerEvaluationSupport.applyRestOrAmendState(it, report.space.name) }
             }
         }
 
@@ -523,11 +682,13 @@ class PlannerViewModel
             priority: PlanningPriority,
             plannedStart: KnownDate? = null,
             recurrence: PlanRecurrence? = null,
+            recurrenceIntervalDays: Int? = null,
+            recurrenceDaysOfWeek: Int? = null,
         ) {
             val garden = _uiState.value.garden ?: return
-            launchPlanAction("Could not create plan") {
+            launchSingleMutation("create_custom_plan", R.string.planner_error_create_plan) {
                 transactionRunner.runInTransaction {
-                    PlannerPlanSupport.createCustomPlan(
+                    recDeps.createCustomPlan(
                         gardenId = garden.id,
                         planType = planType,
                         notes = notes,
@@ -536,11 +697,11 @@ class PlannerViewModel
                         priority = priority,
                         plannedStart = plannedStart,
                         recurrence = recurrence,
-                        createPlan = createPlan,
-                        addPlanTarget = addPlanTarget,
+                        recurrenceIntervalDays = recurrenceIntervalDays,
+                        recurrenceDaysOfWeek = recurrenceDaysOfWeek,
                     )
                 }
-                _uiState.update { it.copy(showCreatePlanDialog = false, actionMessage = "Plan added") }
+                _uiState.update { PlannerEvaluationSupport.applyCustomPlanCreatedState(it) }
             }
         }
 
@@ -548,19 +709,19 @@ class PlannerViewModel
             planItem: PlanItemUi,
             target: PlanTarget,
         ) {
-            val garden = _uiState.value.garden ?: return
-            val zoneId = garden.resolvedZoneId()
-            launchPlanAction("Failed to complete target") {
-                transactionRunner.runInTransaction {
-                    PlannerPlanSupport.completeSingleTarget(
-                        planItem,
-                        target,
-                        completePlanTarget,
-                        completePlanOccurrence,
-                        updatePlanStatus,
-                        zoneId = zoneId,
-                    )
-                }
+            val zoneId = _uiState.value.garden?.resolvedZoneId() ?: return
+            launchPlanAction(R.string.planner_error_complete_target) {
+                transactionRunner.runInTransaction { targetDeps.completeSingleTarget(planItem, target, zoneId) }
+            }
+        }
+
+        fun toggleTargetCompletion(
+            planItem: PlanItemUi,
+            target: PlanTarget,
+        ) {
+            val zoneId = _uiState.value.garden?.resolvedZoneId() ?: return
+            launchPlanAction(R.string.planner_error_complete_target) {
+                transactionRunner.runInTransaction { targetDeps.toggleTargetCompletion(planItem, target, zoneId) }
             }
         }
 
@@ -568,34 +729,45 @@ class PlannerViewModel
             planItem: PlanItemUi,
             result: QuickLogSavedResult,
         ) {
-            val garden = _uiState.value.garden ?: return
-            val zoneId = garden.resolvedZoneId()
+            val zoneId = _uiState.value.garden?.resolvedZoneId() ?: return
             val key = result.recordId ?: planItem.plan.id
-            planCompletionJobs[key] =
-                launchPlanAction("Failed to apply plan completion", reportError = false) {
-                    transactionRunner.runInTransaction {
-                        PlannerPlanSupport
-                            .applyPlanActivityCompletion(
-                                planItem,
-                                result,
-                                plantInstanceRepository,
-                                completePlanTarget,
-                                completePlanOccurrence,
-                                updatePlanStatus,
-                                zoneId = zoneId,
-                            )?.let { planCompletionUndos[key] = it }
+            val previousJob = planCompletionJobs[key]
+            val job =
+                launchPlanAction(R.string.planner_error_complete_target, reportError = true) {
+                    previousJob?.join()
+                    val undo =
+                        transactionRunner.runInTransaction {
+                            targetDeps.applyActivityCompletion(planItem, result, zoneId)
+                        }
+                    if (undo != null) {
+                        recordPlanCompletionUndo(key, undo)
                     }
                 }
+            planCompletionJobs[key] = job
+            job.invokeOnCompletion {
+                if (planCompletionJobs[key] === job) {
+                    planCompletionJobs.remove(key)
+                }
+            }
+        }
+
+        private fun recordPlanCompletionUndo(
+            key: String,
+            undo: PlanActivityCompletionUndo,
+        ) {
+            planCompletionUndos[key] = undo
+            while (planCompletionUndos.size > MAX_COMPLETION_UNDO_ENTRIES) {
+                val oldestKey = planCompletionUndos.keys.firstOrNull() ?: break
+                planCompletionUndos.remove(oldestKey)
+            }
         }
 
         fun undoPlanCompletionForRecord(recordId: String?) {
             val key = recordId ?: return
-            launchPlanAction("Failed to undo plan completion", reportError = false) {
+            launchPlanAction(R.string.planner_error_complete_target, reportError = true) {
                 planCompletionJobs.remove(key)?.join()
                 val undoData = planCompletionUndos.remove(key) ?: return@launchPlanAction
-                transactionRunner.runInTransaction {
-                    PlannerPlanSupport.undoPlanCompletion(undoData, uncompletePlanTarget, updatePlanStatus, archivePlan)
-                }
+                transactionRunner.runInTransaction { targetDeps.undoActivityCompletion(undoData) }
             }
         }
 
@@ -604,7 +776,7 @@ class PlannerViewModel
             target: PlanTarget,
         ) {
             if (_uiState.value.garden == null) return
-            launchPlanAction("Failed to remove target") {
+            launchPlanAction(R.string.planner_error_remove_target) {
                 removePlanTarget(planItem.plan.id, target.targetType, target.targetId)
             }
         }
@@ -615,7 +787,7 @@ class PlannerViewModel
         ) {
             val garden = _uiState.value.garden ?: return
             val zoneId = garden.resolvedZoneId()
-            launchPlanAction("Failed to update plan status") {
+            launchPlanAction(R.string.planner_error_update_status) {
                 if (status == PlanningStatus.COMPLETED) {
                     completePlanOccurrence(planId, zoneId = zoneId)
                 } else {
@@ -626,13 +798,60 @@ class PlannerViewModel
 
         fun removePlan(planId: String) {
             if (_uiState.value.garden == null) return
-            launchPlanAction("Failed to remove plan") { archivePlan(planId) }
+            launchPlanAction(R.string.planner_error_remove_plan) { archivePlan(planId) }
         }
 
-        fun clearMessages() = _uiState.update { it.copy(actionMessage = null, errorMessage = null) }
+        fun clearMessages() =
+            _uiState.update {
+                it.copy(
+                    actionMessage = null,
+                    actionMessageRes = null,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
+            }
+
+        private fun persistSelectedSpaceAndMonth(
+            spaceId: String?,
+            targetMonth: Int?,
+        ) {
+            if (spaceId != null) {
+                savedStateHandle[KEY_SELECTED_SPACE_ID] = spaceId
+            } else {
+                savedStateHandle.remove<String>(KEY_SELECTED_SPACE_ID)
+            }
+            if (targetMonth != null) {
+                savedStateHandle[KEY_SELECTED_TARGET_MONTH] = targetMonth
+            } else {
+                savedStateHandle.remove<Int>(KEY_SELECTED_TARGET_MONTH)
+            }
+        }
+
+        private fun launchSingleMutation(
+            key: String,
+            @StringRes fallbackErrorRes: Int,
+            block: suspend () -> Unit,
+        ) {
+            if (!activeMutations.add(key)) return
+            _uiState.update { it.copy(isSavingAction = true) }
+            viewModelScope.launch {
+                try {
+                    block()
+                } catch (e: DomainError) {
+                    handleActionError(e, fallbackErrorRes, reportError = true)
+                } catch (e: IllegalArgumentException) {
+                    handleActionError(e, fallbackErrorRes, reportError = true)
+                } catch (e: IllegalStateException) {
+                    handleActionError(e, fallbackErrorRes, reportError = true)
+                } finally {
+                    activeMutations.remove(key)
+                    _uiState.update { it.copy(isSavingAction = activeMutations.isNotEmpty()) }
+                }
+            }
+        }
 
         private fun launchPlanAction(
-            fallbackError: String,
+            @StringRes fallbackErrorRes: Int,
             reportError: Boolean = true,
             block: suspend () -> Unit,
         ): Job =
@@ -640,20 +859,68 @@ class PlannerViewModel
                 try {
                     block()
                 } catch (e: DomainError) {
-                    Log.w(TAG, fallbackError, e)
-                    if (reportError) _uiState.update { it.copy(errorMessage = e.message ?: fallbackError) }
+                    handleActionError(e, fallbackErrorRes, reportError)
                 } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, fallbackError, e)
-                    if (reportError) _uiState.update { it.copy(errorMessage = e.message ?: fallbackError) }
+                    handleActionError(e, fallbackErrorRes, reportError)
                 } catch (e: IllegalStateException) {
-                    Log.w(TAG, fallbackError, e)
-                    if (reportError) _uiState.update { it.copy(errorMessage = fallbackError) }
+                    handleActionError(e, fallbackErrorRes, reportError)
                 }
             }
 
+        private fun handleActionError(
+            error: Throwable,
+            @StringRes fallbackErrorRes: Int,
+            reportError: Boolean,
+        ) {
+            Log.w(TAG, "Plan action failed", error)
+            if (reportError) {
+                _uiState.update { PlannerEvaluationSupport.evaluationErrorState(it, error, fallbackErrorRes) }
+            }
+        }
+
         private companion object {
             const val TAG = "PlannerViewModel"
-            const val MIN_COMPARE_CANDIDATES = 2
-            const val MAX_COMPARE_CANDIDATES = 3
+            const val MAX_COMPLETION_UNDO_ENTRIES = 20
+            const val KEY_ACTIVE_SECTION = "planner_active_section"
+            const val KEY_SELECTED_SPACE_ID = "planner_selected_space_id"
+            const val KEY_SELECTED_TARGET_MONTH = "planner_selected_target_month"
+            const val KEY_SUITABILITY_FILTER = "planner_suitability_filter"
+            const val KEY_FORWARD_HORIZON = "planner_forward_horizon_months"
+            const val KEY_FORWARD_GROUP_BY = "planner_forward_group_by"
+            const val KEY_FORWARD_UNPLANNED_ONLY = "planner_forward_unplanned_only"
+            const val DEFAULT_FORWARD_HORIZON = 3
+            val VALID_HORIZONS = setOf(3, 6)
+
+            fun restoreInitialState(
+                handle: SavedStateHandle,
+                initialSpaceId: String?,
+            ): PlannerUiState {
+                val activeSection =
+                    handle.get<String>(KEY_ACTIVE_SECTION)?.let { name ->
+                        PlannerSection.entries.firstOrNull { it.name == name }
+                    } ?: PlannerSection.GROW_HERE
+                val suitabilityFilter =
+                    handle.get<String>(KEY_SUITABILITY_FILTER)?.let { name ->
+                        SuitabilityFilter.entries.firstOrNull { it.name == name }
+                    } ?: SuitabilityFilter.READY_NOW
+                val groupBy =
+                    handle.get<String>(KEY_FORWARD_GROUP_BY)?.let { name ->
+                        ForwardPlanGroupBy.entries.firstOrNull { it.name == name }
+                    } ?: ForwardPlanGroupBy.BY_SPACE
+                val horizon =
+                    handle.get<Int>(KEY_FORWARD_HORIZON)?.takeIf { it in VALID_HORIZONS }
+                        ?: DEFAULT_FORWARD_HORIZON
+                val persistedSpaceId = handle.get<String>(KEY_SELECTED_SPACE_ID)
+                val targetMonth = handle.get<Int>(KEY_SELECTED_TARGET_MONTH)?.takeIf { it in 1..12 }
+                return PlannerUiState(
+                    selectedSpaceId = initialSpaceId ?: persistedSpaceId,
+                    selectedTargetMonth = targetMonth,
+                    activeSection = activeSection,
+                    suitabilityFilter = suitabilityFilter,
+                    forwardPlanHorizonMonths = horizon,
+                    forwardPlanGroupBy = groupBy,
+                    forwardUnplannedOnly = handle.get<Boolean>(KEY_FORWARD_UNPLANNED_ONLY) == true,
+                )
+            }
         }
     }

@@ -1,23 +1,43 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terrain
+import androidx.compose.material.icons.filled.Yard
+import androidx.compose.material.icons.outlined.HomeWork
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +51,8 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,8 +62,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -52,9 +81,11 @@ import com.mytuin.gardenplanner.domain.model.location.Country
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.hemisphereLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recordStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,11 +106,7 @@ fun GardenDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(uiState.isArchived) {
-        if (uiState.isArchived) {
-            onNavigateBack()
-        }
-    }
+    LaunchedEffect(uiState.isArchived) { if (uiState.isArchived) onNavigateBack() }
 
     GardenDetailOverlays(
         uiState = uiState,
@@ -97,9 +124,11 @@ fun GardenDetailScreen(
         onDismissArchive = { showArchiveConfirm = false },
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier,
-        topBar = { GardenDetailTopBar(title = uiState.garden?.name, onNavigateBack = onNavigateBack) },
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = { GardenDetailTopBar(uiState.garden?.name, onNavigateBack, scrollBehavior) },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         GardenDetailContent(
@@ -123,6 +152,7 @@ fun GardenDetailScreen(
             onEditArea = viewModel::openEditAreaDialog,
             onArchiveArea = viewModel::archiveArea,
             onRestoreArea = viewModel::restoreArea,
+            onRetry = viewModel::retry,
         )
     }
 }
@@ -132,9 +162,22 @@ fun GardenDetailScreen(
 private fun GardenDetailTopBar(
     title: String?,
     onNavigateBack: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     TopAppBar(
-        title = { Text(title ?: stringResource(R.string.nav_garden)) },
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = {
+            Text(
+                text = title ?: stringResource(R.string.nav_garden),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(onClick = onNavigateBack) {
                 Icon(
@@ -157,7 +200,8 @@ private fun GardenDetailOverlays(
     onDismissArchive: () -> Unit,
 ) {
     val onSavedHandled = viewModel::onSavedEventHandled
-    val onUndoLocation = viewModel::undoLocation
+    val onUndoLocation: (NewGardenLocation) -> Unit = { prior -> viewModel.undoLocation(prior) }
+    val onActionErrorHandled = viewModel::clearActionError
     val onSaveLocation = viewModel::saveLocation
     val onDismissLocationSheet = viewModel::closeEditSheet
     val onSaveDetails = viewModel::saveGardenDetails
@@ -172,39 +216,27 @@ private fun GardenDetailOverlays(
         onHandled = onSavedHandled,
         onUndo = onUndoLocation,
     )
+    ActionErrorSnackbar(
+        error = uiState.actionError,
+        snackbarHostState = snackbarHostState,
+        onHandled = onActionErrorHandled,
+    )
     EditLocationSheetIfOpen(uiState = uiState, onSave = onSaveLocation, onDismiss = onDismissLocationSheet)
     if (uiState.showEditDetailsDialog && uiState.garden != null) {
         EditGardenDetailsDialog(
             garden = uiState.garden,
-            errorText = uiState.editDetailsError,
+            errorText = uiState.editDetailsError?.let { stringResource(gardenDetailErrorMessageRes(it)) },
             onSave = onSaveDetails,
             onDismiss = onDismissDetails,
         )
     }
-    if (uiState.showAddAreaDialog) {
-        AreaEditorDialog(
-            titleRes = R.string.garden_detail_add_area_action,
-            seedKey = "add_area",
-            initialName = "",
-            initialType = AreaType.ZONE,
-            initialDescription = "",
-            errorText = uiState.areaError,
-            onSave = onCreateArea,
-            onDismiss = onDismissAreaDialog,
-        )
-    }
-    uiState.editingArea?.let { area ->
-        AreaEditorDialog(
-            titleRes = R.string.area_edit_title,
-            seedKey = "edit_area_${area.id}",
-            initialName = area.name,
-            initialType = area.areaType,
-            initialDescription = area.description.orEmpty(),
-            errorText = uiState.editAreaError,
-            onSave = { name, type, desc -> onSaveEditedArea(area.id, name, type, desc) },
-            onDismiss = onDismissEditAreaDialog,
-        )
-    }
+    GardenDetailAreaDialogs(
+        uiState = uiState,
+        onCreateArea = onCreateArea,
+        onDismissAreaDialog = onDismissAreaDialog,
+        onSaveEditedArea = onSaveEditedArea,
+        onDismissEditAreaDialog = onDismissEditAreaDialog,
+    )
     if (showArchiveConfirm && uiState.garden != null) {
         ArchiveGardenConfirmDialog(
             gardenName = uiState.garden.name,
@@ -216,28 +248,100 @@ private fun GardenDetailOverlays(
 }
 
 @Composable
+private fun GardenDetailAreaDialogs(
+    uiState: GardenDetailUiState,
+    onCreateArea: (String, AreaType, String?) -> Unit,
+    onDismissAreaDialog: () -> Unit,
+    onSaveEditedArea: (String, String, AreaType, String?) -> Unit,
+    onDismissEditAreaDialog: () -> Unit,
+) {
+    if (uiState.showAddAreaDialog) {
+        AreaEditorDialog(
+            titleRes = R.string.garden_detail_add_area_action,
+            seedKey = "add_area",
+            initialName = "",
+            initialType = AreaType.ZONE,
+            initialDescription = "",
+            errorText = uiState.areaError?.let { stringResource(gardenDetailErrorMessageRes(it)) },
+            onSave = onCreateArea,
+            onDismiss = onDismissAreaDialog,
+        )
+    }
+    uiState.editingArea?.let { area ->
+        AreaEditorDialog(
+            titleRes = R.string.area_edit_title,
+            seedKey = "edit_area_${area.id}",
+            initialName = area.name,
+            initialType = area.areaType,
+            initialDescription = area.description.orEmpty(),
+            errorText = uiState.editAreaError?.let { stringResource(gardenDetailErrorMessageRes(it)) },
+            onSave = { name, type, desc -> onSaveEditedArea(area.id, name, type, desc) },
+            onDismiss = onDismissEditAreaDialog,
+        )
+    }
+}
+
+@Composable
 private fun LocationSavedSnackbar(
     savedEvent: GardenDetailUiState.SavedEvent?,
     snackbarHostState: SnackbarHostState,
     onHandled: () -> Unit,
-    onUndo: () -> Unit,
+    onUndo: (NewGardenLocation) -> Unit,
 ) {
     val locationUpdatedMessage = stringResource(R.string.location_updated_message)
     val undoLabel = stringResource(R.string.undo_action)
     LaunchedEffect(savedEvent) {
-        if (savedEvent == null) return@LaunchedEffect
-        onHandled()
-        val result =
-            snackbarHostState.showSnackbar(
-                message = locationUpdatedMessage,
-                actionLabel = undoLabel,
-                duration = SnackbarDuration.Short,
-            )
-        if (result == SnackbarResult.ActionPerformed) {
-            onUndo()
+        val event = savedEvent ?: return@LaunchedEffect
+        try {
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = locationUpdatedMessage,
+                    actionLabel = undoLabel,
+                    duration = SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndo(event.priorLocation)
+            }
+        } finally {
+            onHandled()
         }
     }
 }
+
+@Composable
+private fun ActionErrorSnackbar(
+    error: GardenDetailError?,
+    snackbarHostState: SnackbarHostState,
+    onHandled: () -> Unit,
+) {
+    val message = error?.let { stringResource(gardenDetailErrorMessageRes(it)) }
+    LaunchedEffect(error) {
+        if (error == null || message == null) return@LaunchedEffect
+        try {
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short,
+            )
+        } finally {
+            onHandled()
+        }
+    }
+}
+
+@StringRes
+private fun gardenDetailErrorMessageRes(error: GardenDetailError): Int =
+    when (error) {
+        GardenDetailError.GARDEN_NAME_EMPTY -> R.string.garden_detail_name_empty_error
+        GardenDetailError.UPDATE_DETAILS_FAILED -> R.string.garden_detail_update_details_error
+        GardenDetailError.ACTIVATE_FAILED -> R.string.garden_detail_activate_error
+        GardenDetailError.SET_ACTIVE_FAILED -> R.string.garden_detail_set_active_error
+        GardenDetailError.LOCATION_UNDO_FAILED -> R.string.garden_detail_location_undo_error
+        GardenDetailError.AREA_NAME_EMPTY -> R.string.area_name_empty_error
+        GardenDetailError.AREA_CREATE_FAILED -> R.string.area_create_error
+        GardenDetailError.AREA_UPDATE_FAILED -> R.string.area_update_error
+        GardenDetailError.AREA_ARCHIVE_FAILED -> R.string.area_archive_error
+        GardenDetailError.AREA_RESTORE_FAILED -> R.string.area_restore_error
+    }
 
 @Composable
 private fun EditLocationSheetIfOpen(
@@ -281,12 +385,13 @@ fun GardenDetailContent(
     onEditArea: (Area) -> Unit = {},
     onArchiveArea: (String) -> Unit = {},
     onRestoreArea: (String) -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     when {
         uiState.isLoading ->
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         uiState.loadError || uiState.garden == null ->
-            ErrorState(message = stringResource(R.string.garden_detail_load_error), modifier = modifier)
+            ErrorState(message = stringResource(R.string.garden_detail_load_error), onRetry = onRetry, modifier = modifier)
         else ->
             LoadedGardenDetail(
                 garden = uiState.garden,
@@ -405,10 +510,18 @@ private fun GardenHeaderSection(
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         if (isActiveGarden) {
-            AssistChip(
-                onClick = {},
-                label = { Text(stringResource(R.string.garden_detail_active_badge)) },
-                leadingIcon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
+            StatusPill(
+                text = stringResource(R.string.garden_detail_active_badge),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
+                leadingIcon = {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
                 modifier = Modifier.testTag("garden_detail_active_badge"),
             )
         } else if (garden.status == RecordStatus.ACTIVE) {
@@ -440,35 +553,86 @@ private fun LocationSection(
         garden.countryCode?.let { code ->
             countries.firstOrNull { it.code == code }?.name?.let { "$it ($code)" } ?: code
         }
-    Text(text = stringResource(R.string.garden_detail_location_section), style = MaterialTheme.typography.titleMedium)
-    DetailField(label = stringResource(R.string.garden_detail_country_label), value = resolvedCountry)
-    DetailField(label = stringResource(R.string.garden_detail_region_label), value = garden.region)
-    DetailField(label = stringResource(R.string.garden_detail_locality_label), value = garden.locality)
-    DetailField(label = stringResource(R.string.garden_detail_latitude_label), value = garden.latitude?.toString())
-    DetailField(label = stringResource(R.string.garden_detail_longitude_label), value = garden.longitude?.toString())
-    DetailField(label = stringResource(R.string.garden_detail_timezone_label), value = garden.timezone)
-    DetailField(
-        label = stringResource(R.string.garden_detail_hemisphere_label),
-        value = stringResource(hemisphereLabelRes(garden.hemisphere)),
-    )
-    Button(onClick = onEditLocation) {
-        Text(stringResource(R.string.garden_detail_edit_location_action))
+    val formattedCoords =
+        if (garden.latitude != null && garden.longitude != null) {
+            "${DeviceLocationMath.formatCoordinate(garden.latitude)}, ${DeviceLocationMath.formatCoordinate(garden.longitude)}"
+        } else {
+            null
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = stringResource(R.string.garden_detail_location_section), style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = onEditLocation, modifier = Modifier.testTag("garden_detail_edit_location_button")) {
+            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.xs))
+            Text(stringResource(R.string.garden_detail_edit_location_action))
+        }
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            DetailField(
+                label = stringResource(R.string.garden_detail_country_label),
+                value = resolvedCountry,
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DetailField(label = stringResource(R.string.garden_detail_region_label), value = garden.region)
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    DetailField(label = stringResource(R.string.garden_detail_locality_label), value = garden.locality)
+                }
+            }
+            DetailField(label = stringResource(R.string.garden_detail_coordinates_summary_label), value = formattedCoords)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DetailField(label = stringResource(R.string.garden_detail_timezone_label), value = garden.timezone)
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    DetailField(
+                        label = stringResource(R.string.garden_detail_hemisphere_label),
+                        value = stringResource(hemisphereLabelRes(garden.hemisphere)),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun GrowingSpacesSection(onNavigateToGrowingSpaces: () -> Unit) {
     Text(text = stringResource(R.string.garden_detail_growing_spaces_section), style = MaterialTheme.typography.titleMedium)
-    Button(onClick = onNavigateToGrowingSpaces) {
-        Text(stringResource(R.string.garden_detail_view_growing_spaces_action))
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        DetailNavRow(
+            icon = Icons.Filled.GridView,
+            label = stringResource(R.string.garden_detail_view_growing_spaces_action),
+            onClick = onNavigateToGrowingSpaces,
+            testTag = "garden_detail_growing_spaces_button",
+        )
     }
 }
 
 @Composable
 private fun SpatialObjectsSection(onNavigateToSpatialObjects: () -> Unit) {
     Text(text = stringResource(R.string.garden_detail_spatial_objects_section), style = MaterialTheme.typography.titleMedium)
-    Button(onClick = onNavigateToSpatialObjects) {
-        Text(stringResource(R.string.garden_detail_view_spatial_objects_action))
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        DetailNavRow(
+            icon = Icons.Outlined.HomeWork,
+            label = stringResource(R.string.garden_detail_view_spatial_objects_action),
+            onClick = onNavigateToSpatialObjects,
+            testTag = "garden_detail_spatial_objects_button",
+        )
     }
 }
 
@@ -481,20 +645,73 @@ private fun SettingsAndBackupSection(
     onNavigateToHistory: () -> Unit,
 ) {
     Text(text = stringResource(R.string.garden_detail_settings_section), style = MaterialTheme.typography.titleMedium)
-    Button(onClick = onNavigateToSoil, modifier = Modifier.testTag("garden_detail_soil_button")) {
-        Text(stringResource(R.string.soil_overview_title))
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column {
+            DetailNavRow(Icons.Filled.Terrain, stringResource(R.string.soil_overview_title), onNavigateToSoil, "garden_detail_soil_button")
+            HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.m))
+            DetailNavRow(
+                Icons.Filled.History,
+                stringResource(R.string.unified_history_title),
+                onNavigateToHistory,
+                "garden_detail_history_button",
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.m))
+            DetailNavRow(
+                Icons.Filled.Science,
+                stringResource(R.string.experiments_screen_title),
+                onNavigateToExperiments,
+                "garden_detail_experiments_button",
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.m))
+            DetailNavRow(
+                Icons.Filled.Settings,
+                stringResource(R.string.garden_detail_preferences_action),
+                onNavigateToPreferences,
+                "garden_detail_preferences_button",
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = Spacing.m))
+            DetailNavRow(
+                Icons.Filled.Backup,
+                stringResource(R.string.garden_detail_backup_action),
+                onNavigateToBackup,
+                "garden_detail_backup_button",
+            )
+        }
     }
-    Button(onClick = onNavigateToHistory, modifier = Modifier.testTag("garden_detail_history_button")) {
-        Text(stringResource(R.string.unified_history_title))
-    }
-    Button(onClick = onNavigateToPreferences, modifier = Modifier.testTag("garden_detail_preferences_button")) {
-        Text(stringResource(R.string.garden_detail_preferences_action))
-    }
-    Button(onClick = onNavigateToBackup, modifier = Modifier.testTag("garden_detail_backup_button")) {
-        Text(stringResource(R.string.garden_detail_backup_action))
-    }
-    Button(onClick = onNavigateToExperiments, modifier = Modifier.testTag("garden_detail_experiments_button")) {
-        Text(stringResource(R.string.experiments_screen_title))
+}
+
+@Composable
+private fun DetailNavRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget.minimum)
+                .clickable(onClick = onClick)
+                .padding(horizontal = Spacing.m, vertical = Spacing.s)
+                .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -514,6 +731,8 @@ private fun GardenLifecycleSection(
         )
     }
     OutlinedButton(onClick = onRequestArchive, modifier = Modifier.testTag("garden_detail_archive_button")) {
+        Icon(Icons.Filled.Yard, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(Spacing.xs))
         Text(stringResource(R.string.garden_detail_archive_action))
     }
 }
@@ -527,6 +746,7 @@ private fun EditGardenDetailsDialog(
 ) {
     var name by rememberSaveable(garden.id) { mutableStateOf(garden.name) }
     var description by rememberSaveable(garden.id) { mutableStateOf(garden.description.orEmpty()) }
+    val showNameError = errorText != null || name.isBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.garden_detail_edit_details_title)) },
@@ -536,7 +756,21 @@ private fun EditGardenDetailsDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.create_garden_name_label)) },
+                    isError = errorText != null,
+                    supportingText =
+                        if (errorText != null) {
+                            { Text(errorText) }
+                        } else if (name.isBlank()) {
+                            { Text(stringResource(R.string.garden_detail_name_empty_error)) }
+                        } else {
+                            null
+                        },
                     singleLine = true,
+                    keyboardOptions =
+                        KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Next,
+                        ),
                     modifier = Modifier.fillMaxWidth().testTag("edit_garden_name_field"),
                 )
                 OutlinedTextField(
@@ -544,9 +778,16 @@ private fun EditGardenDetailsDialog(
                     onValueChange = { description = it },
                     label = { Text(stringResource(R.string.create_garden_description_label)) },
                     minLines = 2,
+                    keyboardOptions =
+                        KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done,
+                        ),
                     modifier = Modifier.fillMaxWidth().testTag("edit_garden_description_field"),
                 )
-                errorText?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (showNameError && errorText != null && name.isNotBlank()) {
+                    Text(text = errorText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {

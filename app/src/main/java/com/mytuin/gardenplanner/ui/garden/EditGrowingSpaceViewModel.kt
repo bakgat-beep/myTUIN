@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,36 +44,52 @@ class EditGrowingSpaceViewModel
                 "EditGrowingSpaceViewModel requires growingSpaceId nav argument"
             }
 
+        private val observeGrowingSpace: ObserveGrowingSpace = observeGrowingSpace
+        private val observeAreasInGarden: ObserveAreasInGarden = observeAreasInGarden
+        private val displayPreferencesRepository: DisplayPreferencesRepository = displayPreferencesRepository
+
         private val _uiState = MutableStateFlow(EditGrowingSpaceUiState())
         val uiState: StateFlow<EditGrowingSpaceUiState> = _uiState.asStateFlow()
+        private var observeJob: Job? = null
 
         init {
-            viewModelScope.launch {
-                val spaceFlow = observeGrowingSpace(growingSpaceId)
-                val areasFlow =
-                    spaceFlow.flatMapLatest { space ->
-                        if (space == null) flowOf(emptyList()) else observeAreasInGarden(space.gardenId)
-                    }
-                combine(
-                    spaceFlow,
-                    areasFlow,
-                    displayPreferencesRepository.preferences,
-                ) { space, areas, prefs -> Triple(space, areas, prefs.unitSystem) }
-                    .catch { e ->
-                        Log.w(TAG, "Failed to observe growing space $growingSpaceId", e)
-                        _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { (space, areas, unitSystem) ->
-                        _uiState.update {
-                            it.copy(
-                                space = space,
-                                areas = areas,
-                                unitSystem = unitSystem,
-                                isLoading = false,
-                                loadError = space == null,
-                            )
+            observeSpaceData()
+        }
+
+        fun retry() {
+            _uiState.update { it.copy(isLoading = true, loadError = false) }
+            observeSpaceData()
+        }
+
+        private fun observeSpaceData() {
+            observeJob?.cancel()
+            observeJob =
+                viewModelScope.launch {
+                    val spaceFlow = observeGrowingSpace(growingSpaceId)
+                    val areasFlow =
+                        spaceFlow.flatMapLatest { space ->
+                            if (space == null) flowOf(emptyList()) else observeAreasInGarden(space.gardenId)
                         }
-                    }
-            }
+                    combine(
+                        spaceFlow,
+                        areasFlow,
+                        displayPreferencesRepository.preferences,
+                    ) { space, areas, prefs -> Triple(space, areas, prefs.unitSystem) }
+                        .catch { e ->
+                            Log.w(TAG, "Failed to observe growing space $growingSpaceId", e)
+                            _uiState.update { it.copy(isLoading = false, loadError = true) }
+                        }.collect { (space, areas, unitSystem) ->
+                            _uiState.update {
+                                it.copy(
+                                    space = space,
+                                    areas = areas,
+                                    unitSystem = unitSystem,
+                                    isLoading = false,
+                                    loadError = space == null,
+                                )
+                            }
+                        }
+                }
         }
 
         fun save(formData: GrowingSpaceFormData) {

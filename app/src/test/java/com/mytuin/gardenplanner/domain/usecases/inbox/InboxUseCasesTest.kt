@@ -335,6 +335,9 @@ class InboxUseCasesTest {
                     plantRepository = plantRepo,
                     observationRepository = obsRepo,
                     measurementRepository = measRepo,
+                    soilRecordRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeSoilRecordRepository(),
                     planRepository = planRepo,
                     problemRepository = problemRepo,
                     experimentRepository = expRepo,
@@ -356,5 +359,186 @@ class InboxUseCasesTest {
             tailRules.forEach { (_, ruleId) ->
                 assertEquals(InboxItemStatus.PENDING, byRule[ruleId]?.status)
             }
+        }
+
+    @Test
+    fun refreshInboxItems_surfaces_partiallyCompleted_overdue_plan_and_infers_southern_hemisphere() =
+        runBlocking {
+            val may10 =
+                java.time.ZonedDateTime
+                    .of(2026, 5, 10, 12, 0, 0, 0, java.time.ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
+            val refClock = FakeClock(nowMillisValue = may10)
+            val gardenRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeGardenRepository()
+            val spaceRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeGrowingSpaceRepository()
+            val instanceRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakePlantInstanceRepository()
+            val historyRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakePlantInstanceHistoryRepository()
+            val obsRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeObservationRepository()
+            val measRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeMeasurementRepository()
+            val planRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakePlanRepository()
+            val problemRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeProblemRepository()
+            val expRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeExperimentRepository()
+
+            val winterCrop =
+                com.mytuin.gardenplanner.domain.model.plant.Plant(
+                    id = "p_winter",
+                    canonicalName = "Broad Bean",
+                    scientificName = null,
+                    genus = null,
+                    species = null,
+                    family = "Fabaceae",
+                    lifecycle = null,
+                    description = null,
+                    status = com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    growthRate = null,
+                    supportRequirement = null,
+                    lightRequirement = null,
+                    shadeTolerance = null,
+                    temperatureClass = null,
+                    frostSensitivity = null,
+                    heatTolerance = null,
+                    droughtTolerance = null,
+                    salinityTolerance = null,
+                    waterloggingTolerance = null,
+                    maturity = null,
+                    maintenanceDemand = null,
+                    pollinationRequirement = null,
+                    containerSuitable = null,
+                    fertilityRequirement = null,
+                    toxicity = null,
+                )
+            val southJuneFact =
+                com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact(
+                    plantId = "p_winter",
+                    factKind = com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind.SOWING_PERIOD,
+                    startMonth = 6,
+                    startDay = null,
+                    endMonth = 7,
+                    endDay = null,
+                    season = com.mytuin.gardenplanner.domain.vocabulary.Season.WINTER,
+                    hemisphere = com.mytuin.gardenplanner.domain.vocabulary.Hemisphere.SOUTHERN,
+                    geographicScope = null,
+                    notes = null,
+                )
+            val plantRepo =
+                com.mytuin.gardenplanner.testdoubles.FakePlantRepository(
+                    initialPlants = listOf(winterCrop),
+                    initialTemporalFacts = listOf(southJuneFact),
+                )
+
+            // Hemisphere intentionally null, southern latitude -> effectiveHemisphere() must infer SOUTHERN.
+            gardenRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.Garden(
+                    id = "g_south",
+                    name = "Cape Plot",
+                    description = null,
+                    countryCode = "ZA",
+                    region = null,
+                    locality = null,
+                    latitude = -33.92,
+                    longitude = 18.42,
+                    timezone = "UTC",
+                    hemisphere = com.mytuin.gardenplanner.domain.vocabulary.Hemisphere.UNKNOWN,
+                    status = com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            planRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.Plan(
+                    id = "plan_partial",
+                    gardenId = "g_south",
+                    planType = com.mytuin.gardenplanner.domain.vocabulary.ActivityType.WATERING,
+                    status = com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus.PARTIALLY_COMPLETED,
+                    recordStatus = com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    plannedStart =
+                        com.mytuin.gardenplanner.domain.model.garden
+                            .KnownDate(java.time.LocalDate.of(2026, 5, 1)),
+                    plannedEnd = null,
+                    quantity = null,
+                    unit = null,
+                    priority = PlanningPriority.HIGH,
+                    notes = "Finish watering beds",
+                ),
+            )
+            instanceRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.PlantInstance(
+                    id = "inst_winter",
+                    gardenId = "g_south",
+                    plantId = "p_winter",
+                    status = com.mytuin.gardenplanner.domain.vocabulary.RecordStatus.ACTIVE,
+                    cultivarId = null,
+                    growingSpaceId = null,
+                    spatialObjectId = null,
+                    name = "Beans",
+                    quantity = 1,
+                    plannedDate = null,
+                    plantedDate = null,
+                    expectedEndDate = null,
+                    removedDate = null,
+                    plantingStock = null,
+                    lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANNED,
+                    geometry = null,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+
+            val seqIdGen = FakeIdGenerator()
+            val refresh =
+                RefreshInboxItems(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantInstanceRepository = instanceRepo,
+                    plantInstanceHistoryRepository = historyRepo,
+                    plantRepository = plantRepo,
+                    observationRepository = obsRepo,
+                    measurementRepository = measRepo,
+                    soilRecordRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeSoilRecordRepository(),
+                    planRepository = planRepo,
+                    problemRepository = problemRepo,
+                    experimentRepository = expRepo,
+                    inboxItemRepository = repository,
+                    createInboxItem = CreateInboxItem(repository, seqIdGen, refClock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(repository, refClock),
+                    clock = refClock,
+                )
+
+            refresh("g_south")
+            val ruleIds = repository.snapshot().mapNotNull { it.relatedEntityId }.toSet()
+            assertEquals(
+                true,
+                RefreshInboxItems.planOverdueRuleId("plan_partial") in ruleIds,
+            )
+            assertEquals(
+                true,
+                RefreshInboxItems.plantingWindowRuleId("p_winter", 6) in ruleIds,
+            )
         }
 }

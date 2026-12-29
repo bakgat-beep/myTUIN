@@ -21,6 +21,9 @@ fun PlanEntity.toDomain(): Plan =
         priority = priority,
         notes = notes,
         recurrence = recurrence,
+        recurrenceIntervalDays = recurrence_interval_days,
+        recurrenceDaysOfWeek = recurrence_days_of_week,
+        skippedOccurrenceCount = skipped_occurrence_count,
     )
 
 fun Plan.toEntity(): PlanEntity =
@@ -41,6 +44,9 @@ fun Plan.toEntity(): PlanEntity =
         priority = priority,
         notes = notes,
         recurrence = recurrence,
+        recurrence_interval_days = recurrenceIntervalDays,
+        recurrence_days_of_week = recurrenceDaysOfWeek,
+        skipped_occurrence_count = skippedOccurrenceCount,
     )
 
 fun PlanTargetEntity.toDomain(): PlanTarget =

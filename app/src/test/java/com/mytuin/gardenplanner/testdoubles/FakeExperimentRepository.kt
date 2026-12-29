@@ -20,6 +20,18 @@ class FakeExperimentRepository : ExperimentRepository {
             rows.filter { it.gardenId == gardenId }.sortedByDescending { it.createdAt }
         }
 
+    override fun observeRecentExperimentsWithStatusesInGarden(
+        gardenId: String,
+        statuses: Set<ExperimentStatus>,
+        limit: Int,
+    ): Flow<List<Experiment>> =
+        experiments.map { rows ->
+            rows
+                .filter { it.gardenId == gardenId && it.status in statuses }
+                .sortedWith(compareByDescending<Experiment> { it.updatedAt }.thenBy { it.id })
+                .take(limit.coerceAtLeast(0))
+        }
+
     override fun observeExperiment(id: String): Flow<Experiment?> = experiments.map { rows -> rows.firstOrNull { it.id == id } }
 
     override suspend fun getExperiment(id: String): Experiment? = experiments.value.firstOrNull { it.id == id }

@@ -2,12 +2,17 @@ package com.mytuin.gardenplanner.ui.planner
 
 import androidx.lifecycle.SavedStateHandle
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
+import com.mytuin.gardenplanner.domain.model.garden.Area
+import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Garden
+import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.Measurement
 import com.mytuin.gardenplanner.domain.model.garden.Plan
 import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -29,20 +34,24 @@ import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveGardenFind
 import com.mytuin.gardenplanner.domain.usecases.recommendation.ObserveRecommendationHistory
 import com.mytuin.gardenplanner.domain.usecases.recommendation.PersistRecommendationAssessment
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningPriority
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
+import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeActivityRepository
+import com.mytuin.gardenplanner.testdoubles.FakeAreaRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeExperimentRepository
@@ -82,6 +91,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -150,8 +160,11 @@ class PlannerViewModelTest {
             override fun newCultivarId() = next("cult")
         }
 
+    private lateinit var activeGardenRepo: FakeActiveGardenRepository
     private lateinit var gardenRepo: FakeGardenRepository
     private lateinit var spaceRepo: FakeGrowingSpaceRepository
+    private lateinit var areaRepo: FakeAreaRepository
+    private lateinit var spatialObjectRepo: FakeSpatialObjectRepository
     private lateinit var plantRepo: FakePlantRepository
     private lateinit var writeRepo: FakePlantKnowledgeWriteRepository
     private lateinit var measurementRepo: FakeMeasurementRepository
@@ -163,8 +176,11 @@ class PlannerViewModelTest {
     fun setUp() =
         runTest(testDispatcher) {
             Dispatchers.setMain(testDispatcher)
+            activeGardenRepo = FakeActiveGardenRepository()
             gardenRepo = FakeGardenRepository()
             spaceRepo = FakeGrowingSpaceRepository()
+            areaRepo = FakeAreaRepository()
+            spatialObjectRepo = FakeSpatialObjectRepository()
             plantRepo = FakePlantRepository(initialPlants = listOf(samplePlant("plant_carrot", "Carrot")))
             writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
             measurementRepo = FakeMeasurementRepository()
@@ -221,9 +237,7 @@ class PlannerViewModelTest {
         val evaluator =
             EvaluateSpaceRecommendations(
                 gardenRepository = gardenRepo,
-                areaRepository =
-                    com.mytuin.gardenplanner.testdoubles
-                        .FakeAreaRepository(),
+                areaRepository = areaRepo,
                 growingSpaceRepository = spaceRepo,
                 plantRepository = plantRepo,
                 plantKnowledgeWriteRepository = writeRepo,
@@ -235,7 +249,7 @@ class PlannerViewModelTest {
                 harvestRepository = FakeHarvestRepository(),
                 harvestLossRepository = FakeHarvestLossRepository(),
                 problemRepository = FakeProblemRepository(),
-                spatialObjectRepository = FakeSpatialObjectRepository(),
+                spatialObjectRepository = spatialObjectRepo,
                 gardenPreferenceRepository = FakeGardenPreferenceRepository(),
                 rotationGroupRepository = FakeRotationGroupRepository(),
                 activityRepository = FakeActivityRepository(),
@@ -245,6 +259,7 @@ class PlannerViewModelTest {
                 displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 engine = RecommendationEngine(SoilProfileEstimator()),
                 clock = clock,
+                computeDispatcher = testDispatcher,
             )
         val plantInstanceRepo = FakePlantInstanceRepository()
         val harvestRepo = FakeHarvestRepository()
@@ -283,11 +298,13 @@ class PlannerViewModelTest {
             )
         return PlannerViewModel(
             savedStateHandle = SavedStateHandle(mapOf(Routes.PLANNER_ARG_SPACE_ID to "space-1")),
-            observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+            observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
             growingSpaceRepository = spaceRepo,
             plantRepository = plantRepo,
             plantInstanceRepository = plantInstanceRepo,
             planRepository = planRepo,
+            areaRepository = areaRepo,
+            spatialObjectRepository = spatialObjectRepo,
             evaluateSpaceRecommendations = evaluator,
             persistRecommendationAssessment = PersistRecommendationAssessment(recRepo, idGen, clock),
             createUserDecision = CreateUserDecision(decisionRepo, idGen, clock),
@@ -528,6 +545,7 @@ class PlannerViewModelTest {
                 priority = PlanningPriority.NORMAL,
                 plannedStart = KnownDate(LocalDate.of(2025, 1, 1)),
             )
+            advanceUntilIdle()
             vm.createCustomPlan(
                 planType = ActivityType.FEEDING,
                 notes = "Past due task",
@@ -999,6 +1017,327 @@ class PlannerViewModelTest {
             vm.dismissInspectedSnapshot()
             advanceUntilIdle()
             assertNull(vm.uiState.value.inspectedSnapshot)
+        }
+
+    @Test
+    fun forwardPlan_sheet_inspection_cultivar_plan_and_defer_target_inspected_space_and_month() =
+        runTest(testDispatcher) {
+            spaceRepo.insert(
+                GrowingSpace(
+                    id = "space-2",
+                    gardenId = "garden-1",
+                    name = "Bed 2",
+                    spaceType = GrowingSpaceType.RAISED_BED,
+                    status = RecordStatus.ACTIVE,
+                    geometry = null,
+                    lengthMetres = 2.0,
+                    widthMetres = 1.0,
+                    heightMetres = null,
+                    diameterMetres = null,
+                    areaSquareMetres = 2.0,
+                    volumeCubicMetres = null,
+                    description = null,
+                    areaId = null,
+                    notes = null,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                ),
+            )
+            plantRepo.upsertCultivarRecord(
+                Cultivar("cv_early", "plant_carrot", "Early Nantes", "Fast", null, RecordStatus.ACTIVE, 1L, 1L),
+            )
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.selectSection(PlannerSection.FORWARD_PLAN)
+            advanceUntilIdle()
+
+            val space2Slice =
+                vm.uiState.value.forwardSpaceForecasts
+                    .single { it.space.id == "space-2" }
+                    .monthSlices
+                    .first()
+            val targetMonth = space2Slice.month
+            val eval = space2Slice.topEvaluations.first()
+
+            vm.openDetailSheet(evaluation = eval, spaceId = "space-2", targetMonth = targetMonth)
+            assertEquals("space-2", vm.uiState.value.inspectedSpaceId)
+            assertEquals(targetMonth, vm.uiState.value.inspectedTargetMonth)
+
+            vm.selectCultivarForEvaluation(eval.plant.id, "cv_early")
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isEvaluatingCultivar)
+            assertEquals(
+                "cv_early",
+                vm.uiState.value.selectedEvaluation
+                    ?.matchedCultivar
+                    ?.id,
+            )
+
+            val updatedEval = requireNotNull(vm.uiState.value.selectedEvaluation)
+            vm.acceptAndCreatePlan(updatedEval)
+            advanceUntilIdle()
+
+            val createdPlan = planRepo.snapshot().single()
+            assertEquals(targetMonth, createdPlan.plannedStart?.date?.monthValue)
+            assertTrue(
+                planRepo.targetsSnapshot().any {
+                    it.planId == createdPlan.id &&
+                        it.targetType == PlanTargetType.GROWING_SPACE &&
+                        it.targetId == "space-2"
+                },
+            )
+            assertTrue(recRepo.recommendationsSnapshot().all { it.context == "growing_space:space-2" })
+
+            vm.openDetailSheet(evaluation = updatedEval, spaceId = "space-2", targetMonth = targetMonth)
+            vm.deferRecommendation(updatedEval)
+            advanceUntilIdle()
+            assertEquals(2, decisionRepo.snapshot().size)
+            assertTrue(recRepo.recommendationsSnapshot().all { it.context == "growing_space:space-2" })
+
+            vm.dismissDetailSheet()
+            assertNull(vm.uiState.value.inspectedSpaceId)
+            assertNull(vm.uiState.value.inspectedTargetMonth)
+        }
+
+    @Test
+    fun forwardPlan_occupancy_counts_reconcile_when_plans_change() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.selectSection(PlannerSection.FORWARD_PLAN)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.forwardSpaceForecasts
+                    .single()
+                    .isUnplanned,
+            )
+
+            vm.createCustomPlan(
+                planType = ActivityType.PLANTING,
+                notes = "Sow carrots",
+                targetSpaceIds = listOf("space-1"),
+                targetPlantIds = emptyList(),
+                priority = PlanningPriority.NORMAL,
+            )
+            advanceUntilIdle()
+
+            val plannedForecast =
+                vm.uiState.value.forwardSpaceForecasts
+                    .single()
+            assertEquals(1, plannedForecast.plannedCount)
+            assertFalse(plannedForecast.isUnplanned)
+
+            val planId = planRepo.snapshot().single().id
+            vm.removePlan(planId)
+            advanceUntilIdle()
+
+            val archivedForecast =
+                vm.uiState.value.forwardSpaceForecasts
+                    .single()
+            assertEquals(0, archivedForecast.plannedCount)
+            assertTrue(archivedForecast.isUnplanned)
+        }
+
+    @Test
+    fun switching_gardens_clears_transient_planner_selections() =
+        runTest(testDispatcher) {
+            val garden2 =
+                Garden(
+                    id = "garden-2",
+                    name = "Terrace",
+                    description = null,
+                    countryCode = "ZA",
+                    region = null,
+                    locality = null,
+                    latitude = null,
+                    longitude = null,
+                    timezone = null,
+                    hemisphere = Hemisphere.SOUTHERN,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 2000L,
+                    updatedAt = 2000L,
+                )
+            gardenRepo.insert(garden2)
+            activeGardenRepo.setActiveGardenId("garden-1")
+
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.selectTargetMonth(9)
+            vm.toggleCompareCandidate("plant_carrot")
+            val eval =
+                vm.uiState.value.evaluationReport!!
+                    .evaluations
+                    .first()
+            vm.openDetailSheet(eval, spaceId = "space-1", targetMonth = 9)
+            assertEquals(9, vm.uiState.value.selectedTargetMonth)
+            assertEquals(listOf("plant_carrot"), vm.uiState.value.compareCandidateIds)
+
+            activeGardenRepo.setActiveGardenId("garden-2")
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.selectedTargetMonth)
+            assertTrue(
+                vm.uiState.value.compareCandidateIds
+                    .isEmpty(),
+            )
+            assertNull(vm.uiState.value.inspectedSpaceId)
+            assertNull(vm.uiState.value.inspectedTargetMonth)
+        }
+
+    @Test
+    fun toggleTargetCompletion_unchecks_and_buildPlanItems_resolves_archived_entities_and_fallbacks() {
+        val archivedSpace =
+            GrowingSpace(
+                id = "space_arch",
+                gardenId = "garden-1",
+                name = "Old Frame",
+                spaceType = GrowingSpaceType.RAISED_BED,
+                status = RecordStatus.ARCHIVED,
+                geometry = null,
+                lengthMetres = 1.0,
+                widthMetres = 1.0,
+                heightMetres = null,
+                diameterMetres = null,
+                areaSquareMetres = null,
+                volumeCubicMetres = null,
+                description = null,
+                areaId = null,
+                notes = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        val archivedPlant = samplePlant("plant_arch", "Old Parsnip").copy(status = RecordStatus.ARCHIVED)
+        val archivedCultivar = Cultivar("cult_arch", "plant_arch", "Hollow Crown", null, null, RecordStatus.ARCHIVED, 1L, 1L)
+        val archivedInstance =
+            PlantInstance(
+                id = "inst_arch",
+                gardenId = "garden-1",
+                plantId = "plant_arch",
+                status = RecordStatus.ARCHIVED,
+                cultivarId = null,
+                growingSpaceId = null,
+                spatialObjectId = null,
+                name = "Row A",
+                quantity = 1,
+                plannedDate = null,
+                plantedDate = null,
+                expectedEndDate = null,
+                removedDate = null,
+                plantingStock = null,
+                lifecycle = PlantInstanceLifecycle.HARVESTED,
+                geometry = null,
+                notes = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        val archivedArea = Area("area_arch", "garden-1", "Orchard Zone", AreaType.ZONE, null, null, RecordStatus.ARCHIVED, 1L, 1L)
+        val archivedObj =
+            SpatialObject(
+                id = "obj_arch",
+                gardenId = "garden-1",
+                objectType = InfrastructureType.WATER_SOURCE,
+                geometry = Geometry.Point(Coordinate(1.0, 2.0)),
+                status = RecordStatus.ARCHIVED,
+                name = "North Tap",
+                description = null,
+                areaId = null,
+                notes = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        val plan =
+            Plan(
+                id = "plan_targets",
+                gardenId = "garden-1",
+                planType = ActivityType.MAINTENANCE,
+                status = PlanningStatus.PLANNED,
+                recordStatus = RecordStatus.ACTIVE,
+                createdAt = 1L,
+                updatedAt = 1L,
+                plannedStart = null,
+                plannedEnd = null,
+                quantity = null,
+                unit = null,
+                priority = PlanningPriority.NORMAL,
+                recurrence = null,
+                notes = "Check targets",
+            )
+        val targets =
+            listOf(
+                PlanTarget("plan_targets", PlanTargetType.GROWING_SPACE, "space_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.PLANT, "plant_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.CULTIVAR, "cult_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.PLANT_INSTANCE, "inst_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.AREA, "area_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.SPATIAL_OBJECT, "obj_arch", null, null),
+                PlanTarget("plan_targets", PlanTargetType.PLANT, "missing_plant", null, null),
+            )
+        val items =
+            PlannerPlanSupport.buildPlanItems(
+                plansWithTargets = listOf(plan to targets),
+                spaces = listOf(archivedSpace),
+                plants = listOf(archivedPlant),
+                cultivars = listOf(archivedCultivar),
+                plantInstances = listOf(archivedInstance),
+                areas = listOf(archivedArea),
+                spatialObjects = listOf(archivedObj),
+                nowMillis = clock.nowMillis(),
+            )
+        val resolved = items.single().targets
+        assertEquals(
+            listOf("Old Frame", "Old Parsnip", "Hollow Crown", "Row A", "Orchard Zone", "North Tap", "Plant"),
+            resolved.map { it.label },
+        )
+        assertEquals(listOf(false, false, false, false, false, false, true), resolved.map { it.isFallbackLabel })
+    }
+
+    @Test
+    fun toggleTargetCompletion_unchecks_completed_target_and_reverts_plan_status() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel()
+            advanceUntilIdle()
+
+            vm.createCustomPlan(
+                planType = ActivityType.PLANTING,
+                notes = "Toggle check",
+                targetSpaceIds = listOf("space-1"),
+                targetPlantIds = listOf("plant_carrot"),
+                priority = PlanningPriority.NORMAL,
+            )
+            advanceUntilIdle()
+
+            val planId = planRepo.snapshot().single().id
+            val firstTarget =
+                vm.uiState.value.plans
+                    .single()
+                    .targets
+                    .first()
+                    .target
+            vm.toggleTargetCompletion(
+                vm.uiState.value.plans
+                    .single(),
+                firstTarget,
+            )
+            advanceUntilIdle()
+            assertEquals(PlanningStatus.PARTIALLY_COMPLETED, planRepo.getPlan(planId)?.status)
+
+            val completedFirstTarget =
+                vm.uiState.value.plans
+                    .single()
+                    .targets
+                    .first { it.target.targetId == firstTarget.targetId }
+                    .target
+            vm.toggleTargetCompletion(
+                vm.uiState.value.plans
+                    .single(),
+                completedFirstTarget,
+            )
+            advanceUntilIdle()
+            assertEquals(PlanningStatus.PLANNED, planRepo.getPlan(planId)?.status)
         }
 
     private fun samplePlant(

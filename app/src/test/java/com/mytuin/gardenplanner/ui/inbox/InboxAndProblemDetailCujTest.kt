@@ -113,6 +113,159 @@ class InboxAndProblemDetailCujTest {
     }
 
     @Test
+    fun inboxContent_displaysTabCounts_refreshingIndicator_andFilteredEmptyState() {
+        composeTestRule.setContent {
+            MyTuinTheme {
+                InboxContent(
+                    uiState =
+                        InboxUiState(
+                            isLoading = false,
+                            garden = sampleGarden(),
+                            selectedTab = InboxTab.ACTIVE,
+                            activeFilteredByMutesCount = 2,
+                            mutedCategoryIds = setOf(InboxItemType.WARNING.id),
+                            isRefreshing = true,
+                        ),
+                    onSelectTab = {},
+                    onRefresh = {},
+                    onComplete = {},
+                    onDismiss = {},
+                    onMuteWeek = {},
+                    onUnmute = {},
+                    onReopen = {},
+                    onCreateGarden = {},
+                    onActionRoute = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText(context.getString(R.string.inbox_tab_active, 0)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_refreshing_indicator").assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.inbox_empty_active_filtered_description, 2)).assertIsDisplayed()
+    }
+
+    @Test
+    fun inboxContent_showsLoadErrorWithRetryInsteadOfNoGardenEmptyState() {
+        var retried = false
+        composeTestRule.setContent {
+            MyTuinTheme {
+                InboxContent(
+                    uiState = InboxUiState(isLoading = false, loadFailed = true, garden = null),
+                    onSelectTab = {},
+                    onRefresh = {},
+                    onRetryLoad = { retried = true },
+                    onComplete = {},
+                    onDismiss = {},
+                    onMuteWeek = {},
+                    onUnmute = {},
+                    onReopen = {},
+                    onCreateGarden = {},
+                    onActionRoute = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("inbox_load_error_state").assertIsDisplayed()
+        composeTestRule.onNodeWithText(context.getString(R.string.error_retry)).performClick()
+        assertTrue(retried)
+    }
+
+    @Test
+    fun inboxContent_historyTabShowsCompletedBadgeAndLocalizedGeneratedTitle() {
+        val completedItem =
+            InboxItem(
+                id = "item_done",
+                gardenId = "garden_1",
+                itemType = InboxItemType.INFORMATION_REQUEST,
+                priority = PlanningPriority.HIGH,
+                status = InboxItemStatus.COMPLETED,
+                createdAt = 1_778_371_200_000L,
+                updatedAt = 1_778_371_200_000L,
+                title = "Legacy English Title",
+                description = "Legacy English Desc",
+                relatedEntityType = null,
+                relatedEntityId = "rule:garden_location",
+                dueAt = null,
+                mutedUntil = null,
+            )
+        composeTestRule.setContent {
+            MyTuinTheme {
+                InboxContent(
+                    uiState =
+                        InboxUiState(
+                            isLoading = false,
+                            garden = sampleGarden(),
+                            selectedTab = InboxTab.HISTORY,
+                            historyItems = listOf(completedItem),
+                        ),
+                    onSelectTab = {},
+                    onRefresh = {},
+                    onComplete = {},
+                    onDismiss = {},
+                    onMuteWeek = {},
+                    onUnmute = {},
+                    onReopen = {},
+                    onCreateGarden = {},
+                    onActionRoute = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText(context.getString(R.string.inbox_gen_location_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_history_badge_item_done").assertIsDisplayed()
+    }
+
+    @Test
+    fun routeInboxItem_deepLinksToPlanProblemExperimentAndSpacePlanner() {
+        val routed = mutableListOf<String>()
+        fun route(item: InboxItem) =
+            routeInboxItem(
+                item = item,
+                gardenId = "g1",
+                spaceId = null,
+                onNavigateToGardenDetail = { routed.add("garden:$it") },
+                onNavigateToPlanner = { routed.add("planner") },
+                onNavigateToPlannerForSpace = { routed.add("planner:$it") },
+                onNavigateToPlanDetail = { routed.add("plan:$it") },
+                onNavigateToProblemDetail = { routed.add("problem:$it") },
+                onNavigateToPlants = { routed.add("plants") },
+                onNavigateToSoil = { routed.add("soil:$it") },
+                onNavigateToExperiments = { routed.add("exp:$it") },
+                onNavigateToSpaceDetail = { routed.add("space:$it") },
+            )
+        val base =
+            InboxItem(
+                id = "i1",
+                gardenId = "g1",
+                itemType = InboxItemType.ACTION,
+                priority = PlanningPriority.NORMAL,
+                status = InboxItemStatus.PENDING,
+                createdAt = 1L,
+                updatedAt = 1L,
+                title = null,
+                description = null,
+                relatedEntityType = null,
+                relatedEntityId = null,
+                dueAt = null,
+                mutedUntil = null,
+            )
+
+        route(base.copy(relatedEntityType = InboxItemRelatedEntityType.PLAN, relatedEntityId = "rule:plan_overdue:p1"))
+        route(base.copy(relatedEntityType = InboxItemRelatedEntityType.PLAN, relatedEntityId = "p2"))
+        route(base.copy(relatedEntityType = InboxItemRelatedEntityType.PROBLEM, relatedEntityId = "prob1"))
+        route(base.copy(relatedEntityType = InboxItemRelatedEntityType.EXPERIMENT, relatedEntityId = "exp1"))
+        route(base.copy(relatedEntityId = "rule:rotation:bed_a:Solanaceae"))
+
+        assertEquals(
+            listOf("plan:p1", "plan:p2", "problem:prob1", "exp:exp1", "planner:bed_a"),
+            routed,
+        )
+    }
+
+    @Test
     fun problemDetailContent_updatesStatusUnlinksObservationAndRestoresArchivedProblem() {
         val problem =
             Problem(

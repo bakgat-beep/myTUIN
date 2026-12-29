@@ -7,6 +7,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.NewSource
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.Source
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNote
@@ -14,14 +15,20 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
 import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
+import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
+import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
+import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
@@ -30,6 +37,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PollinationRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -37,13 +45,17 @@ import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RootBehaviour
+import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.domain.vocabulary.ShadeTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
+import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
@@ -138,6 +150,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -249,6 +263,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -382,6 +398,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, clock),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -473,6 +491,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -625,6 +645,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -694,6 +716,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(failingSourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -799,6 +823,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
             assertEquals(
@@ -819,6 +845,8 @@ class PlantEditorViewModelTest {
                     saveCustomPlant = saveCustomPlant,
                     deletePlant = DeletePlant(plantRepo, writeRepo, FakeClock(5_000L)),
                     createSource = CreateSource(sourceRepo, FakeIdGenerator(), FakeClock(5_000L)),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 )
             testScheduler.advanceUntilIdle()
 
@@ -855,5 +883,390 @@ class PlantEditorViewModelTest {
             assertEquals(95.0, dtm.minValue)
             assertEquals(120.0, dtm.maxValue)
             assertEquals(105.0, dtm.typicalValue)
+        }
+
+    @Test
+    fun `saves full plant traits roles food categories tolerances transplant window and inline cultivars`() =
+        runTest(dispatcher) {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(20_000L)
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = idGen,
+                    clock = clock,
+                    transactionRunner = txRunner,
+                )
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, clock),
+                    createSource = CreateSource(sourceRepo, idGen, clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.updateTextFields {
+                it.copy(
+                    canonicalName = "Cape Gooseberry",
+                    genus = "Physalis",
+                    species = "peruviana",
+                    iconKey = "STRAWBERRY",
+                    transplantStartMonth = "9",
+                    transplantEndMonth = "",
+                )
+            }
+            var savedIncomplete = false
+            vm.save { savedIncomplete = true }
+            testScheduler.advanceUntilIdle()
+            assertFalse(savedIncomplete)
+            assertEquals(
+                R.string.plant_editor_error_transplant_window_incomplete,
+                vm.uiState.value.errorMessageLocalized
+                    ?.resId,
+            )
+
+            vm.updateTextFields { it.copy(transplantEndMonth = "11") }
+            vm.toggleMaturity(MaturityClassification.MID_SEASON)
+            vm.toggleMaintenanceDemand(MaintenanceDemand.LOW)
+            vm.togglePollination(PollinationRequirement.SELF_FERTILE)
+            vm.toggleFertility(FertilityRequirement.MODERATE)
+            vm.toggleShadeTolerance(ShadeTolerance.LOW)
+            vm.toggleHeatTolerance(HeatTolerance.TOLERANT)
+            vm.toggleDroughtTolerance(DroughtTolerance.MODERATE)
+            vm.toggleSalinityTolerance(SalinityTolerance.SENSITIVE)
+            vm.toggleWaterloggingTolerance(WaterloggingTolerance.LOW)
+            vm.toggleRole(PlantRole.FOOD_CROP)
+            vm.toggleFoodCategory(FoodProductionCategory.FRUIT)
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft =
+                    CultivarDraft(
+                        plantId = "",
+                        name = "Goldie",
+                        iconKey = "TOMATO",
+                        daysToMaturityTypical = 75,
+                        matureWidthCm = 90.0,
+                        containerSuitable = true,
+                    ),
+            )
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft = CultivarDraft(plantId = "", name = "Discard Me"),
+            )
+            val tempLocalId = vm.uiState.value.cultivars.last().localId
+            vm.removeInlineCultivar(tempLocalId)
+            val goldieLocalId = vm.uiState.value.cultivars.single().localId
+            vm.upsertInlineCultivar(
+                localId = goldieLocalId,
+                draft =
+                    CultivarDraft(
+                        plantId = "",
+                        name = "Goldie Improved",
+                        iconKey = "STRAWBERRY",
+                        daysToMaturityTypical = 70,
+                        matureWidthCm = 85.0,
+                        containerSuitable = true,
+                    ),
+            )
+
+            var savedPlant: Plant? = null
+            vm.save { savedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            val created = savedPlant!!
+            assertEquals("Physalis", created.genus)
+            assertEquals("peruviana", created.species)
+            assertEquals("STRAWBERRY", created.iconKey)
+            assertEquals(MaturityClassification.MID_SEASON, created.maturity)
+            assertEquals(MaintenanceDemand.LOW, created.maintenanceDemand)
+            assertEquals(PollinationRequirement.SELF_FERTILE, created.pollinationRequirement)
+            assertEquals(FertilityRequirement.MODERATE, created.fertilityRequirement)
+            assertEquals(ShadeTolerance.LOW, created.shadeTolerance)
+            assertEquals(HeatTolerance.TOLERANT, created.heatTolerance)
+            assertEquals(DroughtTolerance.MODERATE, created.droughtTolerance)
+            assertEquals(SalinityTolerance.SENSITIVE, created.salinityTolerance)
+            assertEquals(WaterloggingTolerance.LOW, created.waterloggingTolerance)
+
+            val multi = plantRepo.observeAllMultiValuesForPlant(created.id).first()
+            assertTrue(multi.any { it is PlantMultiValue.Role && it.role == PlantRole.FOOD_CROP })
+            assertTrue(multi.any { it is PlantMultiValue.FoodProduction && it.category == FoodProductionCategory.FRUIT })
+            val transplant =
+                plantRepo
+                    .observeTemporalFactsForPlant(created.id)
+                    .first()
+                    .single { it.factKind == PlantTemporalFactKind.TRANSPLANTING_PERIOD }
+            assertEquals(9, transplant.startMonth)
+            assertEquals(11, transplant.endMonth)
+
+            val savedCultivars = plantRepo.observeCultivarsForPlant(created.id).first()
+            assertEquals(1, savedCultivars.size)
+            val savedGoldie = savedCultivars.single()
+            assertEquals("Goldie Improved", savedGoldie.name)
+            assertEquals("STRAWBERRY", savedGoldie.iconKey)
+            assertEquals(70, writeRepo.getCultivarOverride(savedGoldie.id)?.daysToMaturityTypical)
+            assertEquals(85.0, writeRepo.getCultivarOverride(savedGoldie.id)?.matureWidthCm)
+            assertEquals(true, writeRepo.getCultivarOverride(savedGoldie.id)?.containerSuitable)
+        }
+
+    @Test
+    fun `cloning built-in plant does not duplicate unmodified cultivars and persists newly added inline cultivar`() =
+        runTest(dispatcher) {
+            val builtIn = samplePlant("plant_tomato", "Tomato", DataOrigin.BUILT_IN)
+            val existingCv =
+                Cultivar(
+                    id = "cult_roma",
+                    plantId = "plant_tomato",
+                    name = "Roma",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(builtIn),
+                    initialCultivars = listOf(existingCv),
+                )
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(30_000L)
+            val saveCustomPlant =
+                SaveCustomPlant(
+                    plantRepository = plantRepo,
+                    writeRepository = writeRepo,
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    idGenerator = idGen,
+                    clock = clock,
+                    transactionRunner = txRunner,
+                )
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_tomato")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = saveCustomPlant,
+                    deletePlant = DeletePlant(plantRepo, writeRepo, clock),
+                    createSource = CreateSource(sourceRepo, idGen, clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.cultivars.size)
+            vm.setBuiltInSaveMode(BuiltInSaveMode.CLONE_AS_CUSTOM)
+            vm.updateTextFields { it.copy(canonicalName = "My Tomato Clone") }
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft = CultivarDraft(plantId = "plant_tomato", name = "Black Krim", iconKey = "TOMATO"),
+            )
+
+            var clonedPlant: Plant? = null
+            vm.save { clonedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            val clonedId = clonedPlant!!.id
+            assertTrue(clonedId != "plant_tomato")
+            val clonedNames = plantRepo.observeCultivarsForPlant(clonedId).first().map { it.name }.sorted()
+            assertEquals(listOf("Black Krim", "Roma"), clonedNames)
+            assertEquals(listOf("Roma"), plantRepo.observeCultivarsForPlant("plant_tomato").first().map { it.name })
+        }
+
+    @Test
+    fun `removing and re-adding cultivar with same name in one edit session keeps active cultivar`() =
+        runTest(dispatcher) {
+            val plant = samplePlant("plant_tomato", "Tomato", DataOrigin.USER_CREATED)
+            val existingCv =
+                Cultivar(
+                    id = "cult_roma",
+                    plantId = "plant_tomato",
+                    name = "Roma",
+                    description = "Old description",
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.USER_CREATED,
+                )
+            val plantRepo = FakePlantRepository(initialPlants = listOf(plant), initialCultivars = listOf(existingCv))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(40_000L)
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_tomato")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = SaveCustomPlant(plantRepo, writeRepo, problemRepo, sourceRepo, idGen, clock, txRunner),
+                    deletePlant = DeletePlant(plantRepo, writeRepo, clock),
+                    createSource = CreateSource(sourceRepo, idGen, clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.removeInlineCultivar("cult_roma")
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft = CultivarDraft(plantId = "plant_tomato", name = "Roma", description = "Replacement", iconKey = "TOMATO"),
+            )
+
+            var savedPlant: Plant? = null
+            vm.save { savedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            assertNotNull(savedPlant)
+            val active = plantRepo.observeCultivarsForPlant("plant_tomato").first().filter { it.status == RecordStatus.ACTIVE }
+            assertEquals(1, active.size)
+            assertEquals("Roma", active.single().name)
+            assertEquals("Replacement", active.single().description)
+            assertEquals("TOMATO", active.single().iconKey)
+        }
+
+    @Test
+    fun `cloning built-in plant preserves edits and removals made to existing inline cultivars`() =
+        runTest(dispatcher) {
+            val builtIn = samplePlant("plant_tomato", "Tomato", DataOrigin.BUILT_IN)
+            val roma =
+                Cultivar(
+                    id = "cult_roma",
+                    plantId = "plant_tomato",
+                    name = "Roma",
+                    description = "Original",
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val cherry =
+                Cultivar(
+                    id = "cult_cherry",
+                    plantId = "plant_tomato",
+                    name = "Cherry",
+                    description = null,
+                    notes = null,
+                    status = RecordStatus.ACTIVE,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    dataOrigin = DataOrigin.BUILT_IN,
+                )
+            val plantRepo = FakePlantRepository(initialPlants = listOf(builtIn), initialCultivars = listOf(roma, cherry))
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(41_000L)
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(mapOf(Routes.PLANT_EDITOR_ARG_PLANT_ID to "plant_tomato")),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = SaveCustomPlant(plantRepo, writeRepo, problemRepo, sourceRepo, idGen, clock, txRunner),
+                    deletePlant = DeletePlant(plantRepo, writeRepo, clock),
+                    createSource = CreateSource(sourceRepo, idGen, clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.setBuiltInSaveMode(BuiltInSaveMode.CLONE_AS_CUSTOM)
+            vm.updateTextFields { it.copy(canonicalName = "My Custom Tomato") }
+            vm.upsertInlineCultivar(
+                localId = "cult_roma",
+                draft = CultivarDraft(cultivarId = "cult_roma", plantId = "plant_tomato", name = "Roma Paste", description = "Edited"),
+            )
+            vm.removeInlineCultivar("cult_cherry")
+
+            var clonedPlant: Plant? = null
+            vm.save { clonedPlant = it }
+            testScheduler.advanceUntilIdle()
+
+            val clonedId = clonedPlant!!.id
+            val clonedCultivars = plantRepo.observeCultivarsForPlant(clonedId).first()
+            assertEquals(listOf("Roma Paste"), clonedCultivars.map { it.name })
+            assertEquals("Edited", clonedCultivars.single().description)
+            // Original built-in plant remains untouched.
+            assertEquals(listOf("Cherry", "Roma"), plantRepo.observeCultivarsForPlant("plant_tomato").first().map { it.name }.sorted())
+        }
+
+    @Test
+    fun `failing inline cultivar validation aborts save and keeps unsaved state`() =
+        runTest(dispatcher) {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val problemRepo = FakeProblemRepository()
+            val sourceRepo = FakeSourceRepository()
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(42_000L)
+            val vm =
+                PlantEditorViewModel(
+                    savedStateHandle = SavedStateHandle(),
+                    plantRepository = plantRepo,
+                    rotationGroupRepository = FakeRotationGroupRepository(),
+                    problemRepository = problemRepo,
+                    sourceRepository = sourceRepo,
+                    observeActiveGarden = ObserveActiveGarden(FakeGardenRepository(), FakeActiveGardenRepository()),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(FakePlantInstanceRepository()),
+                    saveCustomPlant = SaveCustomPlant(plantRepo, writeRepo, problemRepo, sourceRepo, idGen, clock, txRunner),
+                    deletePlant = DeletePlant(plantRepo, writeRepo, clock),
+                    createSource = CreateSource(sourceRepo, idGen, clock),
+                    plantKnowledgeWriteRepository = writeRepo,
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.updateTextFields { it.copy(canonicalName = "Atomic Test Plant") }
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft = CultivarDraft(plantId = "", name = "Duplicate"),
+            )
+            vm.upsertInlineCultivar(
+                localId = null,
+                draft = CultivarDraft(plantId = "", name = "duplicate"),
+            )
+
+            var callbackInvoked = false
+            vm.save { callbackInvoked = true }
+            testScheduler.advanceUntilIdle()
+
+            assertFalse(callbackInvoked)
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            assertNotNull(vm.uiState.value.errorMessage)
+            assertTrue(plantRepo.observePlants().first().isEmpty())
         }
 }

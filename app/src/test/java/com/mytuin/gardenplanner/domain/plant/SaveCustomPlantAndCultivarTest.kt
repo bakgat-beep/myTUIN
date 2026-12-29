@@ -22,9 +22,12 @@ import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomCultivar
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
 import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
+import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
@@ -44,12 +47,15 @@ import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RootBehaviour
+import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.domain.vocabulary.ShadeTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.SoilTexture
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
 import com.mytuin.gardenplanner.testdoubles.FakeClock
 import com.mytuin.gardenplanner.testdoubles.FakeIdGenerator
 import com.mytuin.gardenplanner.testdoubles.FakePlantKnowledgeWriteRepository
@@ -869,5 +875,137 @@ class SaveCustomPlantAndCultivarTest {
             assertNotEquals("cult_active", clonedCv.id)
             assertEquals(35.0, writeRepo.getCultivarOverride(clonedCv.id)?.spacingCm)
             assertEquals(true, writeRepo.getCultivarOverride(clonedCv.id)?.containerSuitable)
+        }
+
+    @Test
+    fun `persists cultivar iconKey and plant tolerances and fertility requirement`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(15_000L)
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    idGen,
+                    clock,
+                    txRunner,
+                )
+            val saveCultivar = SaveCustomCultivar(plantRepo, writeRepo, idGen, clock, txRunner)
+
+            val savedPlant =
+                savePlant(
+                    PlantDraft(
+                        canonicalName = "Sea Kale",
+                        genus = "Crambe",
+                        species = "maritima",
+                        shadeTolerance = ShadeTolerance.MODERATE,
+                        heatTolerance = HeatTolerance.SENSITIVE,
+                        droughtTolerance = DroughtTolerance.HIGH,
+                        salinityTolerance = SalinityTolerance.TOLERANT,
+                        waterloggingTolerance = WaterloggingTolerance.LOW,
+                        fertilityRequirement = FertilityRequirement.MODERATE,
+                    ),
+                ).getOrThrow()
+
+            assertEquals("Crambe", savedPlant.genus)
+            assertEquals("maritima", savedPlant.species)
+            assertEquals(ShadeTolerance.MODERATE, savedPlant.shadeTolerance)
+            assertEquals(HeatTolerance.SENSITIVE, savedPlant.heatTolerance)
+            assertEquals(DroughtTolerance.HIGH, savedPlant.droughtTolerance)
+            assertEquals(SalinityTolerance.TOLERANT, savedPlant.salinityTolerance)
+            assertEquals(WaterloggingTolerance.LOW, savedPlant.waterloggingTolerance)
+            assertEquals(FertilityRequirement.MODERATE, savedPlant.fertilityRequirement)
+
+            val createdCultivar =
+                saveCultivar(
+                    CultivarDraft(
+                        plantId = savedPlant.id,
+                        name = "Lilywhite",
+                        iconKey = "  KALE  ",
+                        daysToMaturityTypical = 90,
+                        matureWidthCm = 60.0,
+                        containerSuitable = false,
+                    ),
+                ).getOrThrow()
+
+            assertEquals("KALE", createdCultivar.iconKey)
+            assertEquals("KALE", plantRepo.getCultivar(createdCultivar.id)?.iconKey)
+            assertEquals(90, writeRepo.getCultivarOverride(createdCultivar.id)?.daysToMaturityTypical)
+            assertEquals(60.0, writeRepo.getCultivarOverride(createdCultivar.id)?.matureWidthCm)
+            assertEquals(false, writeRepo.getCultivarOverride(createdCultivar.id)?.containerSuitable)
+
+            val clearedCultivar =
+                saveCultivar(
+                    CultivarDraft(
+                        cultivarId = createdCultivar.id,
+                        plantId = savedPlant.id,
+                        name = "Lilywhite",
+                        iconKey = "   ",
+                    ),
+                ).getOrThrow()
+            assertEquals(null, clearedCultivar.iconKey)
+        }
+
+    @Test
+    fun `creating cultivar restores archived match and rejects active duplicate`() =
+        runTest {
+            val plantRepo = FakePlantRepository()
+            val writeRepo = FakePlantKnowledgeWriteRepository(plantRepo)
+            val idGen = FakeIdGenerator()
+            val clock = FakeClock(25_000L)
+            val savePlant =
+                SaveCustomPlant(
+                    plantRepo,
+                    writeRepo,
+                    FakeProblemRepository(),
+                    FakeSourceRepository(),
+                    idGen,
+                    clock,
+                    txRunner,
+                )
+            val saveCultivar = SaveCustomCultivar(plantRepo, writeRepo, idGen, clock, txRunner)
+            val deleteCultivar = DeleteCultivar(plantRepo, writeRepo, clock)
+
+            val plant = savePlant(PlantDraft(canonicalName = "Heritage Tomato")).getOrThrow()
+            val created =
+                saveCultivar(
+                    CultivarDraft(
+                        plantId = plant.id,
+                        name = "Brandywine",
+                        description = "Original",
+                        iconKey = "tomato",
+                    ),
+                ).getOrThrow()
+
+            // Active duplicate (case-insensitive) is rejected with ValidationError("cultivar_name")
+            val dupResult = saveCultivar(CultivarDraft(plantId = plant.id, name = "brandywine"))
+            assertTrue(dupResult.isFailure)
+            val dupError = dupResult.exceptionOrNull() as ValidationError
+            assertEquals("cultivar_name", dupError.field)
+
+            // Archive and recreate with same name: restores existing row preserving id and createdAt
+            assertTrue(deleteCultivar(created.id).isSuccess)
+            assertEquals(RecordStatus.ARCHIVED, plantRepo.getCultivar(created.id)?.status)
+
+            val restored =
+                saveCultivar(
+                    CultivarDraft(
+                        plantId = plant.id,
+                        name = "BRANDYWINE",
+                        description = "Restored pink heirloom",
+                        iconKey = "tomato_heirloom",
+                    ),
+                ).getOrThrow()
+
+            assertEquals(created.id, restored.id)
+            assertEquals(created.createdAt, restored.createdAt)
+            assertEquals(RecordStatus.ACTIVE, restored.status)
+            assertEquals("BRANDYWINE", restored.name)
+            assertEquals("Restored pink heirloom", restored.description)
+            assertEquals("tomato_heirloom", restored.iconKey)
         }
 }

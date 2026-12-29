@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.ui.theme.Spacing
@@ -58,26 +61,18 @@ fun GardenMapCanvas(
     onEditRejected: () -> Unit = {},
     onSaveTransform: (MapShape, Geometry) -> Unit = onSaveGeometry,
     onConsumePendingMoveMode: () -> Unit = {},
+    mapBasemap: MapBasemap = MapBasemap.DEFAULT,
 ) {
     val shapesHandle = rememberShapesCanvasHandle()
     val editorSession = rememberEditorSession(editState, uiState.shapes, uiState.origin, onCustomMapTap)
     val drawState = rememberMapDrawState()
-    var pendingArchiveShape by remember { mutableStateOf<MapShape?>(null) }
-    var lastSelectedShapeId by remember { mutableStateOf<String?>(null) }
+    var pendingArchiveShapeId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingArchiveShape =
+        remember(pendingArchiveShapeId, uiState.shapes) {
+            pendingArchiveShapeId?.let { id -> uiState.shapes.firstOrNull { it.id == id } }
+        }
     val selectedShape = editState.selectedShapeId?.let { id -> uiState.shapes.firstOrNull { it.id == id } }
-
-    LaunchedEffect(selectedShape?.id, editState.pendingEnterMoveSpaceId) {
-        val currentId = selectedShape?.id
-        if (currentId != lastSelectedShapeId) {
-            lastSelectedShapeId = currentId
-            drawState.resetForSelectionChange()
-        }
-        val pendingId = editState.pendingEnterMoveSpaceId
-        if (pendingId != null && currentId == pendingId) {
-            drawState.enterMove()
-            onConsumePendingMoveMode()
-        }
-    }
+    SelectionMoveEffect(selectedShape?.id, editState.pendingEnterMoveSpaceId, drawState, onConsumePendingMoveMode)
 
     GardenMapCanvasHost(
         shapesHandle = shapesHandle,
@@ -92,7 +87,7 @@ fun GardenMapCanvas(
         onSaveGeometry = onSaveGeometry,
         onSaveTransform = onSaveTransform,
         onUndoSelected = onUndoSelected,
-        onRequestArchive = { pendingArchiveShape = it },
+        onRequestArchive = { pendingArchiveShapeId = it.id },
         onCustomMapTap = onCustomMapTap,
         onMultiShapeHit = onMultiShapeHit,
         onAddPlantInSpace = onAddPlantInSpace,
@@ -103,20 +98,70 @@ fun GardenMapCanvas(
         activeAreaFilterId = activeAreaFilterId,
         onToggleAreaFilter = onToggleAreaFilter,
         onEditRejected = onEditRejected,
+        mapBasemap = mapBasemap,
         modifier = modifier,
     )
 
     pendingArchiveShape?.let { target ->
+        val (linkedPlantCount, linkedSpaceCount) = computeArchiveLinkedCounts(target, uiState)
         ArchiveMapShapeConfirmDialog(
             shape = target,
+            linkedPlantCount = linkedPlantCount,
+            linkedSpaceCount = linkedSpaceCount,
             onConfirm = {
-                pendingArchiveShape = null
+                pendingArchiveShapeId = null
                 onArchiveSelected(target)
             },
-            onDismiss = { pendingArchiveShape = null },
+            onDismiss = { pendingArchiveShapeId = null },
         )
     }
 }
+
+@Composable
+private fun SelectionMoveEffect(
+    selectedShapeId: String?,
+    pendingEnterMoveSpaceId: String?,
+    drawState: MapDrawState,
+    onConsumePendingMoveMode: () -> Unit,
+) {
+    var lastSelectedShapeId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedShapeId, pendingEnterMoveSpaceId) {
+        if (selectedShapeId != lastSelectedShapeId) {
+            lastSelectedShapeId = selectedShapeId
+            drawState.resetForSelectionChange()
+        }
+        if (pendingEnterMoveSpaceId != null && selectedShapeId == pendingEnterMoveSpaceId) {
+            drawState.enterMove()
+            onConsumePendingMoveMode()
+        }
+    }
+}
+
+private fun computeArchiveLinkedCounts(
+    target: MapShape,
+    uiState: GardenMapUiState.Ready,
+): Pair<Int, Int> =
+    when (target.kind) {
+        is MapShapeKind.GrowingSpace -> {
+            val plants = uiState.plantInstances.count { it.growingSpaceId == target.id }
+            plants to 0
+        }
+        is MapShapeKind.SpatialObject -> {
+            val plants = uiState.plantInstances.count { it.spatialObjectId == target.id }
+            plants to 0
+        }
+        is MapShapeKind.Area -> {
+            val spaceIds = uiState.growingSpaces.filter { it.areaId == target.id }.mapTo(mutableSetOf()) { it.id }
+            val objectIds = uiState.spatialObjects.filter { it.areaId == target.id }.mapTo(mutableSetOf()) { it.id }
+            val plants =
+                uiState.plantInstances.count {
+                    (it.growingSpaceId != null && it.growingSpaceId in spaceIds) ||
+                        (it.spatialObjectId != null && it.spatialObjectId in objectIds)
+                }
+            plants to spaceIds.size
+        }
+        is MapShapeKind.Plant -> 0 to 0
+    }
 
 @Suppress("LongParameterList")
 @Composable
@@ -144,6 +189,7 @@ private fun GardenMapCanvasHost(
     activeAreaFilterId: String?,
     onToggleAreaFilter: (areaId: String) -> Unit,
     onEditRejected: () -> Unit,
+    mapBasemap: MapBasemap,
     modifier: Modifier = Modifier,
 ) {
     val actions =
@@ -163,6 +209,7 @@ private fun GardenMapCanvasHost(
             onToggleAreaFilter = onToggleAreaFilter,
         )
 
+    val density = LocalDensity.current.density
     GardenShapesCanvas(
         handle = shapesHandle,
         shapes = uiState.shapes,
@@ -174,7 +221,7 @@ private fun GardenMapCanvasHost(
         selectedShapeId = if (toolMode is MapToolMode.Browse) editState.selectedShapeId else null,
         onShapeTap = if (toolMode is MapToolMode.Browse && drawState.mode != MapEditMode.DRAW) onSelectShape else null,
         onMapReady = { map, mapView, style ->
-            installEditorHandlers(map, mapView, style, editorSession, drawState, actions)
+            installEditorHandlers(map, mapView, style, editorSession, drawState, actions, density)
         },
         fallbackInteraction =
             buildFallbackInteraction(
@@ -187,6 +234,8 @@ private fun GardenMapCanvasHost(
                 onMultiShapeHit,
                 onEditRejected,
             ),
+        basemap = mapBasemap,
+        hasValidCoordinates = uiState.hasValidCoordinates,
     ) {
         GardenMapEditorOverlay(
             shapesHandle = shapesHandle,
@@ -196,6 +245,7 @@ private fun GardenMapCanvasHost(
             origin = uiState.origin,
             showControls = toolMode is MapToolMode.Browse,
             isSaving = editState.isSaving,
+            canUndo = editState.canUndoSelected,
             controlActions = controlActions,
         )
     }
@@ -236,6 +286,7 @@ private fun BoxScope.GardenMapEditorOverlay(
     origin: Wgs84,
     showControls: Boolean,
     isSaving: Boolean,
+    canUndo: Boolean,
     controlActions: EditorControlActions,
 ) {
     EditorSelectionEffect(
@@ -257,7 +308,9 @@ private fun BoxScope.GardenMapEditorOverlay(
         EditorControls(
             selectedShape = selectedShape,
             drawState = drawState,
+            origin = origin,
             isSaving = isSaving,
+            canUndo = canUndo,
             actions = controlActions,
         )
     }
@@ -286,6 +339,7 @@ private data class MapEditorActions(
     val onEditRejected: () -> Unit = {},
 )
 
+@Suppress("LongParameterList")
 private fun installEditorHandlers(
     map: MapLibreMap,
     mapView: MapView,
@@ -293,8 +347,11 @@ private fun installEditorHandlers(
     session: EditorSession,
     drawState: MapDrawState,
     actions: MapEditorActions,
+    density: Float,
 ) {
     MapEditorLayers.install(style)
+    session.registeredClickListener?.let { prev -> map.removeOnMapClickListener(prev) }
+    session.registeredLongClickListener?.let { prev -> map.removeOnMapLongClickListener(prev) }
     val bundle =
         GardenMapEditorBridge.EditorStateBundle(
             stateSupplier = { session.stateRef.value },
@@ -303,17 +360,19 @@ private fun installEditorHandlers(
             originSupplier = { session.originRef.value },
             customTapHandlerSupplier = { session.customTapHandlerRef.value },
         )
-    GardenMapEditorBridge.installTapHandler(
-        map = map,
-        bundle = bundle,
-        tapHandlers =
-            GardenMapEditorBridge.TapHandlers(
-                onSelect = actions.onSelectShape,
-                onClearSelection = actions.onClearSelection,
-                onAddDrawVertex = drawState::addVertex,
-                onMultiShapeHit = actions.onMultiShapeHit,
-            ),
-    )
+    session.registeredClickListener =
+        GardenMapEditorBridge.installTapHandler(
+            map = map,
+            bundle = bundle,
+            tapHandlers =
+                GardenMapEditorBridge.TapHandlers(
+                    onSelect = actions.onSelectShape,
+                    onClearSelection = actions.onClearSelection,
+                    onAddDrawVertex = drawState::addVertex,
+                    onMultiShapeHit = actions.onMultiShapeHit,
+                ),
+            density = density,
+        )
     GardenMapEditorBridge.installTouchHandler(
         mapView = mapView,
         map = map,
@@ -322,13 +381,16 @@ private fun installEditorHandlers(
         onSave = actions.onSaveGeometry,
         onEditRejected = actions.onEditRejected,
         onSaveTransform = actions.onSaveTransform,
+        density = density,
     )
-    GardenMapEditorBridge.installLongPressHandler(
-        map = map,
-        bundle = bundle,
-        onGeometryReplace = actions.onSaveGeometry,
-        onEditRejected = actions.onEditRejected,
-    )
+    session.registeredLongClickListener =
+        GardenMapEditorBridge.installLongPressHandler(
+            map = map,
+            bundle = bundle,
+            onGeometryReplace = actions.onSaveGeometry,
+            onEditRejected = actions.onEditRejected,
+            density = density,
+        )
 }
 
 private class EditorSession(
@@ -338,6 +400,8 @@ private class EditorSession(
     var shapesRef: MutableState<List<MapShape>> = mutableStateOf(emptyList())
     var originRef: MutableState<Wgs84> = mutableStateOf(Wgs84(0.0, 0.0))
     var customTapHandlerRef: MutableState<((Coordinate) -> Boolean)?> = mutableStateOf(null)
+    var registeredClickListener: MapLibreMap.OnMapClickListener? = null
+    var registeredLongClickListener: MapLibreMap.OnMapLongClickListener? = null
 }
 
 @Composable
@@ -348,7 +412,7 @@ private fun rememberEditorSession(
     onCustomMapTap: ((Coordinate) -> Boolean)?,
 ): EditorSession {
     val session = remember { EditorSession(MapEditorController()) }
-    LaunchedEffect(editState, shapes, origin, onCustomMapTap) {
+    SideEffect {
         session.stateRef.value = editState
         session.shapesRef.value = shapes
         session.originRef.value = origin
@@ -446,10 +510,28 @@ private fun EditorDrawPreviewEffect(
 private fun BoxScope.EditorControls(
     selectedShape: MapShape?,
     drawState: MapDrawState,
+    origin: Wgs84,
     isSaving: Boolean,
+    canUndo: Boolean,
     actions: EditorControlActions,
 ) {
     if (selectedShape == null) return
+    val gpsCornerRequester =
+        rememberCurrentLocationRequester { result ->
+            drawState.addGpsVertex(Wgs84(result.latitude, result.longitude), origin)
+        }
+    val drawMetrics =
+        if (drawState.mode == MapEditMode.DRAW) {
+            MapDrawMetrics(
+                vertexCount = drawState.vertices.size,
+                areaSquareMetres = drawState.areaSquareMetres(),
+                lastEdgeLengthMetres = drawState.lastEdgeLengthMetres(),
+                centerWgs84Label = drawState.centerWgs84(origin)?.let(MapBedLayoutHelper::formatWgs84Point),
+                isInvalidClosedShape = drawState.hasInvalidClosedCandidate(),
+            )
+        } else {
+            null
+        }
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
         contentAlignment = Alignment.TopCenter,
@@ -470,11 +552,22 @@ private fun BoxScope.EditorControls(
                 MapEditorControlPanel(
                     mode = drawState.mode,
                     isSaving = isSaving,
-                    canCloseRing = drawState.vertices.size >= MIN_POLYGON_VERTEX_COUNT,
-                    showUndo = selectedShape.kind !is MapShapeKind.Area,
+                    canCloseRing = drawState.isValidCandidatePolygon(),
+                    showUndo = true,
+                    canUndo = canUndo,
                     showGeometryEditToggle = isGrowingSpace,
                     editGeometryEnabled = drawState.editGeometryEnabled,
-                    callbacks = buildEditorCallbacks(selectedShape, isGrowingSpace, drawState, actions),
+                    drawMetrics = drawMetrics,
+                    orthoSnapEnabled = drawState.orthoSnapEnabled,
+                    isDroppingGpsCorner = gpsCornerRequester.isLoading,
+                    callbacks =
+                        buildEditorCallbacks(
+                            selectedShape = selectedShape,
+                            isGrowingSpace = isGrowingSpace,
+                            drawState = drawState,
+                            actions = actions,
+                            onDropGpsCorner = gpsCornerRequester.requestLocation,
+                        ),
                 )
             }
             if (drawState.mode == MapEditMode.SELECT) {
@@ -484,6 +577,8 @@ private fun BoxScope.EditorControls(
                     onViewGrowingSpaceDetail = actions.onViewGrowingSpaceDetail,
                     onViewPlantInstanceDetail = actions.onViewPlantInstanceDetail,
                     onDeletePlant = actions.onArchiveSelected,
+                    onUndoPlant = actions.onUndoSelected,
+                    canUndoPlant = canUndo && !isSaving,
                     onViewSpatialObjectDetail = actions.onViewSpatialObjectDetail,
                     onViewAreaDetail = actions.onViewAreaDetail,
                     isAreaFiltered = selectedShape.kind is MapShapeKind.Area && actions.activeAreaFilterId == selectedShape.id,
@@ -500,6 +595,7 @@ private fun buildEditorCallbacks(
     isGrowingSpace: Boolean,
     drawState: MapDrawState,
     actions: EditorControlActions,
+    onDropGpsCorner: () -> Unit,
 ): MapEditorCallbacks =
     MapEditorCallbacks(
         onModeChange = { mode ->
@@ -528,4 +624,7 @@ private fun buildEditorCallbacks(
             }
         },
         onDone = { drawState.exitToSelect(lockGeometry = true) },
+        onToggleOrthoSnap = drawState::updateOrthoSnapEnabled,
+        onDropGpsCorner = onDropGpsCorner,
+        onUndoVertex = drawState::undoLastVertex,
     )

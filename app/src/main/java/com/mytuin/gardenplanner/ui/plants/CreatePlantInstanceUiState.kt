@@ -39,4 +39,5 @@ data class CreatePlantInstanceUiState(
     val date: LocalDate = LocalDate.EPOCH,
     val selectedStock: PlantingStockType = PlantingStockType.SEEDLING,
     val notes: String = "",
+    val iconKey: String? = null,
 )

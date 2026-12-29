@@ -22,6 +22,12 @@ interface InboxItemRepository {
         includeClosed: Boolean = false,
     ): Flow<List<InboxItem>>
 
+    fun observeTopPriorityPendingInGarden(
+        gardenId: String,
+        nowMillis: Long,
+        limit: Int,
+    ): Flow<List<InboxItem>>
+
     fun observeInboxItem(id: String): Flow<InboxItem?>
 
     suspend fun getInboxItem(id: String): InboxItem?

@@ -4,6 +4,7 @@ import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.ActivityDetail
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
@@ -54,6 +55,7 @@ data class PlantInstanceDetailUiState(
     val cultivar: Cultivar? = null,
     val availableCultivars: List<Cultivar> = emptyList(),
     val space: GrowingSpace? = null,
+    val spatialObject: SpatialObject? = null,
     val availableSpaces: List<GrowingSpace> = emptyList(),
     val historyItems: List<PlantInstanceHistoryItem> = emptyList(),
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
@@ -64,5 +66,6 @@ data class PlantInstanceDetailUiState(
     val actionError: String? = null,
     val actionErrorRes: Int? = null,
     val isArchived: Boolean = false,
+    val archivedInstance: PlantInstance? = null,
     val loadError: Boolean = false,
 )

@@ -27,6 +27,19 @@ class ExperimentRepositoryImpl
                 .observeForGarden(gardenId)
                 .map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeRecentExperimentsWithStatusesInGarden(
+            gardenId: String,
+            statuses: Set<ExperimentStatus>,
+            limit: Int,
+        ): Flow<List<Experiment>> =
+            if (statuses.isEmpty() || limit <= 0) {
+                kotlinx.coroutines.flow.flowOf(emptyList())
+            } else {
+                experimentDao
+                    .observeRecentWithStatusesForGarden(gardenId, statuses.toList(), limit)
+                    .map { rows -> rows.map { it.toDomain() } }
+            }
+
         override fun observeExperiment(id: String): Flow<Experiment?> = experimentDao.observeById(id).map { it?.toDomain() }
 
         override suspend fun getExperiment(id: String): Experiment? = experimentDao.getById(id)?.toDomain()

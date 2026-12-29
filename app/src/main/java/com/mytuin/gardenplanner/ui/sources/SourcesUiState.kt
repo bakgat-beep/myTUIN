@@ -10,6 +10,8 @@ data class SourceDetailUi(
     val source: Source,
     val usages: SourceUsageSummary,
     val isLoadingUsages: Boolean = false,
+    val usagesError: Boolean = false,
+    @StringRes val statusErrorRes: Int? = null,
 )
 
 data class SourcesUiState(

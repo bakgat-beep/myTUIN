@@ -104,6 +104,9 @@ private val PLANNING_PRIORITY_LABELS: Map<PlanningPriority, Int> =
 
 private val PLAN_RECURRENCE_LABELS: Map<PlanRecurrence, Int> =
     mapOf(
+        PlanRecurrence.DAILY to R.string.plan_recurrence_daily,
+        PlanRecurrence.EVERY_N_DAYS to R.string.plan_recurrence_every_n_days,
+        PlanRecurrence.SPECIFIC_WEEKDAYS to R.string.plan_recurrence_weekdays,
         PlanRecurrence.WEEKLY to R.string.plan_recurrence_weekly,
         PlanRecurrence.FORTNIGHTLY to R.string.plan_recurrence_fortnightly,
         PlanRecurrence.MONTHLY to R.string.plan_recurrence_monthly,

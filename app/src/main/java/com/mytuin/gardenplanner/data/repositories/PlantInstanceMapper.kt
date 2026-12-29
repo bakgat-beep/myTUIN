@@ -46,6 +46,7 @@ fun PlantInstanceEntity.toDomain(): PlantInstance =
         notes = notes,
         createdAt = created_at,
         updatedAt = updated_at,
+        iconKey = icon_key,
     )
 
 fun PlantInstance.toEntity(): PlantInstanceEntity =
@@ -74,6 +75,7 @@ fun PlantInstance.toEntity(): PlantInstanceEntity =
         geometry_type = geometry?.geometryType,
         geometry_data = geometry?.let { GeometryGeoJson.encode(it) },
         notes = notes,
+        icon_key = iconKey,
     )
 
 internal fun KnownDate?.encodeTime(): Int? = this?.time?.toSecondOfDay()?.let { it * MILLIS_PER_SECOND }

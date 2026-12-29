@@ -31,10 +31,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,10 +79,19 @@ fun SourcesScreen(
         onOpenExperiments = onOpenExperiments,
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize().testTag("sources_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection).testTag("sources_screen"),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 title = { Text(stringResource(R.string.sources_screen_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("sources_back_button")) {
@@ -361,7 +373,7 @@ private fun SourceLibraryCard(
                     source.geographicScope?.let { add(stringResource(geographicScopeLabelRes(it))) }
                 }
             Text(
-                text = metaParts.joinToString(" · "),
+                text = metaParts.joinToString(stringResource(R.string.common_dot_separator)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

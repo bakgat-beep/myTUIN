@@ -28,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -35,11 +36,16 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -66,10 +72,7 @@ import com.mytuin.gardenplanner.ui.components.labels.resolveFindingSupportLabel
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,9 +90,10 @@ fun DecisionHistoryScreen(
     viewModel: DecisionHistoryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var selectedGardenFindingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val readyState = uiState as? DecisionHistoryUiState.Ready
 
-    (uiState as? DecisionHistoryUiState.Ready)?.inspectedSnapshot?.let { snapshot ->
-        val readyState = uiState as DecisionHistoryUiState.Ready
+    readyState?.inspectedSnapshot?.let { snapshot ->
         RecommendationSnapshotDialog(
             snapshot = snapshot,
             zoneId = readyState.zoneId,
@@ -110,10 +114,44 @@ fun DecisionHistoryScreen(
         )
     }
 
+    val selectedGardenFinding =
+        selectedGardenFindingId?.let { id ->
+            readyState?.findings?.firstOrNull { it.id == id && it.subjectType == PersonalFindingSubjectType.GARDEN }
+        }
+    if (selectedGardenFinding != null && readyState != null) {
+        GardenFindingDetailSheet(
+            finding = selectedGardenFinding,
+            zoneId = readyState.zoneId,
+            onDismiss = { selectedGardenFindingId = null },
+            onSupportClick = { support ->
+                selectedGardenFindingId = null
+                routeSupportClick(
+                    support = support,
+                    onPlantInstanceClick = onPlantInstanceClick,
+                    onSpaceClick = onSpaceClick,
+                    onPlanClick = onPlanClick,
+                    onProblemClick = onProblemClick,
+                    onPlantClick = onPlantClick,
+                    onOpenExperiments = onOpenExperiments,
+                    onSourceClick = onSourceClick,
+                )
+            },
+        )
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize().testTag("decision_history_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection).testTag("decision_history_screen"),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 title = { Text(stringResource(R.string.decision_history_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("decision_history_back_button")) {
@@ -133,6 +171,7 @@ fun DecisionHistoryScreen(
             onProblemClick = onProblemClick,
             onOpenExperiments = onOpenExperiments,
             onSourceClick = onSourceClick,
+            onOpenGardenFinding = { selectedGardenFindingId = it.id },
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -150,6 +189,7 @@ private fun DecisionHistoryBody(
     onProblemClick: (String) -> Unit,
     onOpenExperiments: () -> Unit,
     onSourceClick: (String) -> Unit,
+    onOpenGardenFinding: (PersonalFinding) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (uiState) {
@@ -165,7 +205,11 @@ private fun DecisionHistoryBody(
                 modifier = modifier.fillMaxSize(),
             )
         DecisionHistoryUiState.Error ->
-            ErrorState(message = stringResource(R.string.decision_history_error), modifier = modifier)
+            ErrorState(
+                message = stringResource(R.string.decision_history_error),
+                onRetry = viewModel::retryLoad,
+                modifier = modifier,
+            )
         is DecisionHistoryUiState.Ready ->
             DecisionHistoryReadyContent(
                 state = uiState,
@@ -189,7 +233,7 @@ private fun DecisionHistoryBody(
                     when (finding.subjectType) {
                         PersonalFindingSubjectType.PLANT -> onPlantClick(finding.subjectId)
                         PersonalFindingSubjectType.GROWING_SPACE -> onSpaceClick(finding.subjectId)
-                        PersonalFindingSubjectType.GARDEN -> onOpenExperiments()
+                        PersonalFindingSubjectType.GARDEN -> onOpenGardenFinding(finding)
                     }
                 },
                 modifier = modifier,
@@ -211,11 +255,88 @@ private fun routeSupportClick(
     when {
         support.problemId != null -> onProblemClick(support.problemId)
         support.planId != null -> onPlanClick(support.planId)
+        support.sourceType == RecommendationEvidenceSourceType.EXPERIMENT -> onOpenExperiments()
+        support.sourceType == RecommendationEvidenceSourceType.SOURCE -> onSourceClick(support.sourceId)
         support.plantInstanceId != null -> onPlantInstanceClick(support.plantInstanceId)
         support.growingSpaceId != null -> onSpaceClick(support.growingSpaceId)
-        support.sourceType == RecommendationEvidenceSourceType.EXPERIMENT -> onOpenExperiments()
         support.sourceType == RecommendationEvidenceSourceType.PLANT -> onPlantClick(support.sourceId)
-        support.sourceType == RecommendationEvidenceSourceType.SOURCE -> onSourceClick(support.sourceId)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun GardenFindingDetailSheet(
+    finding: PersonalFinding,
+    zoneId: ZoneId,
+    onDismiss: () -> Unit,
+    onSupportClick: (PersonalFindingSupport) -> Unit,
+) {
+    val dateText =
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(finding.createdAt, zoneId)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("garden_finding_detail_sheet"),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
+            verticalArrangement = Arrangement.spacedBy(Spacing.s),
+        ) {
+            Text(
+                text = stringResource(R.string.decision_history_finding_sheet_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                StatusPill(text = stringResource(personalFindingCategoryLabelRes(finding.category)))
+                StatusPill(
+                    text = stringResource(confidenceLabelRes(finding.confidence)),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(text = finding.subjectLabel, style = MaterialTheme.typography.titleLarge)
+            Text(text = resolveFindingStatement(finding), style = MaterialTheme.typography.bodyMedium)
+            resolveFindingDetail(finding)?.takeIf { it.isNotBlank() }?.let { detail ->
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text =
+                    stringResource(
+                        R.string.common_dot_pair_format,
+                        stringResource(R.string.decision_history_supporting_records_label),
+                        dateText,
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (finding.supportingRecords.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                ) {
+                    finding.supportingRecords.forEach { support ->
+                        AssistChip(
+                            onClick = { onSupportClick(support) },
+                            label = { Text(resolveFindingSupportLabel(support)) },
+                            modifier = Modifier.testTag("garden_finding_sheet_support_${support.sourceId}"),
+                        )
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss, modifier = Modifier.testTag("garden_finding_sheet_dismiss")) {
+                    Text(stringResource(R.string.action_dismiss))
+                }
+            }
+        }
     }
 }
 
@@ -322,13 +443,8 @@ private fun PersonalFindingCard(
     onSupportClick: (PersonalFindingSupport) -> Unit,
 ) {
     val dateText =
-        remember(finding.createdAt, zoneId) {
-            Instant
-                .ofEpochMilli(finding.createdAt)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        }
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(finding.createdAt, zoneId)
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onSubjectClick).testTag("finding_card_${finding.id}"),
         colors = PaperCardDefaults.sheetColors(),
@@ -357,7 +473,12 @@ private fun PersonalFindingCard(
                 )
             }
             Text(
-                text = "${stringResource(R.string.decision_history_supporting_records_label)} · $dateText",
+                text =
+                    stringResource(
+                        R.string.common_dot_pair_format,
+                        stringResource(R.string.decision_history_supporting_records_label),
+                        dateText,
+                    ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -435,13 +556,8 @@ private fun DecisionHistoryCard(
 ) {
     val dec = entry.decision
     val dateText =
-        remember(dec.decidedAt, zoneId) {
-            Instant
-                .ofEpochMilli(dec.decidedAt)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        }
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(dec.decidedAt, zoneId)
     Card(
         modifier = Modifier.fillMaxWidth().testTag("decision_card_${dec.id}"),
         colors = PaperCardDefaults.sheetColors(),
@@ -455,9 +571,9 @@ private fun DecisionHistoryCard(
             )
             Text(
                 text =
-                    listOfNotNull(entry.subjectLabel, entry.spaceName).joinToString(" · ").ifBlank {
-                        stringResource(userDecisionTypeLabelRes(dec.decisionType))
-                    },
+                    listOfNotNull(entry.subjectLabel, entry.spaceName)
+                        .joinToString(stringResource(R.string.common_dot_separator))
+                        .ifBlank { stringResource(userDecisionTypeLabelRes(dec.decisionType)) },
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -583,13 +699,8 @@ private fun AssessmentHistoryCard(
 ) {
     val rec = entry.recommendation
     val dateText =
-        remember(rec.createdAt, zoneId) {
-            Instant
-                .ofEpochMilli(rec.createdAt)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        }
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(rec.createdAt, zoneId)
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("assessment_card_${rec.id}"),
         colors = PaperCardDefaults.sheetColors(),
@@ -623,7 +734,7 @@ private fun AssessmentHistoryCard(
                     listOfNotNull(
                         entry.subjectLabel ?: stringResource(recommendationSubjectTypeLabelRes(rec.subjectType)),
                         entry.spaceName,
-                    ).joinToString(" · "),
+                    ).joinToString(stringResource(R.string.common_dot_separator)),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.ui.components.drawPlantMapPin
@@ -67,6 +69,7 @@ private const val MAX_ZOOM_FACTOR = 8f
 private const val MAJOR_GRID_STEP_METRES = 5
 private const val MINOR_GRID_STEP_METRES = 1
 private const val MAX_GRID_LINES_PER_AXIS = 120
+private const val MAX_GRID_COORD_METRES = 1_000_000.0
 private const val MIN_GRID_PIXEL_SPACING = 18f
 private val ADAPTIVE_GRID_STEPS = intArrayOf(1, 5, 10, 25, 50)
 private const val GRID_MINOR_STROKE_PX = 1f
@@ -84,6 +87,14 @@ private const val DASH_ON_PX = 12f
 private const val DASH_OFF_PX = 8f
 private const val SCALE_BADGE_ALPHA = 0.88f
 private const val GRID_MINOR_ALPHA = 0.55f
+private const val GRID_SATELLITE_MINOR_ALPHA = 0.22f
+private const val GRID_SATELLITE_MAJOR_ALPHA = 0.38f
+private const val GRID_STREET_MINOR_ALPHA = 0.12f
+private const val GRID_STREET_MAJOR_ALPHA = 0.22f
+private val SCALE_PILL_WITH_ATTRIBUTION_BOTTOM_PADDING = 36.dp
+
+private val STREET_GRID_INK = Color(0xFF2B2A26)
+private const val DARK_LUMINANCE_THRESHOLD = 0.5f
 
 @Immutable
 private data class FallbackCanvasPalette(
@@ -93,6 +104,7 @@ private data class FallbackCanvasPalette(
     val selection: Color,
     val drawPreview: Color,
     val pointRing: Color,
+    val isDark: Boolean,
 )
 
 /**
@@ -188,17 +200,13 @@ fun ComposeFallbackMapCanvas(
     gardenId: String? = null,
     cameraSessionKey: String? = null,
     interaction: FallbackMapInteraction? = null,
+    origin: Wgs84 = Wgs84(MetresToWgs84.FALLBACK_ORIGIN_LAT, MetresToWgs84.FALLBACK_ORIGIN_LON),
+    basemap: MapBasemap = MapBasemap.NONE,
+    hasValidCoordinates: Boolean = false,
 ) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val cameraState =
-        rememberFallbackCameraState(
-            cameraSessionKey = cameraSessionKey,
-            gardenId = gardenId,
-            shapesEmpty = shapes.isEmpty(),
-            recenterTrigger = recenterTrigger,
-            viewport = viewport,
-        )
-
+        rememberFallbackCameraState(cameraSessionKey, gardenId, shapes.isEmpty(), recenterTrigger, viewport)
     val projection =
         remember(canvasSize, viewport, cameraState.zoomFactor, cameraState.panOffset) {
             ComposeMapProjection.compute(canvasSize, viewport, cameraState.zoomFactor, cameraState.panOffset)
@@ -212,7 +220,9 @@ fun ComposeFallbackMapCanvas(
     val latestInteraction by rememberUpdatedState(interaction)
     val latestOnShapeTap by rememberUpdatedState(onShapeTap)
     val drawMetrics = rememberDrawMetrics(density.density)
-    val palette = fallbackCanvasPalette()
+    val effectiveBasemap = MapBasemapConfig.effectiveBasemap(basemap, hasValidCoordinates)
+    val palette = fallbackCanvasPalette(effectiveBasemap)
+    val basemapState = rememberFallbackBasemapState(effectiveBasemap, origin, projection)
     val styledShapes = remember(shapes) { prepareStyledShapes(shapes) }
 
     FallbackMapBox(
@@ -245,6 +255,8 @@ fun ComposeFallbackMapCanvas(
             interaction = interaction,
             drawMetrics = drawMetrics,
             palette = palette,
+            basemapState = basemapState,
+            hasAttribution = MapBasemapConfig.attributionFor(effectiveBasemap) != null,
             onShapeTap = onShapeTap,
         )
     }
@@ -288,15 +300,30 @@ private fun FallbackMapBox(
 }
 
 @Composable
-private fun fallbackCanvasPalette(): FallbackCanvasPalette =
-    FallbackCanvasPalette(
+private fun fallbackCanvasPalette(effectiveBasemap: MapBasemap): FallbackCanvasPalette {
+    val (gridMinor, gridMajor) =
+        when (effectiveBasemap) {
+            MapBasemap.SATELLITE ->
+                Color.White.copy(alpha = GRID_SATELLITE_MINOR_ALPHA) to
+                    Color.White.copy(alpha = GRID_SATELLITE_MAJOR_ALPHA)
+            MapBasemap.STREET ->
+                // Keep street-map grid lines dark even in app dark mode since OSM tiles are bright.
+                STREET_GRID_INK.copy(alpha = GRID_STREET_MINOR_ALPHA) to
+                    STREET_GRID_INK.copy(alpha = GRID_STREET_MAJOR_ALPHA)
+            MapBasemap.NONE ->
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = GRID_MINOR_ALPHA) to
+                    MaterialTheme.colorScheme.outlineVariant
+        }
+    return FallbackCanvasPalette(
         background = MaterialTheme.colorScheme.surface,
-        gridMinor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = GRID_MINOR_ALPHA),
-        gridMajor = MaterialTheme.colorScheme.outlineVariant,
+        gridMinor = gridMinor,
+        gridMajor = gridMajor,
         selection = MaterialTheme.colorScheme.primary,
         drawPreview = MaterialTheme.colorScheme.onPrimaryContainer,
         pointRing = MaterialTheme.colorScheme.surfaceContainerLowest,
+        isDark = MaterialTheme.colorScheme.surface.luminance() < DARK_LUMINANCE_THRESHOLD,
     )
+}
 
 private class FallbackCameraState(
     private val cameraSessionKey: String?,
@@ -403,6 +430,8 @@ private fun androidx.compose.foundation.layout.BoxScope.FallbackMapContent(
     interaction: FallbackMapInteraction?,
     drawMetrics: FallbackDrawMetrics,
     palette: FallbackCanvasPalette,
+    basemapState: FallbackBasemapRenderState,
+    hasAttribution: Boolean,
     onShapeTap: ((String) -> Unit)?,
 ) {
     FallbackVectorCanvas(
@@ -412,6 +441,7 @@ private fun androidx.compose.foundation.layout.BoxScope.FallbackMapContent(
         interaction = interaction,
         drawMetrics = drawMetrics,
         palette = palette,
+        basemapState = basemapState,
     )
     FallbackShapeLabels(
         projectionProvider = projectionProvider,
@@ -420,11 +450,32 @@ private fun androidx.compose.foundation.layout.BoxScope.FallbackMapContent(
         interaction = interaction,
         onShapeTap = onShapeTap,
     )
+    if (basemapState.hasLoadFailure) {
+        Surface(
+            modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = Spacing.l)
+                    .testTag("garden_map_tiles_unavailable_hint"),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = SCALE_BADGE_ALPHA),
+        ) {
+            Text(
+                text = stringResource(R.string.map_tiles_unavailable_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.s, vertical = Spacing.xs),
+            )
+        }
+    }
     MetricScalePill(
         modifier =
             Modifier
                 .align(Alignment.BottomEnd)
-                .padding(Spacing.l),
+                .padding(
+                    end = Spacing.l,
+                    bottom = if (hasAttribution) SCALE_PILL_WITH_ATTRIBUTION_BOTTOM_PADDING else Spacing.l,
+                ),
     )
 }
 
@@ -511,6 +562,7 @@ private fun FallbackVectorCanvas(
     interaction: FallbackMapInteraction?,
     drawMetrics: FallbackDrawMetrics,
     palette: FallbackCanvasPalette,
+    basemapState: FallbackBasemapRenderState,
 ) {
     val controller = interaction?.controller
     val drawMode = interaction?.drawMode ?: MapEditMode.SELECT
@@ -526,6 +578,7 @@ private fun FallbackVectorCanvas(
             } else {
                 null
             }
+        drawFallbackBasemapTiles(basemapState, projection)
         drawMetricGrid(projection, palette)
         styledShapes.forEach { styled ->
             drawStyledShape(styled, projection, drawMetrics, palette, reusablePath)
@@ -655,29 +708,47 @@ private fun MetricScalePill(modifier: Modifier = Modifier) {
     }
 }
 
+private fun isValidGridInput(
+    projection: ComposeMapProjection,
+    bounds: BoundingBox,
+): Boolean =
+    projection.pixelsPerMetre.isFinite() &&
+        bounds.minX.isFinite() &&
+        bounds.maxX.isFinite() &&
+        bounds.minY.isFinite() &&
+        bounds.maxY.isFinite()
+
 private fun DrawScope.drawMetricGrid(
     projection: ComposeMapProjection,
     palette: FallbackCanvasPalette,
 ) {
     val bounds = projection.visibleBoundsMetres()
-    val spanX = (bounds.maxX - bounds.minX).coerceAtLeast(1.0)
-    val spanY = (bounds.maxY - bounds.minY).coerceAtLeast(1.0)
+    if (!isValidGridInput(projection, bounds)) {
+        return
+    }
+    val clampedMinX = bounds.minX.coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)
+    val clampedMaxX = bounds.maxX.coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)
+    val clampedMinY = bounds.minY.coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)
+    val clampedMaxY = bounds.maxY.coerceIn(-MAX_GRID_COORD_METRES, MAX_GRID_COORD_METRES)
+    val spanX = (clampedMaxX - clampedMinX).coerceAtLeast(1.0)
+    val spanY = (clampedMaxY - clampedMinY).coerceAtLeast(1.0)
     val maxSpan = maxOf(spanX, spanY)
     val minStepByDensity =
         ADAPTIVE_GRID_STEPS.firstOrNull { step ->
             step * projection.pixelsPerMetre >= MIN_GRID_PIXEL_SPACING
         } ?: ADAPTIVE_GRID_STEPS.last()
-    val minSafeStep = ceil(maxSpan / MAX_GRID_LINES_PER_AXIS).toInt().coerceAtLeast(MINOR_GRID_STEP_METRES)
-    val minorStep = maxOf(minStepByDensity, minSafeStep)
-    val majorStep = minorStep * MAJOR_GRID_STEP_METRES
+    val minSafeStep = ceil(maxSpan / MAX_GRID_LINES_PER_AXIS).toLong().coerceAtLeast(MINOR_GRID_STEP_METRES.toLong())
+    val minorStep = maxOf(minStepByDensity.toLong(), minSafeStep)
+    val majorStep = minorStep * MAJOR_GRID_STEP_METRES.toLong()
 
-    val startX = (floor(bounds.minX / minorStep).toInt()) * minorStep
-    val endX = (ceil(bounds.maxX / minorStep).toInt()) * minorStep
-    val startY = (floor(bounds.minY / minorStep).toInt()) * minorStep
-    val endY = (ceil(bounds.maxY / minorStep).toInt()) * minorStep
+    val startX = floor(clampedMinX / minorStep).toLong() * minorStep
+    val endX = ceil(clampedMaxX / minorStep).toLong() * minorStep
+    val startY = floor(clampedMinY / minorStep).toLong() * minorStep
+    val endY = ceil(clampedMaxY / minorStep).toLong() * minorStep
 
-    for (x in startX..endX step minorStep) {
-        val isMajor = x % majorStep == 0
+    var x = startX
+    while (x <= endX) {
+        val isMajor = x % majorStep == 0L
         val screenX = projection.toScreen(Coordinate(x.toDouble(), 0.0)).x
         drawLine(
             color = if (isMajor) palette.gridMajor else palette.gridMinor,
@@ -685,9 +756,11 @@ private fun DrawScope.drawMetricGrid(
             end = Offset(screenX, size.height),
             strokeWidth = if (isMajor) GRID_MAJOR_STROKE_PX else GRID_MINOR_STROKE_PX,
         )
+        x += minorStep
     }
-    for (y in startY..endY step minorStep) {
-        val isMajor = y % majorStep == 0
+    var y = startY
+    while (y <= endY) {
+        val isMajor = y % majorStep == 0L
         val screenY = projection.toScreen(Coordinate(0.0, y.toDouble())).y
         drawLine(
             color = if (isMajor) palette.gridMajor else palette.gridMinor,
@@ -695,6 +768,7 @@ private fun DrawScope.drawMetricGrid(
             end = Offset(size.width, screenY),
             strokeWidth = if (isMajor) GRID_MAJOR_STROKE_PX else GRID_MINOR_STROKE_PX,
         )
+        y += minorStep
     }
 }
 
@@ -777,6 +851,8 @@ private fun DrawScope.drawPointShape(
             radius = metrics.plantPointRadiusPx,
             kind = kind.iconKind(),
             isPlanned = kind.isPlanned,
+            isHistorical = kind.isHistorical,
+            darkTheme = palette.isDark,
         )
         return
     }

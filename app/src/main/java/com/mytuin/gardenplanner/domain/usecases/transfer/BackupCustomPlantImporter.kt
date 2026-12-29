@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.usecases.transfer
 
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
@@ -190,12 +191,17 @@ internal class BackupCustomPlantImporter(
         context: BackupImportContext,
         warnings: MutableList<String>,
     ) {
-        val existingCultivarsById = plantRepository.getAllCultivars().associateBy { it.id }
+        val existingCultivarsById = plantRepository.getAllCultivars().associateBy { it.id }.toMutableMap()
+        val usedNamesByPlant = mutableMapOf<String, MutableMap<String, Cultivar>>()
+        existingCultivarsById.values.forEach { cv ->
+            usedNamesByPlant.getOrPut(cv.plantId) { mutableMapOf() }[cv.name.trim().lowercase()] = cv
+        }
         val skippedCultivarIds = HashSet<String>()
         bundle.customCultivars.forEach { cultivar ->
             writeSingleCultivar(
                 cultivar = cultivar,
-                existing = existingCultivarsById[cultivar.id],
+                existingCultivarsById = existingCultivarsById,
+                usedNamesByPlant = usedNamesByPlant,
                 policy = policy,
                 writtenPlantTargetByOriginalId = writtenPlantTargetByOriginalId,
                 blockedPlantIds = blockedPlantIds,
@@ -217,8 +223,9 @@ internal class BackupCustomPlantImporter(
 
     @Suppress("LongParameterList")
     private suspend fun writeSingleCultivar(
-        cultivar: com.mytuin.gardenplanner.domain.model.plant.Cultivar,
-        existing: com.mytuin.gardenplanner.domain.model.plant.Cultivar?,
+        cultivar: Cultivar,
+        existingCultivarsById: MutableMap<String, Cultivar>,
+        usedNamesByPlant: MutableMap<String, MutableMap<String, Cultivar>>,
         policy: ConflictPolicy,
         writtenPlantTargetByOriginalId: Map<String, String>,
         blockedPlantIds: Set<String>,
@@ -231,26 +238,84 @@ internal class BackupCustomPlantImporter(
             targetPlantId in context.knownPlantIds &&
                 (cultivar.plantId in writtenPlantTargetByOriginalId || cultivar.plantId !in blockedPlantIds)
         if (!plantAllowed) return
+        val existing = existingCultivarsById[cultivar.id]
+        val plantNames = usedNamesByPlant.getOrPut(targetPlantId) { mutableMapOf() }
+        val trimmedName = cultivar.name.trim()
+        val nameMatch = plantNames[trimmedName.lowercase()]
         val safeOrigin = cultivar.dataOrigin.takeIf { it != DataOrigin.BUILT_IN } ?: DataOrigin.USER_IMPORTED
         when {
             existing?.dataOrigin == DataOrigin.BUILT_IN -> {
                 skippedCultivarIds += cultivar.id
                 warnings += "Kept built-in cultivar '${existing.name}' instead of overwriting from backup."
             }
-            policy == ConflictPolicy.SKIP_EXISTING && existing != null -> skippedCultivarIds += cultivar.id
-            policy == ConflictPolicy.IMPORT_AS_NEW_COPY && existing != null -> {
+            policy == ConflictPolicy.SKIP_EXISTING && (existing != null || nameMatch != null) -> {
+                skippedCultivarIds += cultivar.id
+                if (existing == null && nameMatch != null) {
+                    context.cultivarIdRemaps[cultivar.id] = nameMatch.id
+                    warnings += "Kept existing cultivar '${nameMatch.name}' instead of importing duplicate '$trimmedName'."
+                }
+            }
+            policy == ConflictPolicy.IMPORT_AS_NEW_COPY && (existing != null || nameMatch != null) -> {
+                val finalName = uniqueCultivarName(trimmedName, plantNames.keys)
                 val newCultivarId = idGenerator.newCultivarId()
                 context.cultivarIdRemaps[cultivar.id] = newCultivarId
-                plantKnowledgeWriteRepository.upsertCultivar(
-                    cultivar.copy(id = newCultivarId, plantId = targetPlantId, dataOrigin = safeOrigin),
-                )
+                val saved =
+                    cultivar.copy(
+                        id = newCultivarId,
+                        plantId = targetPlantId,
+                        name = finalName,
+                        dataOrigin = safeOrigin,
+                    )
+                plantKnowledgeWriteRepository.upsertCultivar(saved)
                 context.knownCultivarIds += newCultivarId
+                existingCultivarsById[saved.id] = saved
+                plantNames[finalName.lowercase()] = saved
+                if (finalName != trimmedName) {
+                    warnings += "Renamed imported cultivar '$trimmedName' to '$finalName' to avoid a name collision."
+                }
+            }
+            existing == null && nameMatch != null -> {
+                if (nameMatch.dataOrigin == DataOrigin.BUILT_IN) {
+                    skippedCultivarIds += cultivar.id
+                    context.cultivarIdRemaps[cultivar.id] = nameMatch.id
+                    warnings += "Kept built-in cultivar '${nameMatch.name}' instead of overwriting from backup."
+                } else {
+                    context.cultivarIdRemaps[cultivar.id] = nameMatch.id
+                    val saved =
+                        cultivar.copy(
+                            id = nameMatch.id,
+                            plantId = targetPlantId,
+                            name = trimmedName,
+                            dataOrigin = safeOrigin,
+                        )
+                    plantKnowledgeWriteRepository.upsertCultivar(saved)
+                    context.knownCultivarIds += nameMatch.id
+                    existingCultivarsById[saved.id] = saved
+                    plantNames[trimmedName.lowercase()] = saved
+                    warnings += "Merged imported cultivar '$trimmedName' into existing cultivar '${nameMatch.id}'."
+                }
             }
             else -> {
-                plantKnowledgeWriteRepository.upsertCultivar(
-                    cultivar.copy(plantId = targetPlantId, dataOrigin = safeOrigin),
-                )
-                context.knownCultivarIds += cultivar.id
+                val finalName =
+                    if (existing != null && nameMatch != null && nameMatch.id != existing.id) {
+                        uniqueCultivarName(trimmedName, plantNames.keys)
+                    } else {
+                        trimmedName
+                    }
+                if (existing != null) {
+                    val oldKey = existing.name.trim().lowercase()
+                    if (oldKey != finalName.lowercase() && usedNamesByPlant[existing.plantId]?.get(oldKey)?.id == existing.id) {
+                        usedNamesByPlant[existing.plantId]?.remove(oldKey)
+                    }
+                }
+                val saved = cultivar.copy(plantId = targetPlantId, name = finalName, dataOrigin = safeOrigin)
+                plantKnowledgeWriteRepository.upsertCultivar(saved)
+                context.knownCultivarIds += saved.id
+                existingCultivarsById[saved.id] = saved
+                plantNames[finalName.lowercase()] = saved
+                if (finalName != trimmedName) {
+                    warnings += "Renamed imported cultivar '$trimmedName' to '$finalName' to avoid a name collision."
+                }
             }
         }
     }
@@ -424,4 +489,16 @@ internal class BackupCustomPlantImporter(
             toxicity = null,
             dataOrigin = DataOrigin.USER_CREATED,
         )
+}
+
+internal fun uniqueCultivarName(
+    baseName: String,
+    usedLowerNames: Set<String>,
+): String {
+    if (baseName.lowercase() !in usedLowerNames) return baseName
+    var suffix = 2
+    while ("$baseName ($suffix)".lowercase() in usedLowerNames) {
+        suffix++
+    }
+    return "$baseName ($suffix)"
 }

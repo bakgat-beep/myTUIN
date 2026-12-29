@@ -50,6 +50,15 @@ class GrowingSpaceRepositoryImpl
 
         override suspend fun getGrowingSpace(id: String): GrowingSpace? = growingSpaceDao.getById(id)?.toDomain()
 
+        override suspend fun getExistingIds(ids: Collection<String>): Set<String> {
+            if (ids.isEmpty()) return emptySet()
+            val result = HashSet<String>()
+            ids.distinct().chunked(500).forEach { chunk ->
+                result.addAll(growingSpaceDao.getExistingIds(chunk))
+            }
+            return result
+        }
+
         override suspend fun insert(growingSpace: GrowingSpace) {
             requireGardenExists(growingSpace.gardenId)
             growingSpace.areaId?.let { requireAreaInGarden(it, growingSpace.gardenId) }
@@ -174,28 +183,30 @@ class GrowingSpaceRepositoryImpl
             fields: GrowingSpaceFields,
             updatedAt: Long,
         ) {
-            val existing =
-                growingSpaceDao.getById(id)
-                    ?: throw NotFoundError("GrowingSpace", id)
-            fields.areaId?.let { requireAreaInGarden(it, existing.garden_id) }
-            val rows =
-                growingSpaceDao.updateFields(
-                    id = id,
-                    name = fields.name,
-                    spaceType = fields.spaceType,
-                    description = fields.description,
-                    notes = fields.notes,
-                    length = fields.lengthMetres,
-                    width = fields.widthMetres,
-                    height = fields.heightMetres,
-                    diameter = fields.diameterMetres,
-                    area = fields.areaSquareMetres,
-                    volume = fields.volumeCubicMetres,
-                    areaId = fields.areaId,
-                    updatedAt = updatedAt,
-                )
-            if (rows == 0) {
-                throw NotFoundError("GrowingSpace", id)
+            db.withTransaction {
+                val existing =
+                    growingSpaceDao.getById(id)
+                        ?: throw NotFoundError("GrowingSpace", id)
+                fields.areaId?.let { requireAreaInGarden(it, existing.garden_id) }
+                val rows =
+                    growingSpaceDao.updateFields(
+                        id = id,
+                        name = fields.name,
+                        spaceType = fields.spaceType,
+                        description = fields.description,
+                        notes = fields.notes,
+                        length = fields.lengthMetres,
+                        width = fields.widthMetres,
+                        height = fields.heightMetres,
+                        diameter = fields.diameterMetres,
+                        area = fields.areaSquareMetres,
+                        volume = fields.volumeCubicMetres,
+                        areaId = fields.areaId,
+                        updatedAt = updatedAt,
+                    )
+                if (rows == 0) {
+                    throw NotFoundError("GrowingSpace", id)
+                }
             }
         }
 
@@ -278,7 +289,7 @@ class GrowingSpaceRepositoryImpl
                     (previousDerivedVolume != null && abs(current.volume - previousDerivedVolume) <= VOLUME_MATCH_EPSILON)
             val newVolume =
                 if (volumeWasDerived && newArea != null && height != null) newArea * height else current.volume
-            val newDiameter = GeometryDimensionsCalculator.approximateDiameterMetres(newGeometry.ring)
+            val newDiameter = GeometryDimensionsCalculator.approximateDiameterMetres(newGeometry.ring) ?: current.diameter
             return UpdatedDimensions(
                 length = dims?.lengthMetres ?: current.length,
                 width = dims?.widthMetres ?: current.width,

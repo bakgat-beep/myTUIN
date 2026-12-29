@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
@@ -40,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.NewSource
@@ -130,6 +134,7 @@ fun SoilPhAndTemperatureFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(preferredPhMin = value) } },
             label = { Text(stringResource(R.string.plant_editor_ph_min_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f).testTag("plant_editor_ph_min_input"),
         )
         OutlinedTextField(
@@ -137,6 +142,7 @@ fun SoilPhAndTemperatureFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(preferredPhMax = value) } },
             label = { Text(stringResource(R.string.plant_editor_ph_max_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f).testTag("plant_editor_ph_max_input"),
         )
     }
@@ -146,6 +152,7 @@ fun SoilPhAndTemperatureFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(temperatureMinC = value) } },
             label = { Text(stringResource(R.string.plant_editor_temp_min_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f).testTag("plant_editor_temp_min_input"),
         )
         OutlinedTextField(
@@ -153,6 +160,7 @@ fun SoilPhAndTemperatureFields(
             onValueChange = { value -> viewModel.updateTextFields { it.copy(temperatureMaxC = value) } },
             label = { Text(stringResource(R.string.plant_editor_temp_max_label)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f).testTag("plant_editor_temp_max_input"),
         )
     }
@@ -251,20 +259,24 @@ private fun AddRelationshipDialog(
     onDismiss: () -> Unit,
     onConfirm: (Plant, PlantRelationshipType, String, String?) -> Unit,
 ) {
-    var selectedPlant by remember { mutableStateOf(availablePlants.firstOrNull()) }
-    var selectedType by remember { mutableStateOf(PlantRelationshipType.COMPANION) }
-    var reason by remember { mutableStateOf("") }
-    var selectedSourceId by remember { mutableStateOf<String?>(null) }
+    var selectedPlantId by rememberSaveable { mutableStateOf(availablePlants.firstOrNull()?.id) }
+    val selectedPlant = availablePlants.firstOrNull { it.id == selectedPlantId }
+    var selectedType by rememberSaveable { mutableStateOf(PlantRelationshipType.COMPANION) }
+    var reason by rememberSaveable { mutableStateOf("") }
+    var selectedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plant_editor_relationships_add)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
                 RelationshipTargetPlantPicker(
                     availablePlants = availablePlants,
                     selectedPlant = selectedPlant,
-                    onSelectPlant = { selectedPlant = it },
+                    onSelectPlant = { selectedPlantId = it.id },
                 )
                 RelationshipTypeChips(
                     selectedType = selectedType,
@@ -331,7 +343,7 @@ private fun RelationshipTargetPlantPicker(
     selectedPlant: Plant?,
     onSelectPlant: (Plant) -> Unit,
 ) {
-    var plantQuery by remember { mutableStateOf("") }
+    var plantQuery by rememberSaveable { mutableStateOf("") }
     val filteredPlants =
         remember(availablePlants, plantQuery) {
             val query = plantQuery.trim()
@@ -479,18 +491,21 @@ private fun AddProblemLinkDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, ProblemCategory, PlantProblemRelationshipType, ProblemSeverity, String, String?) -> Unit,
 ) {
-    var title by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(ProblemCategory.PEST) }
-    var relType by remember { mutableStateOf(PlantProblemRelationshipType.SUSCEPTIBLE_TO) }
-    var severity by remember { mutableStateOf(ProblemSeverity.MODERATE) }
-    var prevention by remember { mutableStateOf("") }
-    var selectedSourceId by remember { mutableStateOf<String?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf(ProblemCategory.PEST) }
+    var relType by rememberSaveable { mutableStateOf(PlantProblemRelationshipType.SUSCEPTIBLE_TO) }
+    var severity by rememberSaveable { mutableStateOf(ProblemSeverity.MODERATE) }
+    var prevention by rememberSaveable { mutableStateOf("") }
+    var selectedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plant_editor_problems_add)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -644,7 +659,11 @@ private fun SourcesAuthoringHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.plant_editor_sources_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = stringResource(R.string.plant_editor_sources_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f).padding(end = Spacing.s),
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             OutlinedButton(
                 onClick = onPickExisting,
@@ -731,17 +750,20 @@ private fun AddSourceAttributionDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, SourceType, SourceRelationship, String) -> Unit,
 ) {
-    var title by remember { mutableStateOf("") }
-    var author by remember { mutableStateOf("") }
-    var sourceType by remember { mutableStateOf(SourceType.USER) }
-    var sourceRel by remember { mutableStateOf(SourceRelationship.DIRECT) }
-    var url by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var author by rememberSaveable { mutableStateOf("") }
+    var sourceType by rememberSaveable { mutableStateOf(SourceType.USER) }
+    var sourceRel by rememberSaveable { mutableStateOf(SourceRelationship.DIRECT) }
+    var url by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plant_editor_sources_add)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -767,6 +789,7 @@ private fun AddSourceAttributionDialog(
                     onValueChange = { url = it },
                     label = { Text(stringResource(R.string.plant_editor_sources_url_label)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

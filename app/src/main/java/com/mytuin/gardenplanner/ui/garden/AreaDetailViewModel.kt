@@ -29,11 +29,13 @@ import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -68,87 +71,115 @@ class AreaDetailViewModel
                 "AreaDetailViewModel requires areaId nav argument"
             }
 
+        private val observeArea: ObserveArea = observeArea
+        private val observeGrowingSpacesInGarden: ObserveGrowingSpacesInGarden = observeGrowingSpacesInGarden
+        private val observeSpatialObjectsInGarden: ObserveSpatialObjectsInGarden = observeSpatialObjectsInGarden
+        private val activityRepository: ActivityRepository = activityRepository
+        private val observationRepository: ObservationRepository = observationRepository
+        private val measurementRepository: MeasurementRepository = measurementRepository
+        private val displayPreferencesRepository: DisplayPreferencesRepository = displayPreferencesRepository
+
         private val _uiState = MutableStateFlow(AreaDetailUiState())
         val uiState: StateFlow<AreaDetailUiState> = _uiState.asStateFlow()
+        private var observeJob: Job? = null
+        internal var computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 
         init {
-            viewModelScope.launch {
-                observeArea(areaId)
-                    .flatMapLatest { area ->
-                        if (area == null) {
-                            flowOf(AreaDetailInputs(area = null))
-                        } else {
-                            val childrenFlow =
-                                combine(
-                                    observeGrowingSpacesInGarden(area.gardenId),
-                                    observeSpatialObjectsInGarden(area.gardenId),
-                                    displayPreferencesRepository.preferences,
-                                ) { spaces, spatialObjects, prefs ->
-                                    Triple(
-                                        spaces.filter { it.areaId == area.id },
-                                        spatialObjects.filter { it.areaId == area.id },
-                                        prefs.unitSystem,
-                                    )
-                                }
-                            val recordsFlow =
-                                combine(
-                                    activityRepository.observeActivitiesInGarden(area.gardenId),
-                                    observationRepository.observeObservationsInGarden(area.gardenId),
-                                    measurementRepository.observeMeasurementsInGarden(area.gardenId),
-                                ) { activities, observations, measurements ->
-                                    Triple(
-                                        activities.filter { it.areaId == area.id && it.activityType != ActivityType.OBSERVATION },
-                                        observations.filter { it.areaId == area.id },
-                                        measurements.filter { it.areaId == area.id },
-                                    )
-                                }
-                            combine(childrenFlow, recordsFlow) { children, records ->
-                                AreaDetailInputs(
-                                    area = area,
-                                    spaces = children.first,
-                                    spatialObjects = children.second,
-                                    unitSystem = children.third,
-                                    activities = records.first,
-                                    observations = records.second,
-                                    measurements = records.third,
-                                )
-                            }
-                        }
-                    }.catch { e ->
-                        Log.w(TAG, "Failed to observe area $areaId", e)
-                        _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { inputs ->
-                        val area = inputs.area
-                        if (area == null) {
-                            _uiState.update { it.copy(area = null, isLoading = false, loadError = true) }
-                        } else {
-                            val zoneId = gardenRepository.getGarden(area.gardenId).resolvedZoneId()
-                            val computed = area.geometry?.let(MapEditorGeometryOps::dimensionsOf)
-                            val box = area.geometry?.let(MapEditorGeometryOps::boundingBoxOf)
-                            val timeline =
-                                buildTimelineEntries(
-                                    activities = inputs.activities,
-                                    observations = inputs.observations,
-                                    measurements = inputs.measurements,
-                                    unitSystem = inputs.unitSystem,
-                                    zoneId = zoneId,
-                                )
-                            _uiState.update { state ->
-                                state.copy(
-                                    area = area,
-                                    growingSpaces = inputs.spaces,
-                                    spatialObjects = inputs.spatialObjects,
-                                    timelineEntries = timeline,
-                                    unitSystem = inputs.unitSystem,
-                                    boundingWidthMetres = computed?.widthMetres ?: box?.width,
-                                    boundingLengthMetres = computed?.lengthMetres ?: box?.height,
-                                    areaSquareMetres = computed?.areaSquareMetres,
-                                    isLoading = false,
-                                    loadError = false,
-                                )
-                            }
-                        }
+            observeAreaData()
+        }
+
+        fun retry() {
+            _uiState.update { it.copy(isLoading = true, loadError = false) }
+            observeAreaData()
+        }
+
+        private fun observeAreaData() {
+            observeJob?.cancel()
+            observeJob =
+                viewModelScope.launch {
+                    observeArea(areaId)
+                        .flatMapLatest(::observeAreaInputs)
+                        .catch { e ->
+                            Log.w(TAG, "Failed to observe area $areaId", e)
+                            _uiState.update { it.copy(isLoading = false, loadError = true) }
+                        }.collect(::applyAreaInputs)
+                }
+        }
+
+        private fun observeAreaInputs(area: Area?) =
+            if (area == null) {
+                flowOf(AreaDetailInputs(area = null))
+            } else {
+                val childrenFlow =
+                    combine(
+                        gardenRepository.observeGarden(area.gardenId),
+                        observeGrowingSpacesInGarden(area.gardenId),
+                        observeSpatialObjectsInGarden(area.gardenId),
+                        displayPreferencesRepository.preferences,
+                    ) { garden, spaces, spatialObjects, prefs ->
+                        AreaChildrenBundle(
+                            zoneId = garden.resolvedZoneId(),
+                            spaces = spaces.filter { it.areaId == area.id },
+                            spatialObjects = spatialObjects.filter { it.areaId == area.id },
+                            unitSystem = prefs.unitSystem,
+                        )
                     }
+                val recordsFlow =
+                    combine(
+                        activityRepository.observeActivitiesInGarden(area.gardenId),
+                        observationRepository.observeObservationsInGarden(area.gardenId),
+                        measurementRepository.observeMeasurementsInGarden(area.gardenId),
+                    ) { activities, observations, measurements ->
+                        Triple(
+                            activities.filter { it.areaId == area.id && it.activityType != ActivityType.OBSERVATION },
+                            observations.filter { it.areaId == area.id },
+                            measurements.filter { it.areaId == area.id },
+                        )
+                    }
+                combine(childrenFlow, recordsFlow) { children, records ->
+                    AreaDetailInputs(
+                        area = area,
+                        zoneId = children.zoneId,
+                        spaces = children.spaces,
+                        spatialObjects = children.spatialObjects,
+                        unitSystem = children.unitSystem,
+                        activities = records.first,
+                        observations = records.second,
+                        measurements = records.third,
+                    )
+                }.flowOn(computeDispatcher)
+            }
+
+        private fun applyAreaInputs(inputs: AreaDetailInputs) {
+            val area = inputs.area
+            if (area == null) {
+                _uiState.update { it.copy(area = null, isLoading = false, loadError = true) }
+                return
+            }
+            val computed = area.geometry?.let(MapEditorGeometryOps::dimensionsOf)
+            val box = area.geometry?.let(MapEditorGeometryOps::boundingBoxOf)
+            val timeline =
+                buildTimelineEntries(
+                    activities = inputs.activities,
+                    observations = inputs.observations,
+                    measurements = inputs.measurements,
+                    unitSystem = inputs.unitSystem,
+                    zoneId = inputs.zoneId,
+                )
+            _uiState.update { state ->
+                state.copy(
+                    area = area,
+                    growingSpaces = inputs.spaces,
+                    spatialObjects = inputs.spatialObjects,
+                    timelineEntries = timeline,
+                    unitSystem = inputs.unitSystem,
+                    zoneId = inputs.zoneId,
+                    boundingWidthMetres = computed?.widthMetres ?: box?.width,
+                    boundingLengthMetres = computed?.lengthMetres ?: box?.height,
+                    areaSquareMetres = computed?.areaSquareMetres,
+                    isLoading = false,
+                    loadError = false,
+                )
             }
         }
 
@@ -228,7 +259,6 @@ class AreaDetailViewModel
                         id = "act_${activity.id}",
                         kind = AreaTimelineKind.ActivityEntry(activity.activityType, activity.detail),
                         timestampMillis = activity.occurredAt,
-                        dateLabel = formatDate(activity.occurredAt, zoneId),
                         summary = activity.notes.orEmpty(),
                     )
                 }
@@ -238,19 +268,17 @@ class AreaDetailViewModel
                         id = "obs_${obs.id}",
                         kind = AreaTimelineKind.ObservationEntry(obs.observationType),
                         timestampMillis = obs.observedAt,
-                        dateLabel = formatDate(obs.observedAt, zoneId),
                         summary = obs.notes.orEmpty(),
                     )
                 }
             val measurementEntries =
                 measurements.map { meas ->
-                    val millis = meas.measuredAt.toEpochMillisFallback(meas.createdAt, zoneId)
+                    val millis = meas.measuredAt.toEpochMillis(zoneId)
                     val formatted = UnitConverter.formatMeasurement(meas.value, meas.unit, unitSystem)
                     AreaTimelineEntry(
                         id = "meas_${meas.id}",
                         kind = AreaTimelineKind.MeasurementEntry(meas.property, formatted),
                         timestampMillis = millis,
-                        dateLabel = meas.measuredAt.date.toString(),
                         summary = meas.notes.orEmpty(),
                     )
                 }
@@ -259,28 +287,22 @@ class AreaDetailViewModel
                 .take(MAX_TIMELINE_ITEMS)
         }
 
-        private fun formatDate(
-            millis: Long,
-            zoneId: ZoneId,
-        ): String =
-            Instant
-                .ofEpochMilli(millis)
-                .atZone(zoneId)
-                .toLocalDate()
-                .toString()
-
-        private fun com.mytuin.gardenplanner.domain.model.garden.KnownDate.toEpochMillisFallback(
-            createdAt: Long,
-            zoneId: ZoneId = ZoneOffset.UTC,
-        ): Long =
+        private fun com.mytuin.gardenplanner.domain.model.garden.KnownDate.toEpochMillis(zoneId: ZoneId = ZoneOffset.UTC): Long =
             date
-                ?.atStartOfDay(zoneId)
-                ?.toInstant()
-                ?.toEpochMilli()
-                ?: createdAt
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+
+        private data class AreaChildrenBundle(
+            val zoneId: ZoneId,
+            val spaces: List<GrowingSpace>,
+            val spatialObjects: List<SpatialObject>,
+            val unitSystem: UnitSystem,
+        )
 
         private data class AreaDetailInputs(
             val area: Area?,
+            val zoneId: ZoneId = ZoneOffset.UTC,
             val spaces: List<GrowingSpace> = emptyList(),
             val spatialObjects: List<SpatialObject> = emptyList(),
             val unitSystem: UnitSystem = UnitSystem.DEFAULT,

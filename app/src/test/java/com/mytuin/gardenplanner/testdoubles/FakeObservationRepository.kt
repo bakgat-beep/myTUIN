@@ -48,6 +48,15 @@ class FakeObservationRepository : ObservationRepository {
                 .take(limit.coerceAtLeast(0))
         }
 
+    override fun observeHasObservationsOfTypesInGarden(
+        gardenId: String,
+        types: Set<com.mytuin.gardenplanner.domain.vocabulary.ObservationType>,
+    ): Flow<Boolean> =
+        store.map { rows ->
+            types.isNotEmpty() &&
+                rows.any { it.gardenId == gardenId && it.id !in archivedIds && it.observationType in types }
+        }
+
     override fun observeObservationsForPlantInstance(
         plantInstanceId: String,
         includeArchived: Boolean,

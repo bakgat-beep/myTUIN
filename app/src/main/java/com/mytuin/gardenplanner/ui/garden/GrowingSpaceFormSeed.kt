@@ -17,6 +17,15 @@ import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
  * form does not need to re-derive display strings from Doubles on
  * every recomposition.
  */
+data class CanonicalDimensions(
+    val lengthMetres: Double? = null,
+    val widthMetres: Double? = null,
+    val heightMetres: Double? = null,
+    val diameterMetres: Double? = null,
+    val areaSquareMetres: Double? = null,
+    val volumeCubicMetres: Double? = null,
+)
+
 data class GrowingSpaceFormSeed(
     val name: String = "",
     val spaceType: GrowingSpaceType = GrowingSpaceType.GARDEN_BED,
@@ -33,6 +42,7 @@ data class GrowingSpaceFormSeed(
     val rectX2: String = "",
     val rectY2: String = "",
     val areaId: String? = null,
+    val canonicalDimensions: CanonicalDimensions = CanonicalDimensions(),
 ) {
     companion object {
         fun fromSpace(
@@ -65,6 +75,15 @@ data class GrowingSpaceFormSeed(
                     } ?: "",
                 notes = space.notes ?: "",
                 areaId = space.areaId,
+                canonicalDimensions =
+                    CanonicalDimensions(
+                        lengthMetres = space.lengthMetres,
+                        widthMetres = space.widthMetres,
+                        heightMetres = space.heightMetres,
+                        diameterMetres = space.diameterMetres,
+                        areaSquareMetres = space.areaSquareMetres,
+                        volumeCubicMetres = space.volumeCubicMetres,
+                    ),
             )
 
         private fun formatLen(

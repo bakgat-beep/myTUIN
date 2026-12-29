@@ -38,7 +38,11 @@ class RotationGroupRepositoryTest {
                     .inMemoryDatabaseBuilder(context, GardenDatabase::class.java)
                     .addCallback(GardenDatabaseFactory.foreignKeysCallback)
                     .build()
-            repository = RotationGroupRepositoryImpl(rotationGroupDao = db.rotationGroupDao())
+            repository =
+                RotationGroupRepositoryImpl(
+                    rotationGroupDao = db.rotationGroupDao(),
+                    gardenDao = db.gardenDao(),
+                )
 
             db.gardenDao().insert(sampleGarden())
         }

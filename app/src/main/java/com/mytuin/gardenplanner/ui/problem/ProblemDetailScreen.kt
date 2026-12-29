@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -28,19 +29,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -49,12 +57,15 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
+import com.mytuin.gardenplanner.domain.vocabulary.MediaEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.ui.components.PhotoAttachmentsSection
 import com.mytuin.gardenplanner.ui.activity.EditLogDialog
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
 import com.mytuin.gardenplanner.ui.activity.QuickLogDialog
 import com.mytuin.gardenplanner.ui.activity.QuickLogMode
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
@@ -67,11 +78,8 @@ import com.mytuin.gardenplanner.ui.components.labels.problemPriorityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-private val PROBLEM_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,15 +92,57 @@ fun ProblemDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showLinkObsDialog by remember { mutableStateOf(false) }
-    var showQuickLogDialog by remember { mutableStateOf(false) }
-    var editingLogRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    var showEditDialog by rememberSaveable { mutableStateOf(false) }
+    var showLinkObsDialog by rememberSaveable { mutableStateOf(false) }
+    var showQuickLogDialog by rememberSaveable { mutableStateOf(false) }
+    var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
+    var editingLogRecordKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingLogRecord =
+        remember(editingLogRecordKey, uiState.linkedObservations, uiState.relatedActivities) {
+            val key = editingLogRecordKey ?: return@remember null
+            when {
+                key.startsWith("obs:") -> {
+                    val targetId = key.removePrefix("obs:")
+                    uiState.linkedObservations
+                        .firstOrNull { it.observation.id == targetId }
+                        ?.let { EditableLogRecord.ObservationRecord(it.observation) }
+                }
+                key.startsWith("activity:") -> {
+                    val targetId = key.removePrefix("activity:")
+                    uiState.relatedActivities
+                        .firstOrNull { it.id == targetId }
+                        ?.let { EditableLogRecord.ActivityRecord(it) }
+                }
+                else -> null
+            }
+        }
 
-    LaunchedEffect(uiState.actionMessage, uiState.errorMessage) {
-        val msg = uiState.actionMessage ?: uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearMessages()
+    val resolvedActionMsg = uiState.actionMessageRes?.let { stringResource(it) } ?: uiState.actionMessage
+    val resolvedErrorMsg = uiState.errorMessageRes?.let { stringResource(it) } ?: uiState.errorMessage
+    val dialogShowsError = showEditDialog || showLinkObsDialog
+    val undoLabel = stringResource(R.string.action_undo)
+    val archivedMsg = stringResource(R.string.problem_detail_archived_feedback)
+    val obsUnlinkedMsg = stringResource(R.string.problem_detail_obs_unlinked_feedback)
+    val suppressActionSnackbar =
+        uiState.actionMessageRes == R.string.problem_detail_archived_feedback ||
+            uiState.actionMessageRes == R.string.problem_detail_obs_unlinked_feedback
+
+    LaunchedEffect(resolvedActionMsg, resolvedErrorMsg, dialogShowsError, suppressActionSnackbar) {
+        val msg =
+            when {
+                resolvedActionMsg != null && !suppressActionSnackbar -> resolvedActionMsg
+                resolvedErrorMsg != null && !dialogShowsError -> resolvedErrorMsg
+                else -> {
+                    if (suppressActionSnackbar) viewModel.clearMessages()
+                    return@LaunchedEffect
+                }
+            }
+        try {
+            snackbarHostState.showSnackbar(msg)
+        } finally {
+            viewModel.clearMessages()
+        }
     }
 
     ProblemDetailModals(
@@ -100,31 +150,88 @@ fun ProblemDetailScreen(
         showEditDialog = showEditDialog,
         showLinkObsDialog = showLinkObsDialog,
         showQuickLogDialog = showQuickLogDialog,
+        showArchiveConfirm = showArchiveConfirm,
         editingLogRecord = editingLogRecord,
-        onDismissEdit = { showEditDialog = false },
-        onDismissLinkObs = { showLinkObsDialog = false },
+        dialogErrorMessage = resolvedErrorMsg,
+        onDismissEdit = {
+            viewModel.clearMessages()
+            showEditDialog = false
+        },
+        onDismissLinkObs = {
+            viewModel.clearMessages()
+            showLinkObsDialog = false
+        },
         onDismissQuickLog = { showQuickLogDialog = false },
-        onDismissEditLog = { editingLogRecord = null },
+        onDismissArchiveConfirm = { showArchiveConfirm = false },
+        onConfirmArchive = {
+            showArchiveConfirm = false
+            viewModel.archive {
+                coroutineScope.launch {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = archivedMsg,
+                            actionLabel = undoLabel,
+                            duration = SnackbarDuration.Long,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.restore()
+                    }
+                }
+            }
+        },
+        onDismissEditLog = { editingLogRecordKey = null },
         viewModel = viewModel,
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier.fillMaxSize().testTag("problem_detail_screen"),
+        containerColor = Color.Transparent,
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .testTag("problem_detail_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             ProblemDetailTopBar(
                 canEdit = uiState.problem != null,
+                scrollBehavior = scrollBehavior,
                 onNavigateBack = onNavigateBack,
-                onOpenEdit = { showEditDialog = true },
+                onOpenEdit = {
+                    viewModel.clearMessages()
+                    showEditDialog = true
+                },
             )
         },
     ) { innerPadding ->
         ProblemDetailScaffoldBody(
             uiState = uiState,
-            onOpenEdit = { showEditDialog = true },
-            onOpenLinkObs = { showLinkObsDialog = true },
+            onOpenEdit = {
+                viewModel.clearMessages()
+                showEditDialog = true
+            },
+            onOpenLinkObs = {
+                viewModel.clearMessages()
+                showLinkObsDialog = true
+            },
             onOpenQuickLog = { showQuickLogDialog = true },
-            onEditRecord = { editingLogRecord = it },
+            onRequestArchive = { showArchiveConfirm = true },
+            onUnlinkObs = { observationId ->
+                viewModel.unlinkObservation(observationId) { removedLink ->
+                    coroutineScope.launch {
+                        val result =
+                            snackbarHostState.showSnackbar(
+                                message = obsUnlinkedMsg,
+                                actionLabel = undoLabel,
+                                duration = SnackbarDuration.Long,
+                            )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.relinkObservation(removedLink)
+                        }
+                    }
+                }
+            },
+            onEditRecord = { editingLogRecordKey = it.savedKey },
             onSpaceClick = onSpaceClick,
             onPlantInstanceClick = onPlantInstanceClick,
             viewModel = viewModel,
@@ -137,10 +244,17 @@ fun ProblemDetailScreen(
 @Composable
 private fun ProblemDetailTopBar(
     canEdit: Boolean,
+    scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior,
     onNavigateBack: () -> Unit,
     onOpenEdit: () -> Unit,
 ) {
     TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
         title = { Text(stringResource(R.string.problem_detail_title)) },
         navigationIcon = {
             IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("problem_detail_back_button")) {
@@ -164,10 +278,14 @@ private fun ProblemDetailModals(
     showEditDialog: Boolean,
     showLinkObsDialog: Boolean,
     showQuickLogDialog: Boolean,
+    showArchiveConfirm: Boolean,
     editingLogRecord: EditableLogRecord?,
+    dialogErrorMessage: String?,
     onDismissEdit: () -> Unit,
     onDismissLinkObs: () -> Unit,
     onDismissQuickLog: () -> Unit,
+    onDismissArchiveConfirm: () -> Unit,
+    onConfirmArchive: () -> Unit,
     onDismissEditLog: () -> Unit,
     viewModel: ProblemDetailViewModel,
 ) {
@@ -176,6 +294,7 @@ private fun ProblemDetailModals(
         EditProblemDialog(
             problem = problem,
             isSaving = uiState.isSaving,
+            errorMessage = dialogErrorMessage,
             onDismiss = onDismissEdit,
             onSave = { name, cat, st, sev, prio, conf, desc, notes, reason ->
                 viewModel.saveProblemEdits(name, cat, st, sev, prio, conf, desc, notes, reason, onSuccess = onDismissEdit)
@@ -187,9 +306,30 @@ private fun ProblemDetailModals(
             availableObservations = uiState.availableObservations,
             gardenZoneId = uiState.gardenZoneId,
             isSaving = uiState.isSaving,
+            errorMessage = dialogErrorMessage,
             onDismiss = onDismissLinkObs,
             onLink = { obsId, direction, notes ->
                 viewModel.linkObservation(obsId, direction, notes, onSuccess = onDismissLinkObs)
+            },
+        )
+    }
+    if (showArchiveConfirm) {
+        AlertDialog(
+            onDismissRequest = onDismissArchiveConfirm,
+            title = { Text(stringResource(R.string.problem_archive_confirm_title)) },
+            text = { Text(stringResource(R.string.problem_archive_confirm_body, problem.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmArchive,
+                    modifier = Modifier.testTag("problem_archive_confirm_button"),
+                ) {
+                    Text(stringResource(R.string.problems_archive_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissArchiveConfirm) {
+                    Text(stringResource(R.string.form_action_cancel))
+                }
             },
         )
     }
@@ -213,6 +353,8 @@ private fun ProblemDetailScaffoldBody(
     onOpenEdit: () -> Unit,
     onOpenLinkObs: () -> Unit,
     onOpenQuickLog: () -> Unit,
+    onRequestArchive: () -> Unit,
+    onUnlinkObs: (String) -> Unit,
     onEditRecord: (EditableLogRecord) -> Unit,
     onSpaceClick: (String) -> Unit,
     onPlantInstanceClick: (String) -> Unit,
@@ -221,6 +363,12 @@ private fun ProblemDetailScaffoldBody(
 ) {
     when {
         uiState.isLoading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        uiState.loadFailed ->
+            ErrorState(
+                message = stringResource(R.string.problem_detail_error_load),
+                onRetry = viewModel::retryLoad,
+                modifier = modifier,
+            )
         uiState.notFound || uiState.problem == null ->
             ErrorState(message = stringResource(R.string.problem_detail_not_found), modifier = modifier)
         else ->
@@ -234,8 +382,8 @@ private fun ProblemDetailScaffoldBody(
                 onSpaceClick = onSpaceClick,
                 onPlantInstanceClick = onPlantInstanceClick,
                 onUpdateStatus = viewModel::updateStatus,
-                onUnlinkObs = viewModel::unlinkObservation,
-                onArchive = viewModel::archive,
+                onUnlinkObs = onUnlinkObs,
+                onArchive = onRequestArchive,
                 onRestore = viewModel::restore,
                 modifier = modifier,
             )
@@ -278,6 +426,13 @@ internal fun ProblemDetailContent(
                     onOpenPlant = uiState.plantInstance?.let { p -> ({ onPlantInstanceClick(p.id) }) },
                 )
             }
+        }
+        item {
+            PhotoAttachmentsSection(
+                gardenId = problem.gardenId,
+                entityType = MediaEntityType.PROBLEM,
+                entityId = problem.id,
+            )
         }
         problemDetailHistoryItems(uiState, onOpenLinkObs, onOpenQuickLog, onEditRecord, onUnlinkObs)
     }
@@ -493,12 +648,7 @@ private fun LinkedObservationCard(
     onEdit: () -> Unit,
 ) {
     val obs = item.observation
-    val dateStr =
-        Instant
-            .ofEpochMilli(obs.observedAt)
-            .atZone(zoneId)
-            .toLocalDate()
-            .format(PROBLEM_DATE_FORMATTER)
+    val dateStr = DateFormatters.rememberMediumDate(obs.observedAt, zoneId)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -511,7 +661,13 @@ private fun LinkedObservationCard(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 val direction = item.link.evidenceDirection?.let { stringResource(problemEvidenceDirectionLabelRes(it)) }
                 val typeText = stringResource(observationTypeLabelRes(obs.observationType))
-                val header = listOfNotNull(typeText, dateStr, direction).joinToString(" · ")
+                val baseHeader = stringResource(R.string.common_dot_pair_format, typeText, dateStr)
+                val header =
+                    if (direction != null) {
+                        stringResource(R.string.common_dot_pair_format, baseHeader, direction)
+                    } else {
+                        baseHeader
+                    }
                 Text(text = header, style = MaterialTheme.typography.titleSmall)
                 obs.notes?.let { Text(text = it, style = MaterialTheme.typography.bodySmall) }
                 item.link.notes?.let {
@@ -536,12 +692,7 @@ private fun ProblemRelatedActivityCard(
     zoneId: ZoneId,
     onEdit: () -> Unit,
 ) {
-    val dateStr =
-        Instant
-            .ofEpochMilli(activity.occurredAt)
-            .atZone(zoneId)
-            .toLocalDate()
-            .format(PROBLEM_DATE_FORMATTER)
+    val dateStr = DateFormatters.rememberMediumDate(activity.occurredAt, zoneId)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -561,7 +712,7 @@ private fun ProblemRelatedActivityCard(
                         typeLabel
                     }
                 Text(
-                    text = "$activityTitle · $dateStr",
+                    text = stringResource(R.string.common_dot_pair_format, activityTitle, dateStr),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 activity.notes?.let { Text(text = it, style = MaterialTheme.typography.bodySmall) }

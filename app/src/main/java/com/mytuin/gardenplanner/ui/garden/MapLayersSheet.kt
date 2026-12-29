@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -23,11 +25,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
@@ -49,6 +53,7 @@ fun MapLayersSheet(
     areas: List<Area> = emptyList(),
     filterOptions: MapFilterOptions = MapFilterOptions(),
     suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
+    basemapState: BasemapSheetState? = null,
 ) {
     val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
@@ -56,48 +61,84 @@ fun MapLayersSheet(
         sheetState = sheetState,
         modifier = modifier,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = Spacing.screenMargin)
-                    .padding(bottom = Spacing.xl),
-            verticalArrangement = Arrangement.spacedBy(Spacing.m),
-        ) {
-            Text(
-                text = stringResource(R.string.map_layers_title),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            ThematicOverlaySection(filterState = filterState, callbacks = callbacks)
-            if (filterState.activeOverlay == MapThematicOverlay.SUITABILITY) {
-                SuitabilityCropPickerSection(
-                    options = suitabilityPlantOptions,
-                    selectedPlantId = filterState.selectedSuitabilityPlantId,
-                    onSelectPlant = callbacks.onSelectSuitabilityPlant,
-                )
-            }
-            if (areas.isNotEmpty()) {
-                AreasFilterSection(
-                    areas = areas,
-                    selectedAreaId = filterState.selectedAreaId,
-                    onSelectArea = callbacks.onSelectAreaFilter,
-                )
-            }
-            PlantContentFiltersSection(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MapLayersScrollContent(
                 filterState = filterState,
-                options = filterOptions,
+                areas = areas,
+                filterOptions = filterOptions,
+                suitabilityPlantOptions = suitabilityPlantOptions,
+                basemapState = basemapState,
                 callbacks = callbacks,
+                onDismiss = onDismiss,
+                onNavigateToHistory = onNavigateToHistory,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            LayersSection(filterState = filterState, callbacks = callbacks)
-            if (filterState.showPlants) {
-                PlantLifecycleSection(filterState = filterState, callbacks = callbacks)
-            }
-            GrowingSpaceTypesSection(filterState = filterState, callbacks = callbacks)
-            InfrastructureTypesSection(filterState = filterState, callbacks = callbacks)
-            ResetRow(filterState = filterState, callbacks = callbacks)
-            HistoryRow(onNavigateToHistory = onNavigateToHistory, onDismiss = onDismiss)
+            HorizontalDivider()
+            MapLayersFooter(
+                filterState = filterState,
+                onReset = callbacks.onReset,
+                onDone = onDismiss,
+            )
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun MapLayersScrollContent(
+    filterState: MapFilterState,
+    areas: List<Area>,
+    filterOptions: MapFilterOptions,
+    suitabilityPlantOptions: List<MapFilterOption>,
+    basemapState: BasemapSheetState?,
+    callbacks: MapLayersCallbacks,
+    onDismiss: () -> Unit,
+    onNavigateToHistory: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.screenMargin)
+                .padding(bottom = Spacing.m),
+        verticalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        Text(
+            text = stringResource(R.string.map_layers_title),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        basemapState?.let {
+            MapBasemapSection(state = it, onDismissSheet = onDismiss)
+        }
+        ThematicOverlaySection(filterState = filterState, callbacks = callbacks)
+        if (filterState.activeOverlay == MapThematicOverlay.SUITABILITY) {
+            SuitabilityCropPickerSection(
+                options = suitabilityPlantOptions,
+                selectedPlantId = filterState.selectedSuitabilityPlantId,
+                onSelectPlant = callbacks.onSelectSuitabilityPlant,
+            )
+        }
+        if (areas.isNotEmpty()) {
+            AreasFilterSection(
+                areas = areas,
+                selectedAreaId = filterState.selectedAreaId,
+                onSelectArea = callbacks.onSelectAreaFilter,
+            )
+        }
+        PlantContentFiltersSection(
+            filterState = filterState,
+            options = filterOptions,
+            callbacks = callbacks,
+        )
+        LayersSection(filterState = filterState, callbacks = callbacks)
+        if (filterState.showPlants) {
+            PlantLifecycleSection(filterState = filterState, callbacks = callbacks)
+        }
+        GrowingSpaceTypesSection(filterState = filterState, callbacks = callbacks)
+        InfrastructureTypesSection(filterState = filterState, callbacks = callbacks)
+        HistoryRow(onNavigateToHistory = onNavigateToHistory, onDismiss = onDismiss)
     }
 }
 
@@ -147,7 +188,7 @@ private fun AreasFilterSection(
             FilterChip(
                 selected = selected,
                 onClick = { onSelectArea(if (selected) null else area.id) },
-                label = { Text(area.name) },
+                label = { Text(area.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.testTag("map_area_filter_${area.id}"),
             )
         }
@@ -252,7 +293,7 @@ private fun OptionFilterRow(
             FilterChip(
                 selected = isSelected,
                 onClick = { onSelect(if (isSelected) null else option.id) },
-                label = { Text(option.label) },
+                label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.testTag("$tagPrefix${option.id}"),
             )
         }
@@ -305,7 +346,7 @@ private fun SuitabilityCropPickerSection(
     selectedPlantId: String?,
     onSelectPlant: (String?) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filteredOptions =
         remember(options, query) {
             val trimmed = query.trim()
@@ -340,7 +381,7 @@ private fun SuitabilityCropPickerSection(
             FilterChip(
                 selected = isSelected,
                 onClick = { onSelectPlant(if (isSelected) null else option.id) },
-                label = { Text(option.label) },
+                label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.testTag("map_suitability_plant_${option.id}"),
             )
         }
@@ -362,21 +403,25 @@ private fun LayersSection(
         label = stringResource(R.string.map_layers_kind_areas),
         checked = filterState.showAreas,
         onCheckedChange = callbacks.onShowAreasChange,
+        switchModifier = Modifier.testTag("map_switch_layer_areas"),
     )
     LayerSwitch(
         label = stringResource(R.string.map_layers_kind_growing_spaces),
         checked = filterState.showGrowingSpaces,
         onCheckedChange = callbacks.onShowGrowingSpacesChange,
+        switchModifier = Modifier.testTag("map_switch_layer_spaces"),
     )
     LayerSwitch(
         label = stringResource(R.string.map_layers_kind_spatial_objects),
         checked = filterState.showSpatialObjects,
         onCheckedChange = callbacks.onShowSpatialObjectsChange,
+        switchModifier = Modifier.testTag("map_switch_layer_objects"),
     )
     LayerSwitch(
         label = stringResource(R.string.map_layers_kind_plants),
         checked = filterState.showPlants,
         onCheckedChange = callbacks.onShowPlantsChange,
+        switchModifier = Modifier.testTag("map_switch_layer_plants"),
     )
 }
 
@@ -421,7 +466,13 @@ private fun LayerSwitch(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = Spacing.s),
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -449,6 +500,7 @@ private fun GrowingSpaceTypesSection(
                 selected = type !in filterState.hiddenGrowingSpaceTypes,
                 onClick = { callbacks.onToggleGrowingSpaceType(type) },
                 label = { Text(stringResource(spaceTypeLabelRes(type))) },
+                modifier = Modifier.testTag("map_filter_space_type_${type.id}"),
             )
         }
     }
@@ -473,25 +525,38 @@ private fun InfrastructureTypesSection(
                 selected = type !in filterState.hiddenInfrastructureTypes,
                 onClick = { callbacks.onToggleInfrastructureType(type) },
                 label = { Text(stringResource(infrastructureTypeLabelRes(type))) },
+                modifier = Modifier.testTag("map_filter_infra_type_${type.id}"),
             )
         }
     }
 }
 
 @Composable
-private fun ResetRow(
+private fun MapLayersFooter(
     filterState: MapFilterState,
-    callbacks: MapLayersCallbacks,
+    onReset: () -> Unit,
+    onDone: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(
-            onClick = callbacks.onReset,
+            onClick = onReset,
             enabled = !filterState.isDefault,
+            modifier = Modifier.testTag("map_layers_reset_button"),
         ) {
             Text(stringResource(R.string.map_layers_reset_action))
+        }
+        Button(
+            onClick = onDone,
+            modifier = Modifier.testTag("map_layers_done_button"),
+        ) {
+            Text(stringResource(R.string.map_layers_done_action))
         }
     }
 }
@@ -503,13 +568,14 @@ private fun HistoryRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.Start,
     ) {
         TextButton(
             onClick = {
                 onDismiss()
                 onNavigateToHistory()
             },
+            modifier = Modifier.testTag("map_layers_history_button"),
         ) {
             Text(stringResource(R.string.map_layers_history_action))
         }

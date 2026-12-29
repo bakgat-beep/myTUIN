@@ -1,10 +1,12 @@
 package com.mytuin.gardenplanner.data.repositories
 
 import android.database.sqlite.SQLiteConstraintException
+import androidx.room.withTransaction
 import com.mytuin.gardenplanner.data.dao.GardenDao
 import com.mytuin.gardenplanner.data.dao.RecommendationDao
 import com.mytuin.gardenplanner.data.dao.RecommendationEvidenceDao
 import com.mytuin.gardenplanner.data.dao.RecommendationFactorDao
+import com.mytuin.gardenplanner.data.database.GardenDatabase
 import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationEvidence
@@ -29,6 +31,7 @@ class RecommendationRepositoryImpl
         private val recommendationFactorDao: RecommendationFactorDao,
         private val recommendationEvidenceDao: RecommendationEvidenceDao,
         private val gardenDao: GardenDao,
+        private val db: GardenDatabase,
     ) : RecommendationRepository {
         override fun observeRecommendationsInGarden(gardenId: String): Flow<List<Recommendation>> =
             recommendationDao
@@ -85,6 +88,43 @@ class RecommendationRepositoryImpl
                     reason = e.message ?: "constraint violation",
                     cause = e,
                 )
+            }
+        }
+
+        override suspend fun insertRecommendationSnapshot(
+            recommendation: Recommendation,
+            factors: List<RecommendationFactor>,
+            evidence: List<RecommendationEvidence>,
+        ) {
+            if (factors.any { it.recommendationId != recommendation.id }) {
+                throw ValidationError(
+                    field = "recommendation_id",
+                    reason = "All recommendation factors must reference ${recommendation.id}",
+                )
+            }
+            if (evidence.any { it.recommendationId != recommendation.id }) {
+                throw ValidationError(
+                    field = "recommendation_id",
+                    reason = "All recommendation evidence rows must reference ${recommendation.id}",
+                )
+            }
+            db.withTransaction {
+                requireGardenExists(recommendation.gardenId)
+                try {
+                    recommendationDao.insert(recommendation.toEntity())
+                    if (factors.isNotEmpty()) {
+                        recommendationFactorDao.insertAll(factors.map { it.toEntity() })
+                    }
+                    if (evidence.isNotEmpty()) {
+                        recommendationEvidenceDao.insertAll(evidence.map { it.toEntity() })
+                    }
+                } catch (e: SQLiteConstraintException) {
+                    throw ValidationError(
+                        field = "recommendation",
+                        reason = e.message ?: "constraint violation",
+                        cause = e,
+                    )
+                }
             }
         }
 

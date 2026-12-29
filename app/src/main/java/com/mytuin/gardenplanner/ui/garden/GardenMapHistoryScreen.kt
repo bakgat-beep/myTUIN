@@ -32,13 +32,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -62,10 +65,18 @@ fun GardenMapHistoryScreen(
     viewModel: GardenMapHistoryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier,
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 title = { Text(stringResource(R.string.garden_history_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -91,6 +102,7 @@ fun GardenMapHistoryScreen(
             onTimeChange = viewModel::setTime,
             onJumpToNow = viewModel::jumpToNow,
             onSpaceFilterChange = viewModel::setSpaceFilter,
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -103,6 +115,7 @@ fun GardenMapHistoryContent(
     onJumpToNow: () -> Unit,
     modifier: Modifier = Modifier,
     onSpaceFilterChange: (String?) -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     when (uiState) {
         GardenMapHistoryUiState.Loading ->
@@ -133,6 +146,7 @@ fun GardenMapHistoryContent(
         GardenMapHistoryUiState.Error ->
             ErrorState(
                 message = stringResource(R.string.garden_history_error),
+                onRetry = onRetry,
                 modifier = modifier,
             )
         is GardenMapHistoryUiState.Ready ->
@@ -155,7 +169,7 @@ private fun ReadyHistory(
     modifier: Modifier = Modifier,
 ) {
     val handle = rememberShapesCanvasHandle()
-    var showPlantingsPanel by remember { mutableStateOf(true) }
+    var showPlantingsPanel by rememberSaveable { mutableStateOf(true) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -173,6 +187,8 @@ private fun ReadyHistory(
                         showPlantingsPanel = true
                     }
                 },
+                basemap = uiState.mapBasemap,
+                hasValidCoordinates = uiState.hasValidCoordinates,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -351,8 +367,9 @@ private fun HistoricalPlantingRow(entry: HistoricalPlantingEntry) {
             lifecycleLabel,
             entry.dateSummary,
         ).joinToString(" · ")
+    val displayName = entry.plantName.ifBlank { stringResource(R.string.map_shape_kind_plant) }
     Text(
-        text = if (details.isNotEmpty()) "${entry.plantName} — $details" else entry.plantName,
+        text = if (details.isNotEmpty()) "$displayName — $details" else displayName,
         style = MaterialTheme.typography.bodySmall,
     )
 }

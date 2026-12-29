@@ -16,6 +16,9 @@ interface PlantInstanceDao {
     @Query("SELECT * FROM plant_instance WHERE id = :id")
     suspend fun getById(id: String): PlantInstanceEntity?
 
+    @Query("SELECT id FROM plant_instance WHERE id IN (:ids)")
+    suspend fun getExistingIds(ids: List<String>): List<String>
+
     @Query("SELECT * FROM plant_instance WHERE id = :id")
     fun observeById(id: String): Flow<PlantInstanceEntity?>
 
@@ -120,6 +123,7 @@ interface PlantInstanceDao {
             planted_date_time_of_day_millis = :plantedTimeOfDayMillis,
             planting_stock = :plantingStock,
             notes = :notes,
+            icon_key = :iconKey,
             updated_at = :updatedAt
         WHERE id = :id
         """,
@@ -135,6 +139,7 @@ interface PlantInstanceDao {
         plantedTimeOfDayMillis: Int?,
         plantingStock: com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType?,
         notes: String?,
+        iconKey: String? = null,
         updatedAt: Long,
     ): Int
 }

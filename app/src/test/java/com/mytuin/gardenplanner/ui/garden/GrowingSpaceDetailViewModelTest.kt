@@ -129,6 +129,7 @@ class GrowingSpaceDetailViewModelTest {
                 displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                 engine = RecommendationEngine(soilProfileEstimator),
                 clock = clock,
+                computeDispatcher = testDispatcher,
             )
         val handle = SavedStateHandle(mapOf(Routes.GROWING_SPACE_DETAIL_ARG_ID to spaceId))
         return GrowingSpaceDetailViewModel(
@@ -150,7 +151,7 @@ class GrowingSpaceDetailViewModelTest {
             evaluateSpaceRecommendations = evaluator,
             displayPreferencesRepository = FakeDisplayPreferencesRepository(),
             clock = clock,
-        )
+        ).also { it.computeDispatcher = testDispatcher }
     }
 
     @Test

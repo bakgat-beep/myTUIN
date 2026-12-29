@@ -31,6 +31,32 @@ interface InboxItemDao {
         """
     SELECT * FROM inbox_item
     WHERE garden_id = :gardenId
+      AND status = 'pending'
+      AND (muted_until IS NULL OR muted_until <= :nowMillis)
+    ORDER BY
+      CASE priority
+        WHEN 'critical' THEN 4
+        WHEN 'high' THEN 3
+        WHEN 'normal' THEN 2
+        WHEN 'low' THEN 1
+        ELSE 0
+      END DESC,
+      COALESCE(due_at, 9223372036854775807) ASC,
+      updated_at DESC,
+      id ASC
+    LIMIT :limit
+    """,
+    )
+    fun observeTopPriorityPendingForGarden(
+        gardenId: String,
+        nowMillis: Long,
+        limit: Int,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        """
+    SELECT * FROM inbox_item
+    WHERE garden_id = :gardenId
     ORDER BY created_at DESC
     """,
     )

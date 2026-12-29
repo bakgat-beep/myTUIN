@@ -39,6 +39,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -73,11 +77,8 @@ import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.planner.RecommendationSnapshotDialog
 import com.mytuin.gardenplanner.ui.sources.SourceCitationBadge
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 
 @Suppress("LongParameterList")
@@ -97,13 +98,23 @@ fun UnifiedHistoryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var editingRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
+    var editingRecordKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val editingRecord =
+        remember(editingRecordKey, uiState) {
+            val key = editingRecordKey ?: return@remember null
+            val ready = uiState as? UnifiedHistoryUiState.Ready ?: return@remember null
+            ready.yearGroups
+                .asSequence()
+                .flatMap { it.items.asSequence() }
+                .mapNotNull { it.editableRecord }
+                .firstOrNull { it.savedKey == key }
+        }
     val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
 
     UnifiedHistoryDialogsOverlay(
         uiState = uiState,
         editingRecord = editingRecord,
-        onDismissEdit = { editingRecord = null },
+        onDismissEdit = { editingRecordKey = null },
         onEditSaved = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
         onDismissSnapshot = viewModel::dismissRecommendationSnapshot,
         onSpaceClick = onSpaceClick,
@@ -111,21 +122,25 @@ fun UnifiedHistoryScreen(
         onSourceClick = onSourceClick,
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.testTag("unified_history_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("unified_history_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             UnifiedHistoryTopBar(
                 onNavigateBack = onNavigateBack,
                 onOpenDecisionHistory = onOpenDecisionHistory,
                 onOpenMapHistory = onOpenMapHistory,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { innerPadding ->
         UnifiedHistoryContent(
             uiState = uiState,
             viewModel = viewModel,
-            onEditRecord = { editingRecord = it },
+            onEditRecord = { editingRecordKey = it.savedKey },
             onOpenDecisionHistory = onOpenDecisionHistory,
             onSourceClick = onSourceClick,
             onItemClick = { item ->
@@ -186,8 +201,15 @@ private fun UnifiedHistoryTopBar(
     onNavigateBack: () -> Unit,
     onOpenDecisionHistory: () -> Unit,
     onOpenMapHistory: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
         title = { Text(stringResource(R.string.unified_history_title)) },
         navigationIcon = {
             IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("unified_history_back_button")) {
@@ -195,13 +217,23 @@ private fun UnifiedHistoryTopBar(
             }
         },
         actions = {
-            TextButton(onClick = onOpenDecisionHistory, modifier = Modifier.testTag("unified_history_decisions_button")) {
-                Icon(Icons.Filled.Insights, contentDescription = null)
-                Text(text = stringResource(R.string.unified_history_decisions_link), modifier = Modifier.padding(start = Spacing.xs))
+            IconButton(
+                onClick = onOpenDecisionHistory,
+                modifier = Modifier.testTag("unified_history_decisions_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Insights,
+                    contentDescription = stringResource(R.string.unified_history_decisions_link),
+                )
             }
-            TextButton(onClick = onOpenMapHistory, modifier = Modifier.testTag("unified_history_map_timeline_button")) {
-                Icon(Icons.Filled.Map, contentDescription = null)
-                Text(text = stringResource(R.string.unified_history_map_view_action), modifier = Modifier.padding(start = Spacing.xs))
+            IconButton(
+                onClick = onOpenMapHistory,
+                modifier = Modifier.testTag("unified_history_map_timeline_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Map,
+                    contentDescription = stringResource(R.string.unified_history_map_view_action),
+                )
             }
         },
     )
@@ -231,7 +263,7 @@ private fun UnifiedHistoryContent(
                 modifier = modifier.fillMaxSize(),
             )
         UnifiedHistoryUiState.Error ->
-            ErrorState(message = stringResource(R.string.unified_history_error), modifier = modifier)
+            ErrorState(message = stringResource(R.string.unified_history_error), onRetry = viewModel::retry, modifier = modifier)
         is UnifiedHistoryUiState.Ready ->
             UnifiedHistoryReadyBody(
                 state = uiState,
@@ -515,13 +547,8 @@ private fun HistoryItemMetadata(
     zoneId: ZoneId = ZoneOffset.UTC,
 ) {
     val dateText =
-        remember(item.timestampMillis, zoneId) {
-            Instant
-                .ofEpochMilli(item.timestampMillis)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        }
+        com.mytuin.gardenplanner.ui.components.DateFormatters
+            .rememberMediumDate(item.timestampMillis, zoneId)
     val parts =
         buildList {
             add(dateText)
@@ -530,7 +557,7 @@ private fun HistoryItemMetadata(
             historyKindSubtitle(item.kind)?.let(::add)
         }
     Text(
-        text = parts.joinToString(" • "),
+        text = parts.joinToString(" · "),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -62,9 +62,11 @@ internal object RecommendationAdjacencyEvaluator {
         val targetGeom = context.space.geometry ?: return
         val allOtherSpaces =
             context.allSpacesInGarden
-                .filter { it.id != context.space.id && it.status == RecordStatus.ACTIVE && it.geometry != null }
-                .map { space ->
-                    NearbySpace(space, SpatialAdjacencyCalculator.minDistanceMetres(targetGeom, space.geometry!!))
+                .filter { it.id != context.space.id && it.status == RecordStatus.ACTIVE }
+                .mapNotNull { space ->
+                    space.geometry?.let { geom ->
+                        NearbySpace(space, SpatialAdjacencyCalculator.minDistanceMetres(targetGeom, geom))
+                    }
                 }.sortedBy { it.distanceM }
         val nearby = allOtherSpaces.filter { it.distanceM <= ADJACENCY_RADIUS_METRES }
         val shadeCandidates = allOtherSpaces.filter { it.distanceM <= MAX_SHADE_SEARCH_METRES }

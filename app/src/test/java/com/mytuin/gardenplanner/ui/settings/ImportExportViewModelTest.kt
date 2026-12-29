@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.settings
 
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.files.FileAccess
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
@@ -113,9 +114,9 @@ class ImportExportViewModelTest {
 
             val exportedJson = fileAccess.files["content://backup/complete.json"]
             assertNotNull(exportedJson)
-            assertTrue(
-                vm.uiState.value.statusMessage
-                    ?.contains("Complete backup exported") == true,
+            assertEquals(
+                BackupMessage.Resource(R.string.import_export_status_complete_exported, listOf(1, 0)),
+                vm.uiState.value.statusMessage,
             )
             assertNull(vm.uiState.value.errorMessage)
 
@@ -123,9 +124,9 @@ class ImportExportViewModelTest {
             assertFalse(vm.uiState.value.isCompleteBackup)
             vm.exportToUri("content://backup/selective.json")
             advanceUntilIdle()
-            assertTrue(
-                vm.uiState.value.statusMessage
-                    ?.contains("Selective export saved") == true,
+            assertEquals(
+                BackupMessage.Resource(R.string.import_export_status_selective_exported, listOf(1, 0)),
+                vm.uiState.value.statusMessage,
             )
 
             vm.selectComplete()
@@ -139,7 +140,10 @@ class ImportExportViewModelTest {
             advanceUntilIdle()
 
             vmNoGarden.exportToUri("content://backup/fail.json")
-            assertEquals("Create a garden before exporting a backup.", vmNoGarden.uiState.value.errorMessage)
+            assertEquals(
+                BackupMessage.Resource(R.string.import_export_error_no_garden),
+                vmNoGarden.uiState.value.errorMessage,
+            )
 
             seedGardenAndSpace()
             val vm = createViewModel()
@@ -147,7 +151,10 @@ class ImportExportViewModelTest {
 
             BackupSection.entries.forEach { vm.toggleSection(it) }
             vm.exportToUri("content://backup/empty.json")
-            assertEquals("Select at least one section to export.", vm.uiState.value.errorMessage)
+            assertEquals(
+                BackupMessage.Resource(R.string.import_export_error_no_sections),
+                vm.uiState.value.errorMessage,
+            )
         }
 
     @Test
@@ -198,10 +205,8 @@ class ImportExportViewModelTest {
 
             assertNull(exporterVm.uiState.value.preview)
             assertNotNull(exporterVm.uiState.value.lastResult)
-            assertTrue(
-                exporterVm.uiState.value.statusMessage
-                    ?.contains("Imported") == true,
-            )
+            val status = exporterVm.uiState.value.statusMessage
+            assertTrue(status is BackupMessage.Resource && status.resId == R.string.import_export_status_imported)
             assertEquals(2, gardenRepo.observeGardens(includeArchived = true).first().size)
         }
 
@@ -215,7 +220,7 @@ class ImportExportViewModelTest {
 
             vm.inspectUri("content://backup/unreadable.json")
             advanceUntilIdle()
-            assertEquals("Simulated read error", vm.uiState.value.errorMessage)
+            assertEquals(BackupMessage.Resource(R.string.import_export_error_read_failed), vm.uiState.value.errorMessage)
 
             vm.clearMessages()
             assertNull(vm.uiState.value.errorMessage)
@@ -224,7 +229,7 @@ class ImportExportViewModelTest {
             fileAccess.failNextWrite = true
             vm.exportToUri("content://backup/unwritable.json")
             advanceUntilIdle()
-            assertEquals("Simulated write error", vm.uiState.value.errorMessage)
+            assertEquals(BackupMessage.Resource(R.string.import_export_error_export_failed), vm.uiState.value.errorMessage)
 
             vm.clearPreview()
             assertNull(vm.uiState.value.preview)
@@ -352,6 +357,7 @@ class ImportExportViewModelTest {
                     sourceRepo,
                     rotationGroupRepo,
                     clock,
+                    FakeTransactionRunner(),
                 ),
             importGardenBackup =
                 ImportGardenBackup(
@@ -387,6 +393,7 @@ class ImportExportViewModelTest {
             plantRepository = plantRepo,
             fileAccess = fileAccess,
             clock = clock,
+            ioDispatcher = testDispatcher,
         )
     }
 

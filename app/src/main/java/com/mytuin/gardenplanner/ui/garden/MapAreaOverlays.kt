@@ -31,22 +31,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.validation.NumberInputParser
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
 import com.mytuin.gardenplanner.ui.components.labels.areaTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.util.Locale
 
 private const val MIN_AREA_DIMENSION_M = 0.5
 private const val DEFAULT_AREA_WIDTH_M = 4.0
@@ -68,7 +75,7 @@ internal fun SelectedAreaCard(
 ) {
     val typeLabel = stringResource(areaTypeLabelRes(kind.areaType))
     val title = kind.name.ifBlank { typeLabel }
-    val countLabel = stringResource(R.string.map_area_card_spaces_format, kind.spaceCount)
+    val countLabel = pluralStringResource(R.plurals.map_area_card_spaces_count, kind.spaceCount, kind.spaceCount)
     Card(
         modifier = modifier.widthIn(max = AREA_CARD_MAX_WIDTH),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -82,17 +89,23 @@ internal fun SelectedAreaCard(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "$typeLabel · $countLabel",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             kind.description?.takeIf { it.isNotBlank() }?.let { desc ->
                 Text(
                     text = desc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Row(
@@ -131,7 +144,7 @@ internal fun UnplacedAreaCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onPlace)
+                .clickable(role = Role.Button, onClick = onPlace)
                 .testTag("map_unplaced_area_${area.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -144,6 +157,8 @@ internal fun UnplacedAreaCard(
                 Text(
                     text = area.name,
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(areaTypeLabelRes(area.areaType)),
@@ -151,9 +166,12 @@ internal fun UnplacedAreaCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = onPlace) {
-                Text(stringResource(R.string.map_unplaced_place_action))
-            }
+            Text(
+                text = stringResource(R.string.map_unplaced_place_action),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = Spacing.s),
+            )
         }
     }
 }
@@ -169,15 +187,20 @@ internal fun QuickCreateAreaOnMapDialog(
         widthMetres: Double,
         lengthMetres: Double,
     ) -> Unit,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
 ) {
-    var name by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(AreaType.ZONE) }
-    var description by remember { mutableStateOf("") }
-    var widthText by remember { mutableStateOf(DEFAULT_AREA_WIDTH_M.toString()) }
-    var lengthText by remember { mutableStateOf(DEFAULT_AREA_LENGTH_M.toString()) }
-    val parsedWidth = parseValidAreaDimension(widthText)
-    val parsedLength = parseValidAreaDimension(lengthText)
-    val hasDimError = parsedWidth == null || parsedLength == null
+    val defaultWidth = formatQuickAreaDim(UnitConverter.lengthToDisplay(DEFAULT_AREA_WIDTH_M, unitSystem))
+    val defaultLength = formatQuickAreaDim(UnitConverter.lengthToDisplay(DEFAULT_AREA_LENGTH_M, unitSystem))
+    var name by rememberSaveable { mutableStateOf("") }
+    var nameTouched by rememberSaveable { mutableStateOf(false) }
+    var selectedType by rememberSaveable { mutableStateOf(AreaType.ZONE) }
+    var description by rememberSaveable { mutableStateOf("") }
+    var widthText by rememberSaveable(unitSystem) { mutableStateOf(defaultWidth) }
+    var lengthText by rememberSaveable(unitSystem) { mutableStateOf(defaultLength) }
+    val parsedWidthM = parseValidAreaDimensionMetres(widthText, unitSystem)
+    val parsedLengthM = parseValidAreaDimensionMetres(lengthText, unitSystem)
+    val hasDimError = parsedWidthM == null || parsedLengthM == null
+    val showNameError = nameTouched && name.isBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -185,16 +208,21 @@ internal fun QuickCreateAreaOnMapDialog(
         text = {
             QuickCreateAreaFormFields(
                 name = name,
-                onNameChange = { name = it },
+                showNameError = showNameError,
+                onNameChange = {
+                    nameTouched = true
+                    name = it
+                },
                 selectedType = selectedType,
                 onTypeSelect = { selectedType = it },
                 description = description,
                 onDescriptionChange = { description = it },
+                unitSystem = unitSystem,
                 widthText = widthText,
-                widthError = parsedWidth == null,
+                widthError = parsedWidthM == null,
                 onWidthChange = { widthText = it },
                 lengthText = lengthText,
-                lengthError = parsedLength == null,
+                lengthError = parsedLengthM == null,
                 onLengthChange = { lengthText = it },
                 showDimError = hasDimError,
             )
@@ -202,8 +230,9 @@ internal fun QuickCreateAreaOnMapDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (parsedWidth != null && parsedLength != null && name.isNotBlank()) {
-                        onConfirm(name.trim(), selectedType, description.trim().ifBlank { null }, parsedWidth, parsedLength)
+                    nameTouched = true
+                    if (parsedWidthM != null && parsedLengthM != null && name.isNotBlank()) {
+                        onConfirm(name.trim(), selectedType, description.trim().ifBlank { null }, parsedWidthM, parsedLengthM)
                     }
                 },
                 enabled = name.isNotBlank() && !hasDimError,
@@ -225,11 +254,13 @@ internal fun QuickCreateAreaOnMapDialog(
 @Composable
 private fun QuickCreateAreaFormFields(
     name: String,
+    showNameError: Boolean,
     onNameChange: (String) -> Unit,
     selectedType: AreaType,
     onTypeSelect: (AreaType) -> Unit,
     description: String,
     onDescriptionChange: (String) -> Unit,
+    unitSystem: UnitSystem,
     widthText: String,
     widthError: Boolean,
     onWidthChange: (String) -> Unit,
@@ -238,45 +269,45 @@ private fun QuickCreateAreaFormFields(
     onLengthChange: (String) -> Unit,
     showDimError: Boolean,
 ) {
+    val unitLabel = UnitConverter.lengthUnitLabel(unitSystem)
+    val minDisplay = formatQuickAreaDim(UnitConverter.lengthToDisplay(MIN_AREA_DIMENSION_M, unitSystem))
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(
             text = stringResource(R.string.map_quick_create_tap_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
-            label = { Text(stringResource(R.string.garden_detail_area_name_label)) },
-            placeholder = { Text(stringResource(R.string.map_quick_create_area_name_hint)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier.fillMaxWidth().testTag("map_quick_create_area_name"),
+        QuickCreateAreaNameField(
+            name = name,
+            showNameError = showNameError,
+            onNameChange = onNameChange,
         )
-        Text(text = stringResource(R.string.garden_detail_area_type_label), style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            AreaType.entries.forEach { type ->
-                FilterChip(
-                    selected = selectedType == type,
-                    onClick = { onTypeSelect(type) },
-                    label = { Text(stringResource(areaTypeLabelRes(type))) },
-                    modifier = Modifier.testTag("map_quick_create_area_type_${type.id}"),
-                )
-            }
-        }
+        QuickCreateAreaTypeRow(
+            selectedType = selectedType,
+            onTypeSelect = onTypeSelect,
+        )
         OutlinedTextField(
             value = description,
             onValueChange = onDescriptionChange,
             label = { Text(stringResource(R.string.garden_detail_area_desc_label)) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
             modifier = Modifier.fillMaxWidth().testTag("map_quick_create_area_desc"),
         )
-        AreaPresetChips(onSelect = { w, l ->
-            onWidthChange(w)
-            onLengthChange(l)
-        })
+        AreaPresetChips(
+            unitSystem = unitSystem,
+            onSelect = { w, l ->
+                onWidthChange(w)
+                onLengthChange(l)
+            },
+        )
         AreaDimensionFields(
+            unitLabel = unitLabel,
+            minDisplay = minDisplay,
             widthText = widthText,
             widthError = widthError,
             onWidthChange = onWidthChange,
@@ -288,9 +319,55 @@ private fun QuickCreateAreaFormFields(
     }
 }
 
+@Composable
+private fun QuickCreateAreaNameField(
+    name: String,
+    showNameError: Boolean,
+    onNameChange: (String) -> Unit,
+) {
+    val supportingTextRes =
+        if (showNameError) R.string.map_quick_create_name_error_blank else R.string.map_quick_create_name_required_hint
+    OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text(stringResource(R.string.garden_detail_area_name_label)) },
+        placeholder = { Text(stringResource(R.string.map_quick_create_area_name_hint)) },
+        isError = showNameError,
+        supportingText = { Text(text = stringResource(supportingTextRes)) },
+        singleLine = true,
+        keyboardOptions =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Next,
+            ),
+        modifier = Modifier.fillMaxWidth().testTag("map_quick_create_area_name"),
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickCreateAreaTypeRow(
+    selectedType: AreaType,
+    onTypeSelect: (AreaType) -> Unit,
+) {
+    Text(text = stringResource(R.string.garden_detail_area_type_label), style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        AreaType.entries.forEach { type ->
+            FilterChip(
+                selected = selectedType == type,
+                onClick = { onTypeSelect(type) },
+                label = { Text(stringResource(areaTypeLabelRes(type))) },
+                modifier = Modifier.testTag("map_quick_create_area_type_${type.id}"),
+            )
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun AreaDimensionFields(
+    unitLabel: String,
+    minDisplay: String,
     widthText: String,
     widthError: Boolean,
     onWidthChange: (String) -> Unit,
@@ -303,25 +380,25 @@ private fun AreaDimensionFields(
         OutlinedTextField(
             value = widthText,
             onValueChange = onWidthChange,
-            label = { Text(stringResource(R.string.map_quick_create_space_width_label)) },
+            label = { Text(stringResource(R.string.map_quick_create_space_width_unit_label, unitLabel)) },
             isError = widthError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
             modifier = Modifier.weight(1f).testTag("map_quick_create_area_width"),
         )
         OutlinedTextField(
             value = lengthText,
             onValueChange = onLengthChange,
-            label = { Text(stringResource(R.string.map_quick_create_space_length_label)) },
+            label = { Text(stringResource(R.string.map_quick_create_space_length_unit_label, unitLabel)) },
             isError = lengthError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.weight(1f).testTag("map_quick_create_area_length"),
         )
     }
     if (showDimError) {
         Text(
-            text = stringResource(R.string.map_quick_create_area_dim_error),
+            text = stringResource(R.string.map_quick_create_area_dim_error_unit, minDisplay, unitLabel),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("map_quick_create_area_dim_error"),
@@ -330,25 +407,46 @@ private fun AreaDimensionFields(
 }
 
 @Composable
-private fun AreaPresetChips(onSelect: (width: String, length: String) -> Unit) {
-    val unitLabel = "m"
+private fun AreaPresetChips(
+    unitSystem: UnitSystem,
+    onSelect: (width: String, length: String) -> Unit,
+) {
+    val unitLabel = UnitConverter.lengthUnitLabel(unitSystem)
     val presets =
-        listOf(
-            stringResource(R.string.map_quick_size_preset_format, "3", "3", unitLabel) to ("3.0" to "3.0"),
-            stringResource(R.string.map_quick_size_preset_format, "4", "3", unitLabel) to ("4.0" to "3.0"),
-            stringResource(R.string.map_quick_size_preset_format, "6", "4", unitLabel) to ("6.0" to "4.0"),
-        )
+        when (unitSystem) {
+            UnitSystem.METRIC ->
+                listOf(
+                    Triple("3", "3", "3.0" to "3.0"),
+                    Triple("4", "3", "4.0" to "3.0"),
+                    Triple("6", "4", "6.0" to "4.0"),
+                )
+            UnitSystem.IMPERIAL ->
+                listOf(
+                    Triple("10", "10", "10.0" to "10.0"),
+                    Triple("12", "10", "12.0" to "10.0"),
+                    Triple("20", "12", "20.0" to "12.0"),
+                )
+        }
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        presets.forEach { (label, dims) ->
+        presets.forEach { (wLabel, lLabel, dims) ->
             AssistChip(
                 onClick = { onSelect(dims.first, dims.second) },
-                label = { Text(label) },
+                label = { Text(stringResource(R.string.map_quick_size_preset_format, wLabel, lLabel, unitLabel)) },
             )
         }
     }
 }
 
-private fun parseValidAreaDimension(raw: String): Double? = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it >= MIN_AREA_DIMENSION_M }
+private fun parseValidAreaDimensionMetres(
+    raw: String,
+    unitSystem: UnitSystem,
+): Double? =
+    NumberInputParser
+        .parseFiniteDouble(raw)
+        ?.let { UnitConverter.lengthToMetres(it, unitSystem) }
+        ?.takeIf { it >= MIN_AREA_DIMENSION_M }
+
+private fun formatQuickAreaDim(value: Double): String = String.format(Locale.US, "%.1f", value).removeSuffix(".0")

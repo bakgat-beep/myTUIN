@@ -35,9 +35,21 @@ class UpdateGardenLocation
             gardenId: String,
             location: NewGardenLocation,
         ) {
+            val normalized =
+                location.copy(
+                    countryCode = location.countryCode?.trim()?.ifBlank { null },
+                    region = location.region?.trim()?.ifBlank { null },
+                    locality = location.locality?.trim()?.ifBlank { null },
+                    timezone = location.timezone?.trim()?.ifBlank { null },
+                )
+            GardenLocationValidator.validate(
+                latitude = normalized.latitude,
+                longitude = normalized.longitude,
+                timezone = normalized.timezone,
+            )
             repository.updateLocation(
                 id = gardenId,
-                location = location,
+                location = normalized,
                 updatedAt = clock.nowMillis(),
             )
         }

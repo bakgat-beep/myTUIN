@@ -10,6 +10,19 @@ data class AreaChildCounts(
     val spatialObjectCount: Int = 0,
 )
 
+enum class GardenDetailError {
+    GARDEN_NAME_EMPTY,
+    UPDATE_DETAILS_FAILED,
+    ACTIVATE_FAILED,
+    SET_ACTIVE_FAILED,
+    LOCATION_UNDO_FAILED,
+    AREA_NAME_EMPTY,
+    AREA_CREATE_FAILED,
+    AREA_UPDATE_FAILED,
+    AREA_ARCHIVE_FAILED,
+    AREA_RESTORE_FAILED,
+}
+
 /**
  * State for Garden Detail.
  *
@@ -34,9 +47,10 @@ data class GardenDetailUiState(
     val showEditDetailsDialog: Boolean = false,
     val showAddAreaDialog: Boolean = false,
     val editingArea: Area? = null,
-    val editDetailsError: String? = null,
-    val areaError: String? = null,
-    val editAreaError: String? = null,
+    val editDetailsError: GardenDetailError? = null,
+    val areaError: GardenDetailError? = null,
+    val editAreaError: GardenDetailError? = null,
+    val actionError: GardenDetailError? = null,
     val savedEvent: SavedEvent? = null,
 ) {
     /** Non-null after a successful save; drives the snackbar and undo. */

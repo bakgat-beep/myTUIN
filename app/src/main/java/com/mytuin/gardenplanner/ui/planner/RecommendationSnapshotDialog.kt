@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.recommendation.RecommendationEvidence
@@ -34,6 +35,8 @@ import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
 import com.mytuin.gardenplanner.domain.usecases.recommendation.RecommendationSnapshot
 import com.mytuin.gardenplanner.domain.usecases.recommendation.ResolvedRecommendationEvidence
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.platform.time.SystemClock
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
@@ -46,11 +49,8 @@ import com.mytuin.gardenplanner.ui.components.labels.suitabilityDimensionLabelRe
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.sources.SourceStatusPill
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 private val SNAPSHOT_DIALOG_MAX_HEIGHT = 480.dp
 
@@ -59,15 +59,15 @@ private val SNAPSHOT_DIALOG_MAX_HEIGHT = 480.dp
 fun RecommendationSnapshotDialog(
     snapshot: RecommendationSnapshot,
     zoneId: ZoneId = ZoneOffset.UTC,
-    nowMillis: Long = System.currentTimeMillis(),
+    nowMillis: Long = 0L,
     onDismiss: () -> Unit,
     onOpenSpace: ((String) -> Unit)? = null,
     onOpenPlan: ((String) -> Unit)? = null,
     onOpenSource: ((String) -> Unit)? = null,
 ) {
     val rec = snapshot.recommendation
-    val isExpired = rec.status == RecommendationStatus.EXPIRED || (rec.expiresAt != null && rec.expiresAt <= nowMillis)
-    val dateFormatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
+    val effectiveNowMillis = if (nowMillis > 0L) nowMillis else remember { SystemClock().nowMillis() }
+    val isExpired = rec.status == RecommendationStatus.EXPIRED || (rec.expiresAt != null && rec.expiresAt <= effectiveNowMillis)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -78,7 +78,6 @@ fun RecommendationSnapshotDialog(
                 snapshot = snapshot,
                 isExpired = isExpired,
                 zoneId = zoneId,
-                dateFormatter = dateFormatter,
                 onOpenPlan = onOpenPlan,
                 onOpenSource = onOpenSource,
             )
@@ -115,7 +114,7 @@ private fun SnapshotDialogTitle(snapshot: RecommendationSnapshot) {
                 listOfNotNull(
                     stringResource(activityTypeLabelRes(rec.recommendationType)),
                     snapshot.spaceName,
-                ).joinToString(" · "),
+                ).joinToString(stringResource(R.string.common_dot_separator)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -128,7 +127,6 @@ private fun SnapshotDialogBody(
     snapshot: RecommendationSnapshot,
     isExpired: Boolean,
     zoneId: ZoneId,
-    dateFormatter: DateTimeFormatter,
     onOpenPlan: ((String) -> Unit)?,
     onOpenSource: ((String) -> Unit)?,
 ) {
@@ -144,7 +142,6 @@ private fun SnapshotDialogBody(
             rec = snapshot.recommendation,
             isExpired = isExpired,
             zoneId = zoneId,
-            dateFormatter = dateFormatter,
         )
         SnapshotFactorsSection(factors = snapshot.factors)
         if (snapshot.resolvedEvidence.isNotEmpty() || snapshot.evidence.isNotEmpty()) {
@@ -158,7 +155,6 @@ private fun SnapshotDialogBody(
             SnapshotDecisionsSection(
                 decisions = snapshot.decisions,
                 zoneId = zoneId,
-                dateFormatter = dateFormatter,
                 onOpenPlan = onOpenPlan,
             )
         }
@@ -171,26 +167,9 @@ private fun SnapshotMetadataHeader(
     rec: com.mytuin.gardenplanner.domain.model.recommendation.Recommendation,
     isExpired: Boolean,
     zoneId: ZoneId,
-    dateFormatter: DateTimeFormatter,
 ) {
-    val createdText =
-        remember(rec.createdAt, zoneId) {
-            Instant
-                .ofEpochMilli(rec.createdAt)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(dateFormatter)
-        }
-    val expiresText =
-        remember(rec.expiresAt, zoneId) {
-            rec.expiresAt?.let {
-                Instant
-                    .ofEpochMilli(it)
-                    .atZone(zoneId)
-                    .toLocalDate()
-                    .format(dateFormatter)
-            }
-        }
+    val createdText = DateFormatters.rememberMediumDate(rec.createdAt, zoneId)
+    val expiresText = rec.expiresAt?.let { DateFormatters.rememberMediumDate(it, zoneId) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -210,7 +189,7 @@ private fun SnapshotMetadataHeader(
             listOfNotNull(
                 stringResource(R.string.rec_snapshot_created_format, createdText),
                 expiresText?.let { stringResource(R.string.rec_snapshot_expires_format, it) },
-            ).joinToString(" · "),
+            ).joinToString(stringResource(R.string.common_dot_separator)),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -246,9 +225,13 @@ private fun SnapshotFactorsSection(factors: List<RecommendationFactor>) {
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(Spacing.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(modifier = Modifier.padding(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         Text(
-                            text = listOfNotNull("$dimLabel: $resLabel", reasonLabel).joinToString(" · "),
+                            text =
+                                listOfNotNull(
+                                    stringResource(R.string.common_label_value_format, dimLabel, resLabel),
+                                    reasonLabel,
+                                ).joinToString(stringResource(R.string.common_dot_separator)),
                             style = MaterialTheme.typography.labelMedium,
                         )
                         factor.notes?.takeIf { it.isNotBlank() }?.let { notes ->
@@ -271,12 +254,13 @@ private fun SnapshotEvidenceSection(
     rawEvidence: List<RecommendationEvidence>,
     onOpenSource: ((String) -> Unit)?,
 ) {
+    val unnamedSource = stringResource(R.string.rec_evidence_unnamed_source)
     val items =
         resolvedEvidence.ifEmpty {
             rawEvidence.map { item ->
                 ResolvedRecommendationEvidence(
                     evidence = item,
-                    title = item.notes?.takeIf { it.isNotBlank() } ?: item.sourceId,
+                    title = item.notes?.takeIf { it.isNotBlank() } ?: unnamedSource,
                 )
             }
         }
@@ -307,7 +291,7 @@ private fun SnapshotEvidenceEntryCard(
                 if (sourceId != null && onOpenSource != null) {
                     base
                         .defaultMinSize(minHeight = 48.dp)
-                        .clickable { onOpenSource(sourceId) }
+                        .clickable(role = Role.Button) { onOpenSource(sourceId) }
                         .testTag("rec_evidence_source_$sourceId")
                 } else {
                     base
@@ -332,7 +316,7 @@ private fun SnapshotEvidenceEntryCard(
                 }
             }
             Text(
-                text = listOfNotNull(srcLabel, roleLabel).joinToString(" · "),
+                text = listOfNotNull(srcLabel, roleLabel).joinToString(stringResource(R.string.common_dot_separator)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -358,19 +342,13 @@ private fun SnapshotEvidenceEntryCard(
 private fun SnapshotDecisionsSection(
     decisions: List<UserDecision>,
     zoneId: ZoneId,
-    dateFormatter: DateTimeFormatter,
     onOpenPlan: ((String) -> Unit)?,
 ) {
     HorizontalDivider()
     Text(text = stringResource(R.string.rec_snapshot_decisions_title), style = MaterialTheme.typography.titleSmall)
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         decisions.forEach { decision ->
-            val dateText =
-                Instant
-                    .ofEpochMilli(decision.decidedAt)
-                    .atZone(zoneId)
-                    .toLocalDate()
-                    .format(dateFormatter)
+            val dateText = DateFormatters.rememberMediumDate(decision.decidedAt, zoneId)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,7 +356,12 @@ private fun SnapshotDecisionsSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${stringResource(userDecisionTypeLabelRes(decision.decisionType))} · $dateText",
+                        text =
+                            stringResource(
+                                R.string.common_dot_pair_format,
+                                stringResource(userDecisionTypeLabelRes(decision.decisionType)),
+                                dateText,
+                            ),
                         style = MaterialTheme.typography.labelMedium,
                     )
                     decision.reason?.takeIf { it.isNotBlank() }?.let { reason ->
@@ -391,7 +374,10 @@ private fun SnapshotDecisionsSection(
                 }
                 val planId = decision.planId
                 if (planId != null && onOpenPlan != null) {
-                    TextButton(onClick = { onOpenPlan(planId) }) {
+                    TextButton(
+                        onClick = { onOpenPlan(planId) },
+                        modifier = Modifier.testTag("rec_snapshot_open_plan_$planId"),
+                    ) {
                         Text(stringResource(R.string.decision_history_open_plan_action))
                     }
                 }

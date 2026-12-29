@@ -46,6 +46,8 @@ import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.ui.components.PlantIconPickerField
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
@@ -69,9 +71,13 @@ internal fun EditPlantInstanceDialog(
         date: LocalDate,
         stock: PlantingStockType?,
         notes: String,
+        iconKey: String?,
     ) -> Unit,
     defaultDate: LocalDate = LocalDate.now(ZoneOffset.UTC),
     currentCultivar: Cultivar? = null,
+    parentPlantName: String? = null,
+    parentPlantFamily: String? = null,
+    parentPlantIconKey: String? = null,
 ) {
     var name by rememberSaveable(instance.id) { mutableStateOf(instance.name.orEmpty()) }
     var quantityText by rememberSaveable(instance.id) { mutableStateOf(instance.quantity?.toString().orEmpty()) }
@@ -80,6 +86,7 @@ internal fun EditPlantInstanceDialog(
     var date by rememberSaveable(instance.id) { mutableStateOf(instance.initialEditableDate(defaultDate)) }
     var selectedStock by rememberSaveable(instance.id) { mutableStateOf(instance.plantingStock) }
     var notes by rememberSaveable(instance.id) { mutableStateOf(instance.notes.orEmpty()) }
+    var selectedIconKey by rememberSaveable(instance.id) { mutableStateOf(instance.iconKey) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
     val displayedCultivars =
@@ -120,13 +127,24 @@ internal fun EditPlantInstanceDialog(
                 onSelectStock = { selectedStock = it },
                 notes = notes,
                 onNotesChange = { notes = it },
+                selectedIconKey = selectedIconKey,
+                onSelectIconKey = { selectedIconKey = it },
+                automaticIcon =
+                    PlantIconResolver.resolve(
+                        plantId = instance.plantId,
+                        plantName = name.ifBlank { parentPlantName },
+                        canonicalName = parentPlantName,
+                        family = parentPlantFamily,
+                        plantIconKey = parentPlantIconKey,
+                        cultivarIconKey = displayedCultivars.firstOrNull { it.id == selectedCultivarId }?.iconKey,
+                    ),
                 errorMessage = errorMessage,
             )
         },
         confirmButton = {
             EditPlantSaveButton(
                 isSaving = isSaving,
-                onClick = { onSave(name, quantityText, selectedCultivarId, isPlanted, date, selectedStock, notes) },
+                onClick = { onSave(name, quantityText, selectedCultivarId, isPlanted, date, selectedStock, notes, selectedIconKey) },
             )
         },
         dismissButton = {
@@ -176,6 +194,9 @@ private fun EditPlantInstanceFormBody(
     onSelectStock: (PlantingStockType?) -> Unit,
     notes: String,
     onNotesChange: (String) -> Unit,
+    selectedIconKey: String?,
+    onSelectIconKey: (String?) -> Unit,
+    automaticIcon: com.mytuin.gardenplanner.ui.components.PlantIconKind,
     errorMessage: String?,
 ) {
     Column(
@@ -214,6 +235,13 @@ private fun EditPlantInstanceFormBody(
             label = { Text(stringResource(R.string.create_plant_notes_label)) },
             minLines = 2,
             modifier = Modifier.fillMaxWidth().testTag("edit_plant_notes_field"),
+        )
+        PlantIconPickerField(
+            selectedIconKey = selectedIconKey,
+            automaticIcon = automaticIcon,
+            onSelect = onSelectIconKey,
+            inheritedLabel = true,
+            testTagPrefix = "edit_plant_icon",
         )
         errorMessage?.let { msg ->
             Text(text = msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -263,7 +291,7 @@ private fun EditTimingAndStockSection(
         PlantingStockType.entries.filter { it != PlantingStockType.UNKNOWN }.forEach { stock ->
             FilterChip(
                 selected = selectedStock == stock,
-                onClick = { onSelectStock(stock) },
+                onClick = { onSelectStock(if (selectedStock == stock) null else stock) },
                 label = { Text(stringResource(plantingStockTypeLabelRes(stock))) },
                 modifier = Modifier.testTag("edit_plant_stock_${stock.id}"),
             )

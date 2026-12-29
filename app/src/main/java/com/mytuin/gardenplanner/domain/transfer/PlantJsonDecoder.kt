@@ -120,6 +120,7 @@ internal object PlantJsonDecoder {
                 dataOrigin = origin,
                 packId = obj.fields["packId"].asStringOrNull(),
                 packVersion = obj.fields["packVersion"].asStringOrNull(),
+                iconKey = obj.fields["iconKey"].asStringOrNull(),
             )
         }
     }
@@ -222,6 +223,7 @@ internal object PlantJsonDecoder {
                 updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,
                 dataOrigin = origin,
                 packId = obj.fields["packId"].asStringOrNull(),
+                iconKey = obj.fields["iconKey"].asStringOrNull(),
             )
         }
     }
@@ -485,20 +487,30 @@ internal object PlantJsonDecoder {
                 ValidationIssue(IssueSeverity.ERROR, "$path.gardenId", "User-defined rotation group requires gardenId.")
             return null
         }
-        return if (listOf(id, name, groupType, status).any { it == null }) {
-            null
-        } else {
-            RotationGroup(
-                id = id!!,
-                name = name!!,
-                groupType = groupType!!,
-                status = status!!,
-                gardenId = gardenId,
-                description = obj.fields["description"].asStringOrNull(),
-                createdAt = obj.fields["createdAt"].asLongOrNull() ?: 0L,
-                updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,
-            )
-        }
+        return buildRotationGroup(id, name, groupType, status, gardenId, obj)
+    }
+
+    @Suppress("LongParameterList")
+    private fun buildRotationGroup(
+        id: String?,
+        name: String?,
+        groupType: RotationGroupType?,
+        status: RecordStatus?,
+        gardenId: String?,
+        obj: JsonValue.JsonObject,
+    ): RotationGroup? {
+        if (id == null || name == null) return null
+        if (groupType == null || status == null) return null
+        return RotationGroup(
+            id = id,
+            name = name,
+            groupType = groupType,
+            status = status,
+            gardenId = gardenId,
+            description = obj.fields["description"].asStringOrNull(),
+            createdAt = obj.fields["createdAt"].asLongOrNull() ?: 0L,
+            updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,
+        )
     }
 
     private fun validateBound(

@@ -192,6 +192,7 @@ class PlantsViewModelTest {
         displayPreferencesRepository = FakeDisplayPreferencesRepository(),
         engine = RecommendationEngine(SoilProfileEstimator()),
         clock = FakeClock(1_000L),
+        computeDispatcher = dispatcher,
     )
 
     private fun sampleInstance(
@@ -264,7 +265,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             assertEquals(3, vm.uiState.value.filteredMyPlants.size)
@@ -337,7 +339,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             assertEquals(
@@ -391,7 +394,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             vm.onSearchQueryChange("Aubergine")
@@ -452,7 +456,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             assertEquals(false, vm.uiState.value.isLoading)
@@ -520,7 +525,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             vm.onFilterOriginSelected(PlantOriginFilter.CUSTOM_ONLY)
@@ -592,7 +598,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             vm.onCategorySelected(PlantCategory.HERBS)
@@ -676,7 +683,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             vm.onToggleSuitableNowOnly()
@@ -754,7 +762,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             assertEquals(
@@ -831,7 +840,8 @@ class PlantsViewModelTest {
                             FakeClock(1_000L),
                             FakeTransactionRunner(),
                         ),
-                )
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                ).also { it.computeDispatcher = dispatcher }
             testScheduler.advanceUntilIdle()
 
             // Before evaluation settles after toggling suitableNowOnly, do not flash unevaluated plants.

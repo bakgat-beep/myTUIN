@@ -56,6 +56,7 @@ data class Plant(
     val dataOrigin: DataOrigin = DataOrigin.BUILT_IN,
     val packId: String? = null,
     val packVersion: String? = null,
+    val iconKey: String? = null,
 )
 
 private const val EXAMPLE_PLANT_ID_PREFIX = "plant_example_"

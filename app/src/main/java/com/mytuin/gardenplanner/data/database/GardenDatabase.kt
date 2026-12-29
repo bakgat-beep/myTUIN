@@ -18,6 +18,7 @@ import com.mytuin.gardenplanner.data.dao.HarvestDao
 import com.mytuin.gardenplanner.data.dao.HarvestLossDao
 import com.mytuin.gardenplanner.data.dao.InboxItemDao
 import com.mytuin.gardenplanner.data.dao.MeasurementDao
+import com.mytuin.gardenplanner.data.dao.MediaAttachmentDao
 import com.mytuin.gardenplanner.data.dao.ObservationDao
 import com.mytuin.gardenplanner.data.dao.PlanDao
 import com.mytuin.gardenplanner.data.dao.PlanTargetDao
@@ -43,6 +44,7 @@ import com.mytuin.gardenplanner.data.dao.SourceDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectHistoryDao
 import com.mytuin.gardenplanner.data.dao.UserDecisionDao
+import com.mytuin.gardenplanner.data.dao.WeatherCacheDao
 import com.mytuin.gardenplanner.data.entities.ActivityEntity
 import com.mytuin.gardenplanner.data.entities.AreaEntity
 import com.mytuin.gardenplanner.data.entities.CultivarEntity
@@ -58,6 +60,7 @@ import com.mytuin.gardenplanner.data.entities.HarvestEntity
 import com.mytuin.gardenplanner.data.entities.HarvestLossEntity
 import com.mytuin.gardenplanner.data.entities.InboxItemEntity
 import com.mytuin.gardenplanner.data.entities.MeasurementEntity
+import com.mytuin.gardenplanner.data.entities.MediaAttachmentEntity
 import com.mytuin.gardenplanner.data.entities.ObservationEntity
 import com.mytuin.gardenplanner.data.entities.PlanEntity
 import com.mytuin.gardenplanner.data.entities.PlanTargetEntity
@@ -83,8 +86,9 @@ import com.mytuin.gardenplanner.data.entities.SourceEntity
 import com.mytuin.gardenplanner.data.entities.SpatialObjectEntity
 import com.mytuin.gardenplanner.data.entities.SpatialObjectHistoryEntity
 import com.mytuin.gardenplanner.data.entities.UserDecisionEntity
+import com.mytuin.gardenplanner.data.entities.WeatherCacheEntity
 
-const val GARDEN_DATABASE_VERSION: Int = 32
+const val GARDEN_DATABASE_VERSION: Int = 37
 
 /**
  * The V1 Room database.
@@ -123,9 +127,14 @@ const val GARDEN_DATABASE_VERSION: Int = 32
  *   v30 — adds plant/cultivar provenance columns and cultivar_override table.
  *   v31 — adds Activity.intervention_type and Harvest.preservation_method.
  *   v32 — adds Problem.resolved_at.
+ *   v33 — adds optional icon_key to plant and plant_instance.
+ *   v34 — adds optional icon_key to cultivar (v32->v34 via Migrations.MIGRATION_32_34; v33->v34 via Migrations.MIGRATION_33_34).
+ *   v35 — adds unique index on cultivar(plant_id, name) and COLLATE NOCASE on plant_alias.alias (Migrations.MIGRATION_34_35).
+ *   v36 — adds media_attachment, weather_cache, garden frost profile columns, and flexible plan recurrence columns (Migrations.MIGRATION_35_36).
+ *   v37 — adds composite (garden_id, date/timestamp) indexes on activity, observation, measurement, harvest, and plan (Migrations.MIGRATION_36_37).
  *
- * All migrations are @AutoMigration. Room derives the SQL from the
- * schema diff at compile time.
+ * Most migrations are @AutoMigration; data and collation migrations
+ * live in Migrations.kt (MIGRATION_19_20, MIGRATION_32_34, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37).
  *
  * fallbackToDestructiveMigration is never used.
  */
@@ -171,6 +180,8 @@ const val GARDEN_DATABASE_VERSION: Int = 32
         PlanEntity::class,
         PlanTargetEntity::class,
         SourceEntity::class,
+        MediaAttachmentEntity::class,
+        WeatherCacheEntity::class,
     ],
     version = GARDEN_DATABASE_VERSION,
     exportSchema = true,
@@ -286,4 +297,8 @@ abstract class GardenDatabase : RoomDatabase() {
     abstract fun experimentLinkDao(): ExperimentLinkDao
 
     abstract fun inboxItemDao(): InboxItemDao
+
+    abstract fun mediaAttachmentDao(): MediaAttachmentDao
+
+    abstract fun weatherCacheDao(): WeatherCacheDao
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,12 +36,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +54,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossCause
 import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossSeverityLabelRes
@@ -135,19 +139,22 @@ fun QuickLogSnackbarEffect(
     val undoLabel = if (event.result.recordId != null) stringResource(R.string.undo_action) else null
     val undoneMsg = stringResource(R.string.quick_log_undone_message)
     LaunchedEffect(event) {
-        val snackbarResult =
-            snackbarHostState.showSnackbar(
-                QuickLogSnackbarVisuals(
-                    message = savedMsg,
-                    actionLabel = undoLabel,
-                    savedResult = event.result,
-                ),
-            )
-        if (snackbarResult == SnackbarResult.ActionPerformed) {
-            event.undoAction()
-            snackbarHostState.showSnackbar(undoneMsg)
+        try {
+            val snackbarResult =
+                snackbarHostState.showSnackbar(
+                    QuickLogSnackbarVisuals(
+                        message = savedMsg,
+                        actionLabel = undoLabel,
+                        savedResult = event.result,
+                    ),
+                )
+            if (snackbarResult == SnackbarResult.ActionPerformed) {
+                event.undoAction()
+                snackbarHostState.showSnackbar(undoneMsg)
+            }
+        } finally {
+            onHandled()
         }
-        onHandled()
     }
 }
 
@@ -177,7 +184,7 @@ fun QuickLogDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.padding(horizontal = Spacing.screenMargin),
+        modifier = Modifier.padding(horizontal = Spacing.screenMargin).widthIn(max = 560.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(text = quickLogTitle(mode), style = MaterialTheme.typography.titleLarge) },
         text = { QuickLogBody(mode = mode, uiState = uiState, viewModel = viewModel, modifier = modifier) },
@@ -194,7 +201,7 @@ fun QuickLogDialog(
                 modifier = Modifier.testTag("quick_log_save_button"),
             ) {
                 if (uiState.isSaving) {
-                    CircularProgressIndicator(modifier = Modifier.size(Spacing.m))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
                     Text(stringResource(R.string.form_action_save))
                 }
@@ -239,8 +246,11 @@ private fun quickLogTitle(mode: QuickLogMode): String =
         QuickLogMode.HarvestLoss -> stringResource(R.string.quick_log_harvest_loss_title)
         QuickLogMode.Observe -> stringResource(R.string.quick_log_observe_title)
         is QuickLogMode.GeneralActivity ->
-            "${stringResource(R.string.quick_log_activity_title)}: " +
-                stringResource(activityTypeLabelRes(mode.activityType))
+            stringResource(
+                R.string.common_label_value_format,
+                stringResource(R.string.quick_log_activity_title),
+                stringResource(activityTypeLabelRes(mode.activityType)),
+            )
     }
 
 @Composable
@@ -335,7 +345,12 @@ private fun RecordDateRow(
     recordDate: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
 ) {
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    val locale = DateFormatters.currentLocale()
+    val formattedDate =
+        remember(recordDate, locale) {
+            DateFormatters.formatMediumDate(recordDate, locale)
+        }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -343,7 +358,7 @@ private fun RecordDateRow(
     ) {
         Column {
             Text(text = stringResource(R.string.quick_log_date_label), style = MaterialTheme.typography.labelMedium)
-            Text(text = recordDate.toString(), style = MaterialTheme.typography.bodyMedium)
+            Text(text = formattedDate, style = MaterialTheme.typography.bodyMedium)
         }
         OutlinedButton(
             onClick = { showDatePicker = true },
@@ -418,7 +433,10 @@ private fun TargetSelectorsSection(
                 modifier = Modifier.testTag("quick_log_plant_none"),
             )
             uiState.plantInstances.forEach { plant ->
-                val label = uiState.plantLabels[plant.id] ?: plant.name ?: "Crop #${plant.id.takeLast(ID_SUFFIX_CHARS)}"
+                val label =
+                    uiState.plantLabels[plant.id]
+                        ?: plant.name
+                        ?: stringResource(R.string.quick_log_plant_fallback_format, plant.id.takeLast(ID_SUFFIX_CHARS))
                 FilterChip(
                     selected = uiState.selectedPlantInstanceId == plant.id,
                     onClick = { viewModel.selectPlantInstance(plant.id) },
@@ -556,14 +574,14 @@ private fun QuantityAndUnitSection(
             FilterChip(
                 selected = uiState.selectedDisplayUnit == option,
                 onClick = { viewModel.setDisplayUnit(option) },
-                label = { Text(option.label) },
+                label = { Text(stringResource(option.labelRes)) },
                 modifier = Modifier.testTag("quick_log_unit_${option.id}"),
             )
         }
     }
 }
 
-private fun unitOptionsForMode(
+internal fun unitOptionsForMode(
     mode: QuickLogMode,
     unitSystem: UnitSystem,
 ): List<QuickLogDisplayUnit> =

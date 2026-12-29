@@ -38,18 +38,27 @@ class CreateGarden
                     reason = "Name must not be blank",
                 )
             }
+            val trimmedCountry = newGarden.countryCode?.trim()?.ifBlank { null }
+            val trimmedRegion = newGarden.region?.trim()?.ifBlank { null }
+            val trimmedLocality = newGarden.locality?.trim()?.ifBlank { null }
+            val trimmedTimezone = newGarden.timezone?.trim()?.ifBlank { null }
+            GardenLocationValidator.validate(
+                latitude = newGarden.latitude,
+                longitude = newGarden.longitude,
+                timezone = trimmedTimezone,
+            )
             val now = clock.nowMillis()
             val garden =
                 Garden(
                     id = idGenerator.newGardenId(),
                     name = trimmedName,
                     description = newGarden.description?.trim()?.ifBlank { null },
-                    countryCode = newGarden.countryCode,
-                    region = newGarden.region,
-                    locality = newGarden.locality,
+                    countryCode = trimmedCountry,
+                    region = trimmedRegion,
+                    locality = trimmedLocality,
                     latitude = newGarden.latitude,
                     longitude = newGarden.longitude,
-                    timezone = newGarden.timezone,
+                    timezone = trimmedTimezone,
                     hemisphere = newGarden.hemisphere,
                     status = RecordStatus.DRAFT,
                     createdAt = now,

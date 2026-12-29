@@ -2,6 +2,7 @@ package com.mytuin.gardenplanner.ui.problem
 
 import com.mytuin.gardenplanner.domain.usecases.problem.ArchiveProblem
 import com.mytuin.gardenplanner.domain.usecases.problem.CreateProblem
+import com.mytuin.gardenplanner.domain.usecases.problem.RestoreProblem
 import com.mytuin.gardenplanner.domain.usecases.problem.UpdateProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -48,6 +49,7 @@ class GardenProblemsViewModelTest {
             createProblem = CreateProblem(repository, idGenerator, clock),
             updateProblemStatus = UpdateProblemStatus(repository, clock),
             archiveProblem = ArchiveProblem(repository, clock),
+            restoreProblem = RestoreProblem(repository, clock),
         )
     }
 
@@ -74,7 +76,7 @@ class GardenProblemsViewModelTest {
             advanceUntilIdle()
 
             assertFalse(succeeded)
-            assertNotNull(viewModel.uiState.value.errorMessage)
+            assertEquals(com.mytuin.gardenplanner.R.string.problems_name_error, viewModel.uiState.value.errorMessageRes)
             assertTrue(repository.snapshot().isEmpty())
         }
 

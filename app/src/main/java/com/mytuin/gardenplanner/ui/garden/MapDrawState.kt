@@ -18,6 +18,7 @@ class MapDrawState(
     initialMode: MapEditMode = MapEditMode.SELECT,
     initialVertices: List<Coordinate> = emptyList(),
     initialEditGeometryEnabled: Boolean = false,
+    initialOrthoSnapEnabled: Boolean = false,
 ) {
     var mode by mutableStateOf(initialMode)
         private set
@@ -26,6 +27,9 @@ class MapDrawState(
         private set
 
     var editGeometryEnabled by mutableStateOf(initialEditGeometryEnabled)
+        private set
+
+    var orthoSnapEnabled by mutableStateOf(initialOrthoSnapEnabled)
         private set
 
     fun enterMove() {
@@ -54,6 +58,10 @@ class MapDrawState(
         }
     }
 
+    fun updateOrthoSnapEnabled(enabled: Boolean) {
+        orthoSnapEnabled = enabled
+    }
+
     fun enterDraw() {
         editGeometryEnabled = true
         mode = MapEditMode.DRAW
@@ -75,8 +83,30 @@ class MapDrawState(
     }
 
     fun addVertex(coordinate: Coordinate) {
-        if (mode == MapEditMode.DRAW && vertices.lastOrNull() != coordinate) {
-            vertices = vertices + coordinate
+        if (mode != MapEditMode.DRAW) return
+        val adjusted =
+            if (orthoSnapEnabled && vertices.size >= 2) {
+                MapBedLayoutHelper.snapOrthogonal(
+                    prev = vertices[vertices.size - 2],
+                    anchor = vertices.last(),
+                    candidate = coordinate,
+                )
+            } else {
+                coordinate
+            }
+        if (vertices.lastOrNull() != adjusted) {
+            vertices = vertices + adjusted
+        }
+    }
+
+    fun addGpsVertex(
+        point: Wgs84,
+        origin: Wgs84,
+    ) {
+        if (mode != MapEditMode.DRAW) return
+        val coord = MetresToWgs84.toCoordinate(origin, point)
+        if (coord.x.isFinite() && coord.y.isFinite() && vertices.lastOrNull() != coord) {
+            vertices = vertices + coord
         }
     }
 
@@ -91,6 +121,23 @@ class MapDrawState(
     }
 
     fun isValidCandidatePolygon(): Boolean = buildPolygon() != null
+
+    fun hasInvalidClosedCandidate(): Boolean = vertices.size >= MIN_POLYGON_VERTEX_COUNT && buildPolygon() == null
+
+    fun areaSquareMetres(): Double? = MapBedLayoutHelper.draftAreaSquareMetres(vertices)
+
+    fun edgeMeasurements(): List<EdgeMeasurement> =
+        MapBedLayoutHelper.draftEdgeLengths(vertices, closeRing = vertices.size >= MIN_POLYGON_VERTEX_COUNT)
+
+    fun lastEdgeLengthMetres(): Double? =
+        if (vertices.size < 2) null else MapBedLayoutHelper.draftEdgeLengths(vertices, closeRing = false).lastOrNull()?.lengthMetres
+
+    fun centerWgs84(origin: Wgs84): Wgs84? {
+        if (vertices.isEmpty()) return null
+        val avgX = vertices.map { it.x }.average()
+        val avgY = vertices.map { it.y }.average()
+        return MetresToWgs84.toWgs84(origin, Coordinate(avgX, avgY))
+    }
 
     fun buildPolygon(): Geometry.Polygon? {
         if (vertices.size < MIN_POLYGON_VERTEX_COUNT) return null
@@ -152,6 +199,7 @@ private val MapDrawStateSaver =
                 state.mode.name,
                 state.vertices.joinToString(";") { "${it.x},${it.y}" },
                 state.editGeometryEnabled.toString(),
+                state.orthoSnapEnabled.toString(),
             )
         },
         restore = { saved ->
@@ -159,6 +207,7 @@ private val MapDrawStateSaver =
                 initialMode = MapEditMode.entries.firstOrNull { it.name == saved.getOrNull(0) } ?: MapEditMode.SELECT,
                 initialVertices = parseVertices(saved.getOrNull(1).orEmpty()),
                 initialEditGeometryEnabled = saved.getOrNull(2)?.toBooleanStrictOrNull() ?: false,
+                initialOrthoSnapEnabled = saved.getOrNull(3)?.toBooleanStrictOrNull() ?: false,
             )
         },
     )

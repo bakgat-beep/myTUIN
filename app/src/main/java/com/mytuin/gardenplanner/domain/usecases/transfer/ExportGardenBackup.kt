@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.transfer
 
+import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
@@ -112,14 +113,18 @@ class ExportGardenBackup
         private val sourceRepository: SourceRepository,
         private val rotationGroupRepository: RotationGroupRepository,
         private val clock: Clock,
+        private val transactionRunner: TransactionRunner,
     ) {
         suspend operator fun invoke(
             gardenId: String,
             sections: Set<BackupSection> = BackupSection.entries.toSet(),
         ): Result<Pair<GardenBackupBundle, String>> {
-            val garden =
-                gardenRepository.getGarden(gardenId) ?: return Result.failure(IllegalArgumentException("Garden not found: $gardenId"))
-            val bundle = collectBundle(garden, sections)
+            val bundle =
+                transactionRunner.runInTransaction {
+                    val garden =
+                        gardenRepository.getGarden(gardenId) ?: return@runInTransaction null
+                    collectBundle(garden, sections)
+                } ?: return Result.failure(IllegalArgumentException("Garden not found: $gardenId"))
             val json = GardenBackupSerializer.serialize(bundle)
             return Result.success(bundle to json)
         }
@@ -379,7 +384,14 @@ class ExportGardenBackup
         private suspend fun <T, R> flattenAsync(
             items: List<T>,
             loader: suspend (T) -> List<R>,
-        ): List<R> = coroutineScope { items.map { async { loader(it) } }.awaitAll().flatten() }
+        ): List<R> {
+            if (items.isEmpty()) return emptyList()
+            val result = ArrayList<R>(items.size)
+            for (item in items) {
+                result.addAll(loader(item))
+            }
+            return result
+        }
 
         private suspend fun includeReferencedCatalogProblems(
             records: RecordsBackupSlice,
@@ -402,20 +414,20 @@ class ExportGardenBackup
             measurements: List<Measurement>,
             evidence: List<RecommendationEvidence>,
             customKnowledge: CustomPlantBackupSlice,
-        ): List<Source> =
-            coroutineScope {
-                val sourceIds =
-                    buildSet {
-                        measurements.mapNotNullTo(this) { it.sourceId }
-                        evidence
-                            .filter { it.sourceType == RecommendationEvidenceSourceType.SOURCE }
-                            .mapTo(this) { it.sourceId }
-                        customKnowledge.plantSources.mapTo(this) { it.sourceId }
-                        customKnowledge.relationships.mapNotNullTo(this) { it.sourceId }
-                        customKnowledge.problemRelationships.mapNotNullTo(this) { it.sourceId }
-                    }
-                sourceIds.map { async { sourceRepository.getSource(it) } }.awaitAll().filterNotNull()
-            }
+        ): List<Source> {
+            val sourceIds =
+                buildSet {
+                    measurements.mapNotNullTo(this) { it.sourceId }
+                    evidence
+                        .filter { it.sourceType == RecommendationEvidenceSourceType.SOURCE }
+                        .mapTo(this) { it.sourceId }
+                    customKnowledge.plantSources.mapTo(this) { it.sourceId }
+                    customKnowledge.relationships.mapNotNullTo(this) { it.sourceId }
+                    customKnowledge.problemRelationships.mapNotNullTo(this) { it.sourceId }
+                }
+            if (sourceIds.isEmpty()) return emptyList()
+            return sourceIds.mapNotNull { sourceRepository.getSource(it) }
+        }
 
         private suspend fun collectCustomPlantKnowledge(
             gardenId: String,
@@ -483,18 +495,39 @@ class ExportGardenBackup
                         )
                 }
             val cultivarIds = customCultivars.mapTo(HashSet()) { it.id }
-            val multiValues = plantRepository.getAllMultiValues().filter { it.plantId in customPlantIds }
+            val multiValues =
+                if (customPlantIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    plantRepository.getAllMultiValues().filter { it.plantId in customPlantIds }
+                }
             val referencedGroupIds = multiValues.filterIsInstance<PlantMultiValue.Rotation>().mapTo(HashSet()) { it.rotationGroupId }
             val customRotationGroups =
                 allGroups.filter {
                     it.groupType == RotationGroupType.USER_DEFINED &&
                         (it.gardenId == gardenId || it.id in referencedGroupIds)
                 }
+            if (customPlantIds.isEmpty() && cultivarIds.isEmpty()) {
+                return CustomPlantBackupSlice(rotationGroups = customRotationGroups)
+            }
+            val overrides =
+                if (cultivarIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    plantKnowledgeWriteRepository.getAllCultivarOverrides().filter { it.cultivarId in cultivarIds }
+                }
+            if (customPlantIds.isEmpty()) {
+                return CustomPlantBackupSlice(
+                    cultivars = customCultivars,
+                    overrides = overrides,
+                    rotationGroups = customRotationGroups,
+                )
+            }
             return CustomPlantBackupSlice(
                 plants = customPlants,
                 aliases = plantKnowledgeWriteRepository.getAllAliases().filter { it.plantId in customPlantIds },
                 cultivars = customCultivars,
-                overrides = plantKnowledgeWriteRepository.getAllCultivarOverrides().filter { it.cultivarId in cultivarIds },
+                overrides = overrides,
                 multiValues = multiValues,
                 numericFacts = plantRepository.getAllNumericFacts().filter { it.plantId in customPlantIds },
                 temporalFacts = plantRepository.getAllTemporalFacts().filter { it.plantId in customPlantIds },

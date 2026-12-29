@@ -15,6 +15,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.ui.activity.EditableLogRecord
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 data class GrowingSpacePlantItem(
     val instance: PlantInstance,
@@ -81,7 +83,9 @@ data class GrowingSpaceDetailUiState(
     val selectedTimelineFilter: SpaceTimelineFilter = SpaceTimelineFilter.ALL,
     val totalTimelineEventsCount: Int = 0,
     val hasMoreTimelineEvents: Boolean = false,
+    val lastWateredMillis: Long? = null,
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    val zoneId: ZoneId = ZoneOffset.UTC,
     val actionError: ActionError? = null,
 ) {
     enum class FinishedEvent {

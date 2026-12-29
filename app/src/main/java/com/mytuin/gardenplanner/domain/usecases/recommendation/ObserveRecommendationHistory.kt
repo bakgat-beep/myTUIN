@@ -137,7 +137,10 @@ class ObserveRecommendationHistory
             ) { recommendations, decisions, spaces, plants ->
                 val spaceById = spaces.associateBy { it.id }
                 val plantById = plants.associateBy { it.id }
-                val decisionsByRec = decisions.filter { it.recommendationId != null }.groupBy { it.recommendationId!! }
+                val decisionsByRec =
+                    decisions
+                        .mapNotNull { decision -> decision.recommendationId?.let { recId -> recId to decision } }
+                        .groupBy(keySelector = { it.first }, valueTransform = { it.second })
                 val now = clock.nowMillis()
 
                 recommendations
@@ -268,16 +271,12 @@ class ObserveRecommendationHistory
         }
 
         private fun observePlansWithTargets(gardenId: String): Flow<List<Pair<Plan, List<PlanTarget>>>> =
-            planRepository.observePlansInGarden(gardenId, includeArchived = true).flatMapLatest { plans ->
-                if (plans.isEmpty()) {
-                    flowOf(emptyList())
-                } else {
-                    combine(
-                        plans.map { plan ->
-                            planRepository.observeTargetsForPlan(plan.id).map { targets -> plan to targets }
-                        },
-                    ) { pairs -> pairs.toList() }
-                }
+            combine(
+                planRepository.observePlansInGarden(gardenId, includeArchived = true),
+                planRepository.observeTargetsInGarden(gardenId),
+            ) { plans, targets ->
+                val targetsByPlanId = targets.groupBy { it.planId }
+                plans.map { plan -> plan to targetsByPlanId[plan.id].orEmpty() }
             }
 
         private fun resolvePlantId(

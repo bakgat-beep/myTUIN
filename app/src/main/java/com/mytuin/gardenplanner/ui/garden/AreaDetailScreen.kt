@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,9 +53,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
@@ -69,6 +74,7 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedResult
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
@@ -79,6 +85,7 @@ import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recordStatusLabelRes
 import com.mytuin.gardenplanner.ui.problem.ProblemListSection
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 @Suppress("LongParameterList")
@@ -98,7 +105,7 @@ fun AreaDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
+    var activeQuickLogMode by rememberSaveable(stateSaver = QuickLogModeSaver) { mutableStateOf<QuickLogMode?>(null) }
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
 
@@ -106,8 +113,11 @@ fun AreaDetailScreen(
     LaunchedEffect(uiState.actionError) {
         val err = actionErrorMsg
         if (err != null) {
-            snackbarHostState.showSnackbar(err)
-            viewModel.clearActionError()
+            try {
+                snackbarHostState.showSnackbar(err)
+            } finally {
+                viewModel.clearActionError()
+            }
         }
     }
 
@@ -132,10 +142,12 @@ fun AreaDetailScreen(
         onCloseEdit = viewModel::closeEditDialog,
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier.testTag("area_detail_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("area_detail_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = { AreaDetailTopBar(title = uiState.area?.name, onNavigateBack = onNavigateBack) },
+        topBar = { AreaDetailTopBar(uiState.area?.name, onNavigateBack, scrollBehavior) },
     ) { innerPadding ->
         AreaDetailContent(
             uiState = uiState,
@@ -150,6 +162,7 @@ fun AreaDetailScreen(
             onQuickLog = { activeQuickLogMode = it },
             onProblemClick = onProblemClick,
             onFeedbackMessage = { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } },
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -205,9 +218,22 @@ private fun AreaDetailDialogsOverlay(
 private fun AreaDetailTopBar(
     title: String?,
     onNavigateBack: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     TopAppBar(
-        title = { Text(title ?: stringResource(R.string.area_detail_title)) },
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = {
+            Text(
+                text = title ?: stringResource(R.string.area_detail_title),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(
                 onClick = onNavigateBack,
@@ -237,13 +263,14 @@ private fun AreaDetailContent(
     onQuickLog: (QuickLogMode) -> Unit,
     onProblemClick: (String) -> Unit,
     onFeedbackMessage: (String) -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when {
         uiState.isLoading ->
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         uiState.loadError || uiState.area == null ->
-            ErrorState(message = stringResource(R.string.area_detail_load_error), modifier = modifier)
+            ErrorState(message = stringResource(R.string.area_detail_load_error), onRetry = onRetry, modifier = modifier)
         else -> {
             val area = uiState.area
             Column(
@@ -280,7 +307,7 @@ private fun AreaDetailContent(
                     onProblemClick = onProblemClick,
                     areaId = area.id,
                 )
-                AreaTimelineSection(entries = uiState.timelineEntries)
+                AreaTimelineSection(entries = uiState.timelineEntries, zoneId = uiState.zoneId)
             }
         }
     }
@@ -362,24 +389,24 @@ private fun AreaHeaderActionsRow(
     ) {
         Button(onClick = onEdit, modifier = Modifier.testTag("area_detail_edit_button")) {
             Icon(Icons.Filled.Edit, contentDescription = null)
-            Spacer(modifier = Modifier.padding(Spacing.xs))
+            Spacer(modifier = Modifier.width(Spacing.xs))
             Text(stringResource(R.string.area_edit_action))
         }
         OutlinedButton(onClick = onViewOnMap, modifier = Modifier.testTag("area_detail_view_on_map_button")) {
             Icon(Icons.Filled.Map, contentDescription = null)
-            Spacer(modifier = Modifier.padding(Spacing.xs))
+            Spacer(modifier = Modifier.width(Spacing.xs))
             Text(stringResource(R.string.area_view_on_map_action))
         }
         if (isArchived) {
             OutlinedButton(onClick = onRestore, modifier = Modifier.testTag("area_detail_restore_button")) {
                 Icon(Icons.Filled.RestoreFromTrash, contentDescription = null)
-                Spacer(modifier = Modifier.padding(Spacing.xs))
+                Spacer(modifier = Modifier.width(Spacing.xs))
                 Text(stringResource(R.string.area_restore_action))
             }
         } else {
             OutlinedButton(onClick = onRequestArchive, modifier = Modifier.testTag("area_detail_archive_button")) {
                 Icon(Icons.Filled.Archive, contentDescription = null)
-                Spacer(modifier = Modifier.padding(Spacing.xs))
+                Spacer(modifier = Modifier.width(Spacing.xs))
                 Text(stringResource(R.string.garden_detail_archive_action))
             }
         }
@@ -438,7 +465,7 @@ private fun AreaGrowingSpacesSection(
         Text(text = stringResource(R.string.garden_detail_growing_spaces_section), style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = onAddGrowingSpace, modifier = Modifier.testTag("area_detail_add_space_button")) {
             Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(modifier = Modifier.padding(2.dp))
+            Spacer(modifier = Modifier.width(Spacing.xs))
             Text(stringResource(R.string.growing_spaces_add_action))
         }
     }
@@ -521,7 +548,10 @@ private fun AreaSpatialObjectsSection(
 }
 
 @Composable
-private fun AreaTimelineSection(entries: List<AreaTimelineEntry>) {
+private fun AreaTimelineSection(
+    entries: List<AreaTimelineEntry>,
+    zoneId: ZoneId,
+) {
     Text(text = stringResource(R.string.area_detail_history_section), style = MaterialTheme.typography.titleMedium)
     if (entries.isEmpty()) {
         Text(
@@ -558,7 +588,8 @@ private fun AreaTimelineSection(entries: List<AreaTimelineEntry>) {
                                     )
                             }
                         Text(text = title, style = MaterialTheme.typography.bodyMedium)
-                        val subtitle = listOf(entry.dateLabel, entry.summary).filter { it.isNotBlank() }.joinToString(" · ")
+                        val dateText = DateFormatters.rememberMediumDate(entry.timestampMillis, zoneId)
+                        val subtitle = listOf(dateText, entry.summary).filter { it.isNotBlank() }.joinToString(" · ")
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,

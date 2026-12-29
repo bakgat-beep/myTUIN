@@ -8,6 +8,8 @@ import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 sealed interface AreaTimelineKind {
     data class ActivityEntry(
@@ -29,7 +31,7 @@ data class AreaTimelineEntry(
     val id: String,
     val kind: AreaTimelineKind,
     val timestampMillis: Long,
-    val dateLabel: String,
+    val dateLabel: String = "",
     val summary: String,
 )
 
@@ -46,6 +48,7 @@ data class AreaDetailUiState(
     val spatialObjects: List<SpatialObject> = emptyList(),
     val timelineEntries: List<AreaTimelineEntry> = emptyList(),
     val unitSystem: UnitSystem = UnitSystem.DEFAULT,
+    val zoneId: ZoneId = ZoneOffset.UTC,
     val boundingWidthMetres: Double? = null,
     val boundingLengthMetres: Double? = null,
     val areaSquareMetres: Double? = null,

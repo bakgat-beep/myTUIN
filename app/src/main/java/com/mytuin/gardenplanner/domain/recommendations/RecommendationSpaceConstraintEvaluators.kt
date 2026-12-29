@@ -699,20 +699,37 @@ internal object RecommendationSpaceConstraintEvaluators {
                 com.mytuin.gardenplanner.domain.rules.SeasonResolver
                     .adaptWindow(it, context.garden.effectiveHemisphere())
             }
-        val hasBounds = a?.startMonth != null && a.endMonth != null && b?.startMonth != null && b.endMonth != null
-        return if (!hasBounds) {
-            null
-        } else {
-            val overlaps =
-                (1..12).any { m ->
-                    com.mytuin.gardenplanner.domain.rules.SeasonResolver
-                        .isMonthInWindow(m, a.startMonth!!, a.endMonth!!) &&
-                        com.mytuin.gardenplanner.domain.rules.SeasonResolver
-                            .isMonthInWindow(m, b.startMonth!!, b.endMonth!!)
-                }
-            if (overlaps) "Flowering windows overlap." else "Check bloom overlap (flowering windows may not coincide)."
+        val aStart = a?.startMonth
+        val aEnd = a?.endMonth
+        val bStart = b?.startMonth
+        val bEnd = b?.endMonth
+        val overlaps =
+            if (aStart != null && aEnd != null) {
+                windowsOverlap(aStart, aEnd, bStart, bEnd)
+            } else {
+                null
+            }
+        return overlaps?.let {
+            if (it) "Flowering windows overlap." else "Check bloom overlap (flowering windows may not coincide)."
         }
     }
+
+    private fun windowsOverlap(
+        aStart: Int,
+        aEnd: Int,
+        bStart: Int?,
+        bEnd: Int?,
+    ): Boolean? =
+        if (bStart == null || bEnd == null) {
+            null
+        } else {
+            (1..12).any { m ->
+                com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                    .isMonthInWindow(m, aStart, aEnd) &&
+                    com.mytuin.gardenplanner.domain.rules.SeasonResolver
+                        .isMonthInWindow(m, bStart, bEnd)
+            }
+        }
 
     private fun toLitres(
         value: Double?,

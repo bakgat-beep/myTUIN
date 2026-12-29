@@ -100,11 +100,11 @@ class ActivityRepositoryImpl
 
         override suspend fun insert(activity: Activity) {
             requireGardenExists(activity.gardenId)
-            activity.areaId?.let { requireAreaExists(it) }
-            activity.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-            activity.spatialObjectId?.let { requireSpatialObjectExists(it) }
-            activity.plantInstanceId?.let { requirePlantInstanceExists(it) }
-            activity.planId?.let { requirePlanExists(it) }
+            activity.areaId?.let { requireAreaInGarden(it, activity.gardenId) }
+            activity.growingSpaceId?.let { requireGrowingSpaceInGarden(it, activity.gardenId) }
+            activity.spatialObjectId?.let { requireSpatialObjectInGarden(it, activity.gardenId) }
+            activity.plantInstanceId?.let { requirePlantInstanceInGarden(it, activity.gardenId) }
+            activity.planId?.let { requirePlanInGarden(it, activity.gardenId) }
             try {
                 activityDao.insert(activity.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -118,11 +118,20 @@ class ActivityRepositoryImpl
 
         override suspend fun update(activity: Activity) {
             requireGardenExists(activity.gardenId)
-            activity.areaId?.let { requireAreaExists(it) }
-            activity.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-            activity.spatialObjectId?.let { requireSpatialObjectExists(it) }
-            activity.plantInstanceId?.let { requirePlantInstanceExists(it) }
-            activity.planId?.let { requirePlanExists(it) }
+            activity.areaId?.let { requireAreaInGarden(it, activity.gardenId) }
+            activity.growingSpaceId?.let { requireGrowingSpaceInGarden(it, activity.gardenId) }
+            activity.spatialObjectId?.let { requireSpatialObjectInGarden(it, activity.gardenId) }
+            activity.plantInstanceId?.let { requirePlantInstanceInGarden(it, activity.gardenId) }
+            activity.planId?.let { requirePlanInGarden(it, activity.gardenId) }
+            val existing =
+                activityDao.getById(activity.id)
+                    ?: throw NotFoundError("Activity", activity.id)
+            if (existing.garden_id != activity.gardenId && activityDao.hasLinkedRecords(activity.id)) {
+                throw ValidationError(
+                    field = "garden_id",
+                    reason = "Cannot move activity ${activity.id} to another garden while linked records exist",
+                )
+            }
             try {
                 val rows = activityDao.update(activity.toEntity())
                 if (rows == 0) {
@@ -165,43 +174,93 @@ class ActivityRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireGrowingSpaceExists(growingSpaceId: String) {
-            growingSpaceDao.getById(growingSpaceId)
-                ?: throw ValidationError(
+        private suspend fun requireGrowingSpaceInGarden(
+            growingSpaceId: String,
+            gardenId: String,
+        ) {
+            val space =
+                growingSpaceDao.getById(growingSpaceId)
+                    ?: throw ValidationError(
+                        field = "growing_space_id",
+                        reason = "GrowingSpace does not exist: $growingSpaceId",
+                    )
+            if (space.garden_id != gardenId) {
+                throw ValidationError(
                     field = "growing_space_id",
-                    reason = "GrowingSpace does not exist: $growingSpaceId",
+                    reason = "GrowingSpace $growingSpaceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireSpatialObjectExists(spatialObjectId: String) {
-            spatialObjectDao.getById(spatialObjectId)
-                ?: throw ValidationError(
+        private suspend fun requireSpatialObjectInGarden(
+            spatialObjectId: String,
+            gardenId: String,
+        ) {
+            val obj =
+                spatialObjectDao.getById(spatialObjectId)
+                    ?: throw ValidationError(
+                        field = "spatial_object_id",
+                        reason = "SpatialObject does not exist: $spatialObjectId",
+                    )
+            if (obj.garden_id != gardenId) {
+                throw ValidationError(
                     field = "spatial_object_id",
-                    reason = "SpatialObject does not exist: $spatialObjectId",
+                    reason = "SpatialObject $spatialObjectId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requirePlantInstanceExists(plantInstanceId: String) {
-            plantInstanceDao.getById(plantInstanceId)
-                ?: throw ValidationError(
+        private suspend fun requirePlantInstanceInGarden(
+            plantInstanceId: String,
+            gardenId: String,
+        ) {
+            val instance =
+                plantInstanceDao.getById(plantInstanceId)
+                    ?: throw ValidationError(
+                        field = "plant_instance_id",
+                        reason = "PlantInstance does not exist: $plantInstanceId",
+                    )
+            if (instance.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plant_instance_id",
-                    reason = "PlantInstance does not exist: $plantInstanceId",
+                    reason = "PlantInstance $plantInstanceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requirePlanExists(planId: String) {
-            planDao.getById(planId)
-                ?: throw ValidationError(
+        private suspend fun requirePlanInGarden(
+            planId: String,
+            gardenId: String,
+        ) {
+            val plan =
+                planDao.getById(planId)
+                    ?: throw ValidationError(
+                        field = "plan_id",
+                        reason = "Plan does not exist: $planId",
+                    )
+            if (plan.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plan_id",
-                    reason = "Plan does not exist: $planId",
+                    reason = "Plan $planId belongs to a different garden",
                 )
+            }
         }
     }

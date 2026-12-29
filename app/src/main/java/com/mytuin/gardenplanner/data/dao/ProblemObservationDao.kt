@@ -18,10 +18,13 @@ interface ProblemObservationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(link: ProblemObservationEntity)
 
-    @Query("SELECT * FROM problem_observation WHERE problem_id = :problemId")
+    @Query("SELECT * FROM problem_observation WHERE problem_id = :problemId ORDER BY observation_id ASC")
     fun observeForProblem(problemId: String): Flow<List<ProblemObservationEntity>>
 
-    @Query("SELECT * FROM problem_observation WHERE observation_id = :observationId")
+    @Query("SELECT COUNT(*) FROM problem_observation WHERE problem_id = :problemId")
+    suspend fun countForProblem(problemId: String): Int
+
+    @Query("SELECT * FROM problem_observation WHERE observation_id = :observationId ORDER BY problem_id ASC")
     fun observeForObservation(observationId: String): Flow<List<ProblemObservationEntity>>
 
     @Query(

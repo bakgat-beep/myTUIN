@@ -22,6 +22,12 @@ interface PlanRepository {
         includeArchived: Boolean = false,
     ): Flow<List<Plan>>
 
+    fun observeRecentPlansWithStatusesInGarden(
+        gardenId: String,
+        statuses: Set<PlanningStatus>,
+        limit: Int,
+    ): Flow<List<Plan>>
+
     fun observePlan(id: String): Flow<Plan?>
 
     suspend fun getPlan(id: String): Plan?

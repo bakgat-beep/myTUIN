@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -73,6 +74,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -220,7 +222,7 @@ class PlannerAndPlanDetailCujTest {
                     },
                     onExploreSpaceMonth = { _, _ -> },
                     onPlanCropInSpaceMonth = { _, _, _ -> },
-                    onInspectEvaluation = {},
+                    onInspectEvaluation = { _, _, _ -> },
                     onCreateGrowingSpace = {},
                 )
             }
@@ -521,6 +523,157 @@ class PlannerAndPlanDetailCujTest {
         composeTestRule.onNodeWithTag("assessment_card_rec_hist_1").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("rec_snapshot_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun recommendationDetailSheet_showsCultivarSpinnerAndDisablesActionsWhileEvaluating() {
+        val tomato = samplePlant("plant_tomato", "Tomato")
+        val cultivar = sampleCultivar("cult_sungold", tomato.id, "Sungold")
+        val eval =
+            sampleEvaluation(
+                plant = tomato,
+                cultivar = cultivar,
+                status = RecommendationStatus.RECOMMENDED,
+                ruleStatus = RuleStatus.ACTIVE,
+                growthStage = null,
+                conflictNotes = emptyList(),
+            )
+
+        composeTestRule.setContent {
+            MyTuinTheme {
+                RecommendationDetailSheet(
+                    evaluation = eval,
+                    onDismiss = {},
+                    onPlanCrop = {},
+                    onPlantNow = {},
+                    onRequestOverride = {},
+                    onRecordSoilConditions = {},
+                    isEvaluatingCultivar = true,
+                    pendingCultivarId = cultivar.id,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("cultivar_evaluating_indicator").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("planner_create_plan_button").performScrollTo().assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("planner_plant_now_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun createPlanDialog_showsInlineAndPinnedValidationErrorOnSaveWhenEmpty() {
+        var confirmed = false
+        composeTestRule.setContent {
+            MyTuinTheme {
+                CreatePlanDialog(
+                    spaces = listOf(sampleSpace("space_1", "North Bed")),
+                    plants = listOf(samplePlant("plant_tomato", "Tomato")),
+                    initialSpaceId = null,
+                    onDismiss = {},
+                    onConfirm = { _, _, _, _, _, _, _, _, _ -> confirmed = true },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_plan_validation_error", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("create_plan_pinned_error").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("save_plan_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertFalse(confirmed)
+        composeTestRule.onNodeWithTag("create_plan_validation_error", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_plan_pinned_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun editPlanDialog_disablesSaveWhenEndDatePrecedesStartDate() {
+        val invalidPlan =
+            Plan(
+                id = "plan_invalid_dates",
+                gardenId = "garden_1",
+                planType = ActivityType.PLANTING,
+                status = PlanningStatus.PLANNED,
+                recordStatus = RecordStatus.ACTIVE,
+                createdAt = 1L,
+                updatedAt = 1L,
+                plannedStart = KnownDate(LocalDate.of(2026, 6, 20)),
+                plannedEnd = KnownDate(LocalDate.of(2026, 6, 10)),
+                quantity = null,
+                unit = null,
+                priority = PlanningPriority.NORMAL,
+                recurrence = null,
+                notes = "Bad dates",
+            )
+
+        composeTestRule.setContent {
+            MyTuinTheme {
+                EditPlanDialog(
+                    plan = invalidPlan,
+                    onDismiss = {},
+                    onSave = { _, _, _, _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("edit_plan_date_error").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("edit_plan_save_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun planDetailContent_archivedPlanHidesMutationsAndSingleTargetCannotBeRemoved() {
+        val archivedPlan =
+            Plan(
+                id = "plan_archived",
+                gardenId = "garden_1",
+                planType = ActivityType.WATERING,
+                status = PlanningStatus.PLANNED,
+                recordStatus = RecordStatus.ARCHIVED,
+                createdAt = 1L,
+                updatedAt = 1L,
+                plannedStart = KnownDate(LocalDate.of(2026, 5, 10)),
+                plannedEnd = null,
+                quantity = null,
+                unit = null,
+                priority = PlanningPriority.NORMAL,
+                notes = "Archived bed water",
+                recurrence = null,
+            )
+        val target = PlanTarget("plan_archived", PlanTargetType.GROWING_SPACE, "space_1", null, null)
+        val uiState =
+            PlanDetailUiState(
+                isLoading = false,
+                plan = archivedPlan,
+                targets = listOf(PlanTargetUi(target = target, label = "North Bed")),
+            )
+
+        composeTestRule.setContent {
+            MyTuinTheme {
+                PlanDetailContent(
+                    uiState = uiState,
+                    plan = archivedPlan,
+                    onOpenEdit = {},
+                    onOpenAddTarget = {},
+                    onOpenQuickLog = {},
+                    onEditActivity = {},
+                    onSpaceClick = {},
+                    onPlantClick = {},
+                    onPlantFromPlan = { _, _, _, _ -> },
+                    onUpdateStatus = {},
+                    onToggleTarget = {},
+                    onRemoveTarget = {},
+                    onArchive = {},
+                    onRestore = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("archived_plan_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("plan_detail_add_target_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("plan_detail_complete_button").assertDoesNotExist()
+        composeTestRule.onNode(isToggleable()).assertIsNotEnabled()
     }
 
     private fun sampleGarden(): Garden =

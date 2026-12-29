@@ -95,6 +95,8 @@ object UnitConverter {
 
     fun cmToInches(cm: Double): Double = cm / CM_PER_INCH
 
+    fun inchesToCm(inches: Double): Double = inches * CM_PER_INCH
+
     fun lengthUnitLabel(unitSystem: UnitSystem): String =
         when (unitSystem) {
             UnitSystem.METRIC -> "m"

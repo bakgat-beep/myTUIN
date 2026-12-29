@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -34,6 +36,7 @@ class GrowingSpacesListViewModel
     ) : ViewModel() {
         private val rawGardenId: String? = savedStateHandle[Routes.GROWING_SPACES_ARG_GARDEN_ID]
         private val selectedAreaFilter = MutableStateFlow<String?>(null)
+        private val retryTrigger = MutableStateFlow(0)
 
         private val gardenIdFlow =
             if (rawGardenId.isNullOrBlank() || rawGardenId == "active") {
@@ -53,43 +56,52 @@ class GrowingSpacesListViewModel
             }
 
         val uiState: StateFlow<GrowingSpacesListUiState> =
-            combine(
-                spacesFlow,
-                areasFlow,
-                selectedAreaFilter,
-                displayPreferencesRepository.preferences,
-            ) { spaces, areas, filter, prefs ->
-                if (spaces.isEmpty()) {
-                    GrowingSpacesListUiState.NoSpaces
-                } else {
-                    val activeAreaIds = areas.map { it.id }.toSet()
-                    val normalizedFilter =
-                        when {
-                            filter == null -> null
-                            filter == GrowingSpacesListUiState.UNASSIGNED_AREA_FILTER -> filter
-                            filter in activeAreaIds -> filter
-                            else -> null
+            retryTrigger
+                .flatMapLatest {
+                    combine(
+                        spacesFlow,
+                        areasFlow,
+                        selectedAreaFilter,
+                        displayPreferencesRepository.preferences,
+                    ) { spaces, areas, filter, prefs ->
+                        if (spaces.isEmpty()) {
+                            GrowingSpacesListUiState.NoSpaces
+                        } else {
+                            val activeAreaIds = areas.map { it.id }.toSet()
+                            val normalizedFilter =
+                                when {
+                                    filter == null -> null
+                                    filter == GrowingSpacesListUiState.UNASSIGNED_AREA_FILTER -> filter
+                                    filter in activeAreaIds -> filter
+                                    else -> null
+                                }
+                            val filtered =
+                                when (normalizedFilter) {
+                                    null -> spaces
+                                    GrowingSpacesListUiState.UNASSIGNED_AREA_FILTER -> spaces.filter { it.areaId == null }
+                                    else -> spaces.filter { it.areaId == normalizedFilter }
+                                }
+                            GrowingSpacesListUiState.Ready(
+                                spaces = filtered,
+                                areas = areas,
+                                selectedAreaFilter = normalizedFilter,
+                                hasUnassignedSpaces = spaces.any { it.areaId == null },
+                                unitSystem = prefs.unitSystem,
+                            )
                         }
-                    val filtered =
-                        when (normalizedFilter) {
-                            null -> spaces
-                            GrowingSpacesListUiState.UNASSIGNED_AREA_FILTER -> spaces.filter { it.areaId == null }
-                            else -> spaces.filter { it.areaId == normalizedFilter }
-                        }
-                    GrowingSpacesListUiState.Ready(
-                        spaces = filtered,
-                        areas = areas,
-                        selectedAreaFilter = normalizedFilter,
-                        hasUnassignedSpaces = spaces.any { it.areaId == null },
-                        unitSystem = prefs.unitSystem,
-                    )
-                }
-            }.catch { emit(GrowingSpacesListUiState.Error) }
-                .stateIn(
+                    }.catch { e ->
+                        Log.w("GrowingSpacesListVM", "Failed to observe growing spaces", e)
+                        emit(GrowingSpacesListUiState.Error)
+                    }
+                }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(5_000),
                     initialValue = GrowingSpacesListUiState.Loading,
                 )
+
+        fun retry() {
+            retryTrigger.update { it + 1 }
+        }
 
         fun selectAreaFilter(areaId: String?) {
             selectedAreaFilter.value = if (selectedAreaFilter.value == areaId) null else areaId

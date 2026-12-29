@@ -21,14 +21,18 @@ interface PlanTargetDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(target: PlanTargetEntity)
 
-    @Query("SELECT * FROM plan_target WHERE plan_id = :planId")
+    @Query("SELECT * FROM plan_target WHERE plan_id = :planId ORDER BY target_type ASC, target_id ASC")
     fun observeForPlan(planId: String): Flow<List<PlanTargetEntity>>
+
+    @Query("SELECT COUNT(*) FROM plan_target WHERE plan_id = :planId")
+    suspend fun countForPlan(planId: String): Int
 
     @Query(
         """
         SELECT pt.* FROM plan_target pt
         INNER JOIN `plan` p ON pt.plan_id = p.id
         WHERE p.garden_id = :gardenId
+        ORDER BY pt.plan_id ASC, pt.target_type ASC, pt.target_id ASC
         """,
     )
     fun observeForGarden(gardenId: String): Flow<List<PlanTargetEntity>>

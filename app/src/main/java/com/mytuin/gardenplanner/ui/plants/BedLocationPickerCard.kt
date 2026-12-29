@@ -36,6 +36,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.ui.garden.MapBedLayoutHelper
 import com.mytuin.gardenplanner.ui.garden.MapEditorGeometryOps
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import kotlin.math.min
@@ -220,6 +221,7 @@ private fun BedLocationCanvas(
                     detectTapGestures { offset ->
                         val (scale, offsetX, offsetY) =
                             bounds.screenTransform(size.width.toFloat(), size.height.toFloat())
+                        if (scale <= 0f || !scale.isFinite()) return@detectTapGestures
                         val tappedX = bounds.minX + (offset.x - offsetX) / scale
                         val tappedY = bounds.maxY - (offset.y - offsetY) / scale
                         val tapped = Coordinate(tappedX, tappedY)
@@ -236,7 +238,7 @@ private fun BedLocationCanvas(
 
         drawRect(color = gridColor.copy(alpha = BG_ALPHA))
         drawPickerSpaceGeometry(geometry, toScreen, primaryColor, bedFillColor)
-        drawExistingPlants(existingPlantsInSpace, toScreen, existingDotColor)
+        drawExistingPlants(geometry, existingPlantsInSpace, toScreen, existingDotColor)
         if (coordX != null && coordY != null) {
             drawSelectedPin(toScreen(Coordinate(coordX, coordY)), primaryColor, pinRingColor)
         }
@@ -292,18 +294,43 @@ private fun buildPolygonPath(
     }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawExistingPlants(
+    spaceGeometry: Geometry,
     instances: List<PlantInstance>,
     toScreen: (Coordinate) -> Offset,
     dotColor: androidx.compose.ui.graphics.Color,
 ) {
-    instances.forEach { plant ->
-        val geom = plant.geometry ?: return@forEach
+    val sorted = instances.sortedWith(compareBy({ it.createdAt }, { it.id }))
+    val total = sorted.size.coerceAtLeast(1)
+    val baseRadiusPx = EXISTING_DOT_RADIUS_DP.dp.toPx()
+    sorted.forEachIndexed { index, plant ->
+        val geom = plant.geometry
         val anchor =
-            when (geom) {
-                is Geometry.Point -> geom.at
-                is Geometry.LineString, is Geometry.Polygon -> MapEditorGeometryOps.centroidOf(geom)
-            } ?: return@forEach
-        drawCircle(color = dotColor, radius = EXISTING_DOT_RADIUS_DP.dp.toPx(), center = toScreen(anchor))
+            if (geom != null) {
+                when (geom) {
+                    is Geometry.Point -> geom.at
+                    is Geometry.LineString, is Geometry.Polygon -> MapEditorGeometryOps.centroidOf(geom)
+                }
+            } else {
+                MapBedLayoutHelper.orientedSlotPoint(spaceGeometry, index, total)
+            } ?: return@forEachIndexed
+        val qty = (plant.quantity ?: 1).coerceAtLeast(1)
+        val alpha = if (geom != null) 0.9f else 0.55f
+        val color = dotColor.copy(alpha = alpha)
+        if (qty > 1) {
+            val spreadPts =
+                MapBedLayoutHelper.distributeUnits(
+                    geometry = if (geom != null) geom else spaceGeometry,
+                    quantity = qty,
+                    maxUnits = 16,
+                    centerOverride = anchor,
+                    clusterRadiusMetres = 0.14,
+                )
+            spreadPts.forEach { pt ->
+                drawCircle(color = color.copy(alpha = alpha * 0.45f), radius = baseRadiusPx * 0.55f, center = toScreen(pt))
+            }
+        }
+        val radiusScale = if (qty >= 10) 1.45f else if (qty >= 5) 1.28f else if (qty >= 2) 1.15f else 1f
+        drawCircle(color = color, radius = baseRadiusPx * radiusScale, center = toScreen(anchor))
     }
 }
 

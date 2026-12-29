@@ -11,6 +11,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,15 +22,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import kotlin.math.cos
@@ -54,13 +62,18 @@ private const val DEFAULT_CANVAS_HEIGHT_DP = 560f
 private const val FALLBACK_ZOOM = 20.5
 private const val MIN_FIT_ZOOM = 15.0
 private const val MAX_FIT_ZOOM = 22.8
-private const val MIN_CAMERA_ZOOM = 12.0
+private const val MIN_CAMERA_ZOOM = 10.0
 private const val MAX_CAMERA_ZOOM = 24.0
 private const val PLANT_MARKER_DP = 32f
 private const val MIN_VALID_LAT = -85.0
 private const val MAX_VALID_LAT = 85.0
 private const val MIN_VALID_LON = -180.0
 private const val MAX_VALID_LON = 180.0
+private const val ATTRIBUTION_ALPHA = 0.78f
+private val ATTRIBUTION_FONT_SIZE = 10.sp
+private val ATTRIBUTION_HORIZONTAL_PADDING = 6.dp
+private val ATTRIBUTION_VERTICAL_PADDING = 2.dp
+private val RECENTER_FAB_BOTTOM_PADDING = 36.dp
 
 /**
  * Shared map canvas (Step 9i) used by both the interactive Garden
@@ -72,8 +85,9 @@ private const val MAX_VALID_LON = 180.0
 @Composable
 fun rememberShapesCanvasHandle(): ShapesCanvasHandle {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val handle =
-        remember(context) {
+        remember(context, lifecycleOwner) {
             val mapView = createTextureMapView(context)
             ShapesCanvasHandle(
                 mapView = mapView,
@@ -83,7 +97,6 @@ fun rememberShapesCanvasHandle(): ShapesCanvasHandle {
                 recenterTrigger = mutableIntStateOf(0),
             )
         }
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(handle, lifecycleOwner) {
         val observer =
             LifecycleEventObserver { _, event ->
@@ -95,14 +108,32 @@ fun rememberShapesCanvasHandle(): ShapesCanvasHandle {
         onDispose {
             handle.isDisposed.set(true)
             lifecycleOwner.lifecycle.removeObserver(observer)
+            handle.mapRef.value?.let { map ->
+                runCatching {
+                    handle.cameraMoveListener?.let(map::removeOnCameraMoveListener)
+                    handle.cameraIdleListener?.let(map::removeOnCameraIdleListener)
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to detach map camera listeners", error)
+                }
+            }
+            handle.cameraMoveListener = null
+            handle.cameraIdleListener = null
             handle.styleRef.value = null
             handle.mapRef.value = null
             handle.mapView?.let { mv ->
                 runCatching {
                     mv.setOnTouchListener(null)
-                    mv.onPause()
-                    mv.onStop()
+                    if (handle.lifecycleResumed) {
+                        mv.onPause()
+                        handle.lifecycleResumed = false
+                    }
+                    if (handle.lifecycleStarted) {
+                        mv.onStop()
+                        handle.lifecycleStarted = false
+                    }
                     mv.onDestroy()
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to dispose MapView", error)
                 }
             }
         }
@@ -112,6 +143,7 @@ fun rememberShapesCanvasHandle(): ShapesCanvasHandle {
 
 private fun createTextureMapView(context: Context): MapView? =
     runCatching {
+        MapOfflineCacheManager.configureAmbientCache(context.applicationContext)
         MapLibre.getInstance(context.applicationContext)
         val options =
             MapLibreMapOptions
@@ -129,10 +161,30 @@ private fun dispatchMapLifecycle(
 ) {
     runCatching {
         when (event) {
-            Lifecycle.Event.ON_START -> mapView.onStart()
-            Lifecycle.Event.ON_RESUME -> mapView.onResume()
-            Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-            Lifecycle.Event.ON_STOP -> mapView.onStop()
+            Lifecycle.Event.ON_START -> {
+                if (!handle.lifecycleStarted) {
+                    mapView.onStart()
+                    handle.lifecycleStarted = true
+                }
+            }
+            Lifecycle.Event.ON_RESUME -> {
+                if (!handle.lifecycleResumed) {
+                    mapView.onResume()
+                    handle.lifecycleResumed = true
+                }
+            }
+            Lifecycle.Event.ON_PAUSE -> {
+                if (handle.lifecycleResumed) {
+                    mapView.onPause()
+                    handle.lifecycleResumed = false
+                }
+            }
+            Lifecycle.Event.ON_STOP -> {
+                if (handle.lifecycleStarted) {
+                    mapView.onStop()
+                    handle.lifecycleStarted = false
+                }
+            }
             else -> Unit
         }
     }.onFailure { error ->
@@ -157,6 +209,8 @@ fun GardenShapesCanvas(
     onShapeTap: ((String) -> Unit)? = null,
     onMapReady: ((MapLibreMap, MapView, Style) -> Unit)? = null,
     fallbackInteraction: FallbackMapInteraction? = null,
+    basemap: MapBasemap = MapBasemap.NONE,
+    hasValidCoordinates: Boolean = false,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val cameraTick = remember { mutableIntStateOf(0) }
@@ -173,6 +227,9 @@ fun GardenShapesCanvas(
             selectedShapeId = selectedShapeId,
             onShapeTap = onShapeTap,
             fallbackInteraction = fallbackInteraction,
+            origin = origin,
+            basemap = basemap,
+            hasValidCoordinates = hasValidCoordinates,
             modifier = modifier,
             overlay = overlay,
         )
@@ -190,6 +247,8 @@ fun GardenShapesCanvas(
         selectedShapeId = selectedShapeId,
         onShapeTap = onShapeTap,
         onMapReady = onMapReady,
+        basemap = basemap,
+        hasValidCoordinates = hasValidCoordinates,
         cameraTick = cameraTick,
         mapViewSize = mapViewSize,
         modifier = modifier,
@@ -210,16 +269,21 @@ private fun MapLibreCanvasContainer(
     selectedShapeId: String?,
     onShapeTap: ((String) -> Unit)?,
     onMapReady: ((MapLibreMap, MapView, Style) -> Unit)?,
+    basemap: MapBasemap,
+    hasValidCoordinates: Boolean,
     cameraTick: androidx.compose.runtime.MutableIntState,
     mapViewSize: androidx.compose.runtime.MutableState<IntSize>,
     modifier: Modifier = Modifier,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    val sessionMeta =
-        remember(cameraSessionKey, gardenId) {
-            CameraSessionMeta(cameraSessionKey, gardenId)
-        }
-    sessionMeta.hasNonEmptyShapes = shapes.isNotEmpty()
+    // Update the single handle-owned holder after commit so MapLibre camera listeners never capture a stale gardenId.
+    androidx.compose.runtime.SideEffect {
+        handle.cameraSessionMeta.cameraSessionKey = cameraSessionKey
+        handle.cameraSessionMeta.gardenId = gardenId
+        handle.cameraSessionMeta.hasNonEmptyShapes = shapes.isNotEmpty()
+    }
+    val effectiveBasemap = MapBasemapConfig.effectiveBasemap(basemap, hasValidCoordinates)
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < DARK_LUMINANCE_THRESHOLD
 
     Box(modifier = modifier) {
         MapAndroidView(
@@ -227,9 +291,10 @@ private fun MapLibreCanvasContainer(
             handle = handle,
             cameraTick = cameraTick,
             mapViewSize = mapViewSize,
-            sessionMeta = sessionMeta,
+            darkTheme = isDarkTheme,
             onMapReady = onMapReady,
         )
+        BasemapLayerEffect(handle = handle, basemap = basemap, hasValidCoordinates = hasValidCoordinates)
         BaseShapeLayersEffect(handle = handle, shapes = shapes, viewport = viewport, origin = origin)
         FitViewportEffect(
             handle = handle,
@@ -243,15 +308,69 @@ private fun MapLibreCanvasContainer(
         if (handle.styleVersion.intValue > 0) {
             MapLabelsOverlay(
                 map = handle.mapRef.value,
-                cameraTick = cameraTick.intValue,
+                cameraTickProvider = { cameraTick.intValue },
                 shapes = shapes,
                 origin = origin,
                 selectedShapeId = selectedShapeId,
                 onShapeTap = onShapeTap,
             )
         }
+        MapBasemapConfig.attributionFor(effectiveBasemap)?.let { attribution ->
+            BasemapAttributionBadge(
+                attribution = attribution,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = Spacing.s, bottom = Spacing.s),
+            )
+        }
         RecenterFab(onClick = handle::recenter)
         overlay()
+    }
+}
+
+private const val DARK_LUMINANCE_THRESHOLD = 0.5f
+
+@Composable
+private fun BasemapLayerEffect(
+    handle: ShapesCanvasHandle,
+    basemap: MapBasemap,
+    hasValidCoordinates: Boolean,
+) {
+    val styleVersion = handle.styleVersion.intValue
+    val styleRef = handle.styleRef.value
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < DARK_LUMINANCE_THRESHOLD
+    val markerPx = (PLANT_MARKER_DP * LocalDensity.current.density).roundToInt()
+    val lastMarkerDark = remember(handle) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(styleVersion, basemap, hasValidCoordinates, isDarkTheme) {
+        if (styleVersion == 0 || handle.isDisposed.get()) return@LaunchedEffect
+        val style = styleRef ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
+        runCatching {
+            GardenMapStyle.applyBasemap(style, basemap, hasValidCoordinates, darkTheme = isDarkTheme)
+            if (lastMarkerDark.value != isDarkTheme) {
+                GardenMapStyle.registerPlantMarkerImages(style, markerPx, darkTheme = isDarkTheme)
+                lastMarkerDark.value = isDarkTheme
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to apply map basemap $basemap", error)
+        }
+    }
+}
+
+@Composable
+private fun BasemapAttributionBadge(
+    attribution: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.testTag("garden_map_attribution_badge"),
+        shape = MaterialTheme.shapes.extraSmall,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = ATTRIBUTION_ALPHA),
+    ) {
+        Text(
+            text = attribution,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = ATTRIBUTION_FONT_SIZE),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = ATTRIBUTION_HORIZONTAL_PADDING, vertical = ATTRIBUTION_VERTICAL_PADDING),
+        )
     }
 }
 
@@ -266,9 +385,13 @@ private fun FallbackCanvasContainer(
     selectedShapeId: String?,
     onShapeTap: ((String) -> Unit)?,
     fallbackInteraction: FallbackMapInteraction?,
+    origin: Wgs84,
+    basemap: MapBasemap,
+    hasValidCoordinates: Boolean,
     modifier: Modifier = Modifier,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    val effectiveBasemap = MapBasemapConfig.effectiveBasemap(basemap, hasValidCoordinates)
     Box(modifier = modifier) {
         ComposeFallbackMapCanvas(
             shapes = shapes,
@@ -279,18 +402,20 @@ private fun FallbackCanvasContainer(
             gardenId = gardenId,
             cameraSessionKey = cameraSessionKey,
             interaction = fallbackInteraction,
+            origin = origin,
+            basemap = basemap,
+            hasValidCoordinates = hasValidCoordinates,
             modifier = Modifier.fillMaxSize(),
         )
+        MapBasemapConfig.attributionFor(effectiveBasemap)?.let { attribution ->
+            BasemapAttributionBadge(
+                attribution = attribution,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = Spacing.s, bottom = Spacing.s),
+            )
+        }
         RecenterFab(onClick = handle::recenter)
         overlay()
     }
-}
-
-private class CameraSessionMeta(
-    val cameraSessionKey: String?,
-    val gardenId: String?,
-) {
-    var hasNonEmptyShapes: Boolean = false
 }
 
 @Suppress("LongParameterList")
@@ -300,7 +425,7 @@ private fun MapAndroidView(
     handle: ShapesCanvasHandle,
     cameraTick: androidx.compose.runtime.MutableIntState,
     mapViewSize: androidx.compose.runtime.MutableState<IntSize>,
-    sessionMeta: CameraSessionMeta,
+    darkTheme: Boolean,
     onMapReady: ((MapLibreMap, MapView, Style) -> Unit)?,
 ) {
     val layoutListener =
@@ -324,7 +449,7 @@ private fun MapAndroidView(
                 addOnLayoutChangeListener(layoutListener)
                 if (!handle.asyncMapRequested) {
                     handle.asyncMapRequested = true
-                    initializeMapAsync(this, handle, cameraTick, sessionMeta, onMapReady)
+                    initializeMapAsync(this, handle, cameraTick, darkTheme, onMapReady)
                 }
             }
         },
@@ -339,7 +464,7 @@ private fun initializeMapAsync(
     mapView: MapView,
     handle: ShapesCanvasHandle,
     cameraTick: androidx.compose.runtime.MutableIntState,
-    sessionMeta: CameraSessionMeta,
+    darkTheme: Boolean,
     onMapReady: ((MapLibreMap, MapView, Style) -> Unit)?,
 ) {
     runCatching {
@@ -348,24 +473,29 @@ private fun initializeMapAsync(
             handle.mapRef.value = map
             map.setMinZoomPreference(MIN_CAMERA_ZOOM)
             map.setMaxZoomPreference(MAX_CAMERA_ZOOM)
-            map.addOnCameraMoveListener {
-                if (!handle.isDisposed.get()) {
-                    cameraTick.intValue += 1
-                    persistMapLibreCamera(handle, map, sessionMeta)
+            val moveListener =
+                MapLibreMap.OnCameraMoveListener {
+                    if (!handle.isDisposed.get()) {
+                        cameraTick.intValue += 1
+                    }
                 }
-            }
-            map.addOnCameraIdleListener {
-                if (!handle.isDisposed.get()) {
-                    cameraTick.intValue += 1
-                    persistMapLibreCamera(handle, map, sessionMeta)
+            val idleListener =
+                MapLibreMap.OnCameraIdleListener {
+                    if (!handle.isDisposed.get()) {
+                        cameraTick.intValue += 1
+                        persistMapLibreCamera(handle, map, handle.cameraSessionMeta)
+                    }
                 }
-            }
+            handle.cameraMoveListener = moveListener
+            handle.cameraIdleListener = idleListener
+            map.addOnCameraMoveListener(moveListener)
+            map.addOnCameraIdleListener(idleListener)
             val markerPx = (PLANT_MARKER_DP * mapView.context.resources.displayMetrics.density).roundToInt()
             map.setStyle(Style.Builder().fromJson(MapLibreStyleConstants.LOCAL_STYLE_JSON)) { style ->
                 if (handle.isDisposed.get()) return@setStyle
                 runCatching {
                     handle.styleRef.value = style
-                    GardenMapStyle.install(style, markerPx)
+                    GardenMapStyle.install(style, markerPx, darkTheme = darkTheme)
                     handle.styleVersion.intValue += 1
                     cameraTick.intValue += 1
                     onMapReady?.invoke(map, mapView, style)
@@ -420,11 +550,23 @@ private fun BaseShapeLayersEffect(
             Log.w(TAG, "Failed to update map grid layer", error)
         }
     }
-    LaunchedEffect(styleVersion, shapes, origin) {
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < DARK_LUMINANCE_THRESHOLD
+    val markerPx = (PLANT_MARKER_DP * LocalDensity.current.density).roundToInt()
+    val lastBadgeDark = remember(handle) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(styleVersion, shapes, origin, isDarkTheme) {
         if (styleVersion == 0 || handle.isDisposed.get()) return@LaunchedEffect
         val style = styleRef ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
         runCatching {
+            val themeChanged = lastBadgeDark.value != null && lastBadgeDark.value != isDarkTheme
+            GardenMapStyle.ensurePlantMarkerImagesForShapes(
+                style = style,
+                shapes = shapes,
+                plantMarkerSizePx = markerPx,
+                darkTheme = isDarkTheme,
+                forceRefresh = themeChanged,
+            )
+            lastBadgeDark.value = isDarkTheme
             style
                 .getSourceAs<GeoJsonSource>(MapLibreStyleConstants.SOURCE_AREAS)
                 ?.setGeoJson(GardenMapFeatures.areas(shapes, origin))
@@ -434,6 +576,9 @@ private fun BaseShapeLayersEffect(
             style
                 .getSourceAs<GeoJsonSource>(MapLibreStyleConstants.SOURCE_GROWING_SPACES)
                 ?.setGeoJson(GardenMapFeatures.growingSpaces(shapes, origin))
+            style
+                .getSourceAs<GeoJsonSource>(MapLibreStyleConstants.SOURCE_PLANT_UNITS)
+                ?.setGeoJson(GardenMapFeatures.plantUnits(shapes, origin))
             style
                 .getSourceAs<GeoJsonSource>(MapLibreStyleConstants.SOURCE_PLANTS)
                 ?.setGeoJson(GardenMapFeatures.plants(shapes, origin))
@@ -461,7 +606,7 @@ private fun FitViewportEffect(
     val lastRecenter = remember(handle) { mutableIntStateOf(recenterTrigger) }
     val fittedGarden = remember(handle) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(styleVersion, mapViewSize, viewport, origin, shapesEmpty, gardenId, recenterTrigger) {
+    LaunchedEffect(styleVersion, mapViewSize, viewport, origin, shapesEmpty, gardenId, cameraSessionKey, recenterTrigger) {
         if (styleVersion == 0 || handle.isDisposed.get()) return@LaunchedEffect
         val map = mapRef ?: return@LaunchedEffect
         val recenterRequested = recenterTrigger != lastRecenter.intValue
@@ -569,6 +714,8 @@ private fun applySavedCamera(
                 .target(LatLng(lat, lon))
                 .zoom(zoom)
                 .build()
+    }.onFailure { error ->
+        Log.w(TAG, "Failed to restore saved camera position", error)
     }
 }
 
@@ -578,8 +725,8 @@ private fun BoxScope.RecenterFab(onClick: () -> Unit) {
         onClick = onClick,
         modifier =
             Modifier
-                .align(Alignment.BottomStart)
-                .padding(Spacing.l),
+                .align(Alignment.BottomEnd)
+                .padding(end = Spacing.l, bottom = RECENTER_FAB_BOTTOM_PADDING),
     ) {
         Icon(
             imageVector = Icons.Filled.MyLocation,
@@ -633,5 +780,7 @@ private fun fitViewport(
                 .target(LatLng(safeLat, safeLon))
                 .zoom(zoom)
                 .build()
+    }.onFailure { error ->
+        Log.w(TAG, "Failed to fit map viewport", error)
     }
 }

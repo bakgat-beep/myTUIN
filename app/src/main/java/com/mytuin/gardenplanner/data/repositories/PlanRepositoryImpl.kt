@@ -59,6 +59,19 @@ class PlanRepositoryImpl
             return source.map { rows -> rows.map { it.toDomain() } }
         }
 
+        override fun observeRecentPlansWithStatusesInGarden(
+            gardenId: String,
+            statuses: Set<PlanningStatus>,
+            limit: Int,
+        ): Flow<List<Plan>> =
+            if (statuses.isEmpty() || limit <= 0) {
+                kotlinx.coroutines.flow.flowOf(emptyList())
+            } else {
+                planDao
+                    .observeRecentWithStatusesForGarden(gardenId, statuses.toList(), limit)
+                    .map { rows -> rows.map { it.toDomain() } }
+            }
+
         override fun observePlan(id: String): Flow<Plan?> = planDao.observeById(id).map { it?.toDomain() }
 
         override suspend fun getPlan(id: String): Plan? = planDao.getById(id)?.toDomain()
@@ -78,6 +91,15 @@ class PlanRepositoryImpl
 
         override suspend fun update(plan: Plan) {
             requireGardenExists(plan.gardenId)
+            val existing =
+                planDao.getById(plan.id)
+                    ?: throw NotFoundError("Plan", plan.id)
+            if (existing.garden_id != plan.gardenId && planTargetDao.countForPlan(plan.id) > 0) {
+                throw ValidationError(
+                    field = "garden_id",
+                    reason = "Cannot move a plan with existing targets to a different garden",
+                )
+            }
             try {
                 val rows = planDao.update(plan.toEntity())
                 if (rows == 0) {
@@ -135,8 +157,8 @@ class PlanRepositoryImpl
             targetId: String,
             notes: String?,
         ) {
-            requirePlanExists(planId)
-            requireTargetExists(targetType, targetId)
+            val plan = requirePlanExists(planId)
+            requireTargetInGarden(targetType, targetId, plan.garden_id)
 
             // Preserve any prior completion for the same triple.
             val prior = planTargetDao.get(planId, targetType, targetId)
@@ -191,32 +213,56 @@ class PlanRepositoryImpl
                 )
         }
 
-        private suspend fun requirePlanExists(planId: String) {
+        private suspend fun requirePlanExists(planId: String) =
             planDao.getById(planId)
                 ?: throw ValidationError(
                     field = "plan_id",
                     reason = "Plan does not exist: $planId",
                 )
-        }
 
-        private suspend fun requireTargetExists(
+        private suspend fun requireTargetInGarden(
             targetType: PlanTargetType,
             targetId: String,
+            gardenId: String,
         ) {
-            val exists =
+            val targetGardenId: String? =
                 when (targetType) {
-                    PlanTargetType.PLANT -> plantDao.getById(targetId) != null
-                    PlanTargetType.CULTIVAR -> cultivarDao.getById(targetId) != null
-                    PlanTargetType.PLANT_INSTANCE -> plantInstanceDao.getById(targetId) != null
-                    PlanTargetType.GROWING_SPACE -> growingSpaceDao.getById(targetId) != null
-                    PlanTargetType.AREA -> areaDao.getById(targetId) != null
-                    PlanTargetType.SPATIAL_OBJECT -> spatialObjectDao.getById(targetId) != null
+                    PlanTargetType.PLANT -> {
+                        requireNotNullTarget(plantDao.getById(targetId), targetType, targetId)
+                        return
+                    }
+                    PlanTargetType.CULTIVAR -> {
+                        requireNotNullTarget(cultivarDao.getById(targetId), targetType, targetId)
+                        return
+                    }
+                    PlanTargetType.PLANT_INSTANCE -> {
+                        requireNotNullTarget(plantInstanceDao.getById(targetId), targetType, targetId).garden_id
+                    }
+                    PlanTargetType.GROWING_SPACE -> {
+                        requireNotNullTarget(growingSpaceDao.getById(targetId), targetType, targetId).garden_id
+                    }
+                    PlanTargetType.AREA -> {
+                        requireNotNullTarget(areaDao.getById(targetId), targetType, targetId).garden_id
+                    }
+                    PlanTargetType.SPATIAL_OBJECT -> {
+                        requireNotNullTarget(spatialObjectDao.getById(targetId), targetType, targetId).garden_id
+                    }
                 }
-            if (!exists) {
+            if (targetGardenId != gardenId) {
                 throw ValidationError(
                     field = "target_id",
-                    reason = "$targetType does not exist: $targetId",
+                    reason = "$targetType $targetId belongs to a different garden",
                 )
             }
         }
+
+        private fun <T> requireNotNullTarget(
+            value: T?,
+            targetType: PlanTargetType,
+            targetId: String,
+        ): T =
+            value ?: throw ValidationError(
+                field = "target_id",
+                reason = "$targetType does not exist: $targetId",
+            )
     }

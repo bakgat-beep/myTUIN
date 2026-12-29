@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Yard
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,15 +35,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.garden.OccupancyStatus
 import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvaluation
-import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
 private val FORWARD_BOTTOM_CLEARANCE = 88.dp
 private const val HORIZON_SHORT = 3
@@ -54,7 +60,7 @@ fun ForwardPlanTab(
     onToggleUnplannedOnly: () -> Unit,
     onExploreSpaceMonth: (spaceId: String, month: Int?) -> Unit,
     onPlanCropInSpaceMonth: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
-    onInspectEvaluation: (PlantRecommendationEvaluation) -> Unit,
+    onInspectEvaluation: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
     onCreateGrowingSpace: () -> Unit,
 ) {
     if (uiState.growingSpaces.isEmpty()) {
@@ -98,7 +104,7 @@ private fun ForwardForecastContent(
     onToggleUnplannedOnly: () -> Unit,
     onExploreSpaceMonth: (spaceId: String, month: Int?) -> Unit,
     onPlanCropInSpaceMonth: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
-    onInspectEvaluation: (PlantRecommendationEvaluation) -> Unit,
+    onInspectEvaluation: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("planner_forward_tab"),
@@ -204,7 +210,7 @@ private fun ForwardSpaceCard(
     unitSystem: UnitSystem,
     onExploreSpaceMonth: (spaceId: String, month: Int?) -> Unit,
     onPlanCropInSpaceMonth: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
-    onInspectEvaluation: (PlantRecommendationEvaluation) -> Unit,
+    onInspectEvaluation: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("forward_space_card_${forecast.space.id}"),
@@ -226,10 +232,12 @@ private fun ForwardSpaceCard(
             )
             forecast.monthSlices.forEach { slice ->
                 ForwardSliceRow(
-                    title = SeasonResolver.monthName(slice.month),
+                    spaceId = forecast.space.id,
+                    month = slice.month,
+                    title = localizedMonthLabel(slice.month),
                     evaluations = slice.topEvaluations,
                     onPlan = { eval -> onPlanCropInSpaceMonth(forecast.space.id, slice.month, eval) },
-                    onInspect = onInspectEvaluation,
+                    onInspect = { eval -> onInspectEvaluation(forecast.space.id, slice.month, eval) },
                     onOpenSlice = { onExploreSpaceMonth(forecast.space.id, slice.month) },
                 )
             }
@@ -248,8 +256,13 @@ private fun ForwardSpaceHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = forecast.space.name, style = MaterialTheme.typography.titleMedium)
+        Column(modifier = Modifier.weight(1f).padding(end = Spacing.s)) {
+            Text(
+                text = forecast.space.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (forecast.isUnplanned) {
                 Text(
                     text = stringResource(R.string.planner_forward_unplanned_badge),
@@ -291,7 +304,11 @@ private fun ForwardSpaceHeader(
             }
         }
         TextButton(onClick = onExplore) {
-            Text(stringResource(R.string.planner_forward_explore_action))
+            Text(
+                text = stringResource(R.string.planner_forward_explore_action),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -302,34 +319,43 @@ private fun ForwardMonthCard(
     forecasts: List<ForwardSpaceForecast>,
     onExploreSpaceMonth: (spaceId: String, month: Int?) -> Unit,
     onPlanCropInSpaceMonth: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
-    onInspectEvaluation: (PlantRecommendationEvaluation) -> Unit,
+    onInspectEvaluation: (spaceId: String, month: Int, evaluation: PlantRecommendationEvaluation) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().testTag("forward_month_card_$month")) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(
-                text = SeasonResolver.monthName(month),
+                text = localizedMonthLabel(month),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
             forecasts.forEach { forecast ->
                 val slice = forecast.monthSlices.firstOrNull { it.month == month }
-                val capSuffix =
-                    forecast.bedCapacity
-                        ?.utilizationPercent
-                        ?.let {
-                            " · ${kotlin.math.round(it).toInt()}%"
-                        }.orEmpty()
+                val capPercent = forecast.bedCapacity?.utilizationPercent?.let { kotlin.math.round(it).toInt() }
                 val spaceLabel =
-                    if (forecast.isUnplanned) {
-                        "${forecast.space.name} (${stringResource(R.string.planner_forward_unplanned_badge)}$capSuffix)"
-                    } else {
-                        "${forecast.space.name}$capSuffix"
+                    when {
+                        forecast.isUnplanned && capPercent != null ->
+                            stringResource(
+                                R.string.planner_forward_space_unplanned_capacity_format,
+                                forecast.space.name,
+                                capPercent,
+                            )
+                        forecast.isUnplanned ->
+                            stringResource(R.string.planner_forward_space_unplanned_format, forecast.space.name)
+                        capPercent != null ->
+                            stringResource(
+                                R.string.planner_forward_space_capacity_format,
+                                forecast.space.name,
+                                capPercent,
+                            )
+                        else -> forecast.space.name
                     }
                 ForwardSliceRow(
+                    spaceId = forecast.space.id,
+                    month = month,
                     title = spaceLabel,
                     evaluations = slice?.topEvaluations.orEmpty(),
                     onPlan = { eval -> onPlanCropInSpaceMonth(forecast.space.id, month, eval) },
-                    onInspect = onInspectEvaluation,
+                    onInspect = { eval -> onInspectEvaluation(forecast.space.id, month, eval) },
                     onOpenSlice = { onExploreSpaceMonth(forecast.space.id, month) },
                 )
             }
@@ -339,6 +365,8 @@ private fun ForwardMonthCard(
 
 @Composable
 private fun ForwardSliceRow(
+    spaceId: String,
+    month: Int,
     title: String,
     evaluations: List<PlantRecommendationEvaluation>,
     onPlan: (PlantRecommendationEvaluation) -> Unit,
@@ -347,11 +375,20 @@ private fun ForwardSliceRow(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSlice),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = TouchTarget.minimum)
+                    .clickable(role = Role.Button, onClick = onOpenSlice),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (evaluations.isEmpty()) {
             Text(
@@ -363,6 +400,8 @@ private fun ForwardSliceRow(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 evaluations.forEach { eval ->
                     ForwardEvaluationRow(
+                        spaceId = spaceId,
+                        month = month,
                         evaluation = eval,
                         onPlan = { onPlan(eval) },
                         onInspect = { onInspect(eval) },
@@ -375,6 +414,8 @@ private fun ForwardSliceRow(
 
 @Composable
 private fun ForwardEvaluationRow(
+    spaceId: String,
+    month: Int,
     evaluation: PlantRecommendationEvaluation,
     onPlan: () -> Unit,
     onInspect: () -> Unit,
@@ -382,23 +423,31 @@ private fun ForwardEvaluationRow(
     val fitCount = evaluation.cropFitEstimate?.let { it.additionalFitRemaining ?: it.maxInEmptyBed }
     val chipLabel =
         if (fitCount != null) {
-            "${evaluation.plant.canonicalName} · ${stringResource(R.string.planner_forward_fit_short_format, fitCount)}"
+            stringResource(R.string.planner_forward_chip_with_fit_format, evaluation.plant.canonicalName, fitCount)
         } else {
             evaluation.plant.canonicalName
         }
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AssistChip(
             onClick = onInspect,
-            label = { Text(chipLabel) },
-            modifier = Modifier.weight(1f, fill = false),
+            label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier =
+                Modifier
+                    .weight(1f, fill = false)
+                    .testTag("forward_eval_chip_${spaceId}_${month}_${evaluation.plant.id}"),
         )
-        OutlinedButton(onClick = onPlan) {
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(
+            onClick = onPlan,
+            modifier = Modifier.testTag("forward_plan_button_${spaceId}_${month}_${evaluation.plant.id}"),
+        ) {
             Icon(Icons.Filled.Add, contentDescription = null)
-            Text(stringResource(R.string.planner_forward_plan_crop_action))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text(stringResource(R.string.planner_forward_plan_crop_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

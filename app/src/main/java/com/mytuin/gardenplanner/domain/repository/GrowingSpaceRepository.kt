@@ -25,6 +25,9 @@ interface GrowingSpaceRepository {
 
     suspend fun getGrowingSpace(id: String): GrowingSpace?
 
+    suspend fun getExistingIds(ids: Collection<String>): Set<String> =
+        ids.filter { getGrowingSpace(it) != null }.toSet()
+
     suspend fun insert(growingSpace: GrowingSpace)
 
     suspend fun updateGeometry(

@@ -122,7 +122,7 @@ class DecisionHistoryViewModelTest {
             observeGardenFindings = findingsUseCase,
             observeRecommendationHistory = historyUseCase,
             clock = clock,
-        )
+        ).also { it.computeDispatcher = dispatcher }
     }
 
     @Test

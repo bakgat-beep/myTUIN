@@ -51,14 +51,17 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SoilDrainage
 import com.mytuin.gardenplanner.domain.vocabulary.SoilWorkMethod
 import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.LocalDate
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -68,20 +71,20 @@ import kotlinx.coroutines.launch
 enum class QuickLogDisplayUnit(
     val canonicalUnit: QuantityUnit,
     val id: String,
-    val label: String,
+    @StringRes val labelRes: Int,
     private val convertToCanonical: (Double) -> Double,
 ) {
-    LITRE(QuantityUnit.LITRE, "litre", "litre", { it }),
-    MILLILITRE(QuantityUnit.MILLILITRE, "millilitre", "millilitre", { it }),
-    US_GALLON(QuantityUnit.LITRE, "gallon", "gal (US)", { UnitConverter.gallonsToLitres(it) }),
-    KILOGRAM(QuantityUnit.KILOGRAM, "kilogram", "kilogram", { it }),
-    GRAM(QuantityUnit.GRAM, "gram", "gram", { it }),
-    POUND(QuantityUnit.KILOGRAM, "pound", "lb", { UnitConverter.poundsToKg(it) }),
-    OUNCE(QuantityUnit.GRAM, "ounce", "oz", { UnitConverter.ouncesToGrams(it) }),
-    COUNT(QuantityUnit.COUNT, "count", "count", { it }),
-    CONTAINER(QuantityUnit.CONTAINER, "container", "container", { it }),
-    BASKET(QuantityUnit.BASKET, "basket", "basket", { it }),
-    BUNCH(QuantityUnit.BUNCH, "bunch", "bunch", { it }),
+    LITRE(QuantityUnit.LITRE, "litre", R.string.unit_label_litre, { it }),
+    MILLILITRE(QuantityUnit.MILLILITRE, "millilitre", R.string.unit_label_millilitre, { it }),
+    US_GALLON(QuantityUnit.LITRE, "gallon", R.string.unit_label_us_gallon, { UnitConverter.gallonsToLitres(it) }),
+    KILOGRAM(QuantityUnit.KILOGRAM, "kilogram", R.string.unit_label_kilogram, { it }),
+    GRAM(QuantityUnit.GRAM, "gram", R.string.unit_label_gram, { it }),
+    POUND(QuantityUnit.KILOGRAM, "pound", R.string.unit_label_pound, { UnitConverter.poundsToKg(it) }),
+    OUNCE(QuantityUnit.GRAM, "ounce", R.string.unit_label_ounce, { UnitConverter.ouncesToGrams(it) }),
+    COUNT(QuantityUnit.COUNT, "count", R.string.unit_label_count, { it }),
+    CONTAINER(QuantityUnit.CONTAINER, "container", R.string.unit_label_container, { it }),
+    BASKET(QuantityUnit.BASKET, "basket", R.string.unit_label_basket, { it }),
+    BUNCH(QuantityUnit.BUNCH, "bunch", R.string.unit_label_bunch, { it }),
     ;
 
     fun toCanonicalValue(raw: Double): Double = convertToCanonical(raw)
@@ -214,6 +217,9 @@ class QuickLogViewModel
     ) : ViewModel() {
         private val _uiState = MutableStateFlow(QuickLogUiState(recordDate = todayForGarden(null)))
         val uiState: StateFlow<QuickLogUiState> = _uiState.asStateFlow()
+        private var recordDateManuallySet = false
+        private var quantityManuallyEdited = false
+        private val inFlightUndoIds = mutableSetOf<String>()
 
         init {
             observeUnitPreferences()
@@ -225,18 +231,29 @@ class QuickLogViewModel
 
         private fun observeUnitPreferences() {
             viewModelScope.launch {
-                displayPreferencesRepository.preferences.collect { prefs ->
+                displayPreferencesRepository.preferences
+                    .catch { e ->
+                        Log.w(TAG, "Failed to observe display preferences", e)
+                    }.collect { prefs ->
                     _uiState.update { state ->
                         val switched = state.unitSystem != prefs.unitSystem
                         if (!switched) {
                             state
                         } else {
                             val refreshedUnit = defaultDisplayUnitForMode(state.mode, prefs.unitSystem)
+                            val updatedQuantity =
+                                convertQuantityForUnitSwitch(
+                                    mode = state.mode,
+                                    fromUnit = state.selectedDisplayUnit,
+                                    toUnit = refreshedUnit,
+                                    toSystem = prefs.unitSystem,
+                                    current = state.quantity,
+                                )
                             state.copy(
                                 unitSystem = prefs.unitSystem,
                                 selectedDisplayUnit = refreshedUnit,
                                 selectedUnit = refreshedUnit?.canonicalUnit,
-                                quantity = defaultWaterQuantity(state.mode, prefs.unitSystem, state.quantity),
+                                quantity = updatedQuantity,
                             )
                         }
                     }
@@ -259,20 +276,32 @@ class QuickLogViewModel
                                 val plantsById = plants.associateBy { it.id }
                                 val activeInstances = instances.filter { it.status == RecordStatus.ACTIVE }
                                 val labels =
-                                    activeInstances.associate { instance ->
-                                        val canonical = plantsById[instance.plantId]?.canonicalName
-                                        instance.id to (instance.name ?: canonical ?: "Crop #${instance.id.takeLast(ID_SUFFIX_CHARS)}")
-                                    }
+                                    activeInstances.mapNotNull { instance ->
+                                        val label = instance.name ?: plantsById[instance.plantId]?.canonicalName
+                                        label?.let { instance.id to it }
+                                    }.toMap()
                                 QuickLogLoadedData(garden, spaces, activeInstances, labels)
                             }
                         }
+                    }.catch { e ->
+                        Log.w(TAG, "Failed to load quick log garden data", e)
+                        _uiState.update {
+                            it.copy(errorMessage = null, errorMessageRes = R.string.quick_log_error_load_failed)
+                        }
                     }.collect { loaded ->
                         _uiState.update { state ->
+                            val refreshedDate =
+                                if (!recordDateManuallySet && loaded.garden != null && state.currentGarden?.id != loaded.garden.id) {
+                                    todayForGarden(loaded.garden)
+                                } else {
+                                    state.recordDate
+                                }
                             state.copy(
                                 currentGarden = loaded.garden,
                                 growingSpaces = loaded.spaces,
                                 plantInstances = loaded.instances,
                                 plantLabels = loaded.labels,
+                                recordDate = refreshedDate,
                             )
                         }
                     }
@@ -298,12 +327,16 @@ class QuickLogViewModel
         }
 
         fun setMode(mode: QuickLogMode) {
+            recordDateManuallySet = false
+            quantityManuallyEdited = false
             val unitSystem = _uiState.value.unitSystem
             val defaultOption = defaultDisplayUnitForMode(mode, unitSystem)
             _uiState.update {
                 it.copy(
                     mode = mode,
                     selectedAreaId = null,
+                    selectedSpaceId = null,
+                    selectedPlantInstanceId = null,
                     linkedPlanId = null,
                     selectedDisplayUnit = defaultOption,
                     selectedUnit = defaultOption?.canonicalUnit,
@@ -314,6 +347,8 @@ class QuickLogViewModel
                             ""
                         },
                     recordDate = todayForGarden(it.currentGarden),
+                    notes = "",
+                    observationType = ObservationType.GENERAL,
                     harvestSizeCategory = null,
                     harvestPreservationMethod = null,
                     plantingMethod = null,
@@ -324,22 +359,47 @@ class QuickLogViewModel
                     interventionType = null,
                     observationFindings = emptySet(),
                     observationConfidence = Confidence.NOT_ASSESSED,
+                    lossCause = HarvestLossCause.PEST,
+                    lossSeverity = HarvestLossSeverity.MODERATE,
                     errorMessage = null,
                     errorMessageRes = null,
                 )
             }
         }
 
-        private fun defaultWaterQuantity(
+        private fun convertQuantityForUnitSwitch(
             mode: QuickLogMode,
-            unitSystem: UnitSystem,
+            fromUnit: QuickLogDisplayUnit?,
+            toUnit: QuickLogDisplayUnit?,
+            toSystem: UnitSystem,
             current: String,
-        ): String =
-            if (mode is QuickLogMode.Water && current in DEFAULT_WATER_STRINGS) {
-                if (unitSystem == UnitSystem.IMPERIAL) "1.5" else "5.0"
-            } else {
-                current
+        ): String {
+            if (mode is QuickLogMode.Water && !quantityManuallyEdited && current in DEFAULT_WATER_STRINGS) {
+                return if (toSystem == UnitSystem.IMPERIAL) "1.5" else "5.0"
             }
+            val parsed = NumberInputParser.parsePositiveDouble(current) ?: return current
+            val converted =
+                if (fromUnit != null && toUnit != null && fromUnit != toUnit) {
+                    convertFromCanonical(fromUnit.toCanonicalValue(parsed), fromUnit.canonicalUnit, toUnit)
+                } else {
+                    null
+                }
+            return converted?.let { "%.2f".format(Locale.US, it).trimEnd('0').trimEnd('.') } ?: current
+        }
+
+        private fun convertFromCanonical(
+            canonical: Double,
+            fromCanonical: QuantityUnit,
+            toUnit: QuickLogDisplayUnit,
+        ): Double? {
+            if (fromCanonical != toUnit.canonicalUnit) return null
+            return when (toUnit) {
+                QuickLogDisplayUnit.US_GALLON -> UnitConverter.litresToGallons(canonical)
+                QuickLogDisplayUnit.POUND -> UnitConverter.kgToPounds(canonical)
+                QuickLogDisplayUnit.OUNCE -> UnitConverter.gramsToOunces(canonical)
+                else -> canonical
+            }
+        }
 
         private fun defaultDisplayUnitForMode(
             mode: QuickLogMode,
@@ -379,6 +439,7 @@ class QuickLogViewModel
         }
 
         fun setQuantity(quantity: String) {
+            quantityManuallyEdited = true
             _uiState.update { it.copy(quantity = quantity, errorMessage = null, errorMessageRes = null) }
         }
 
@@ -401,6 +462,7 @@ class QuickLogViewModel
         }
 
         fun setRecordDate(date: LocalDate) {
+            recordDateManuallySet = true
             _uiState.update { it.copy(recordDate = date) }
         }
 
@@ -511,9 +573,9 @@ class QuickLogViewModel
                         ),
                     )
                 } catch (e: DomainError) {
-                    setSaveFailureError(e.message)
+                    setSaveFailureError(safeUserErrorMessage(e))
                 } catch (e: IllegalArgumentException) {
-                    setSaveFailureError(e.message)
+                    setSaveFailureError(safeUserErrorMessage(e))
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to save quick log entry", e)
                     setSaveFailureError(null)
@@ -524,7 +586,7 @@ class QuickLogViewModel
         private fun setNoGardenError() {
             _uiState.update {
                 it.copy(
-                    errorMessage = "No active garden found.",
+                    errorMessage = null,
                     errorMessageRes = R.string.quick_log_error_no_garden,
                 )
             }
@@ -536,12 +598,7 @@ class QuickLogViewModel
             _uiState.update {
                 it.copy(
                     errorMessageRes = validationErrorRes,
-                    errorMessage =
-                        if (validationErrorRes == R.string.quick_log_error_quantity_required) {
-                            "Enter a quantity greater than zero."
-                        } else {
-                            "Quantity must be a positive number."
-                        },
+                    errorMessage = null,
                 )
             }
         }
@@ -550,7 +607,7 @@ class QuickLogViewModel
             _uiState.update {
                 it.copy(
                     isSaving = false,
-                    errorMessage = message ?: "Failed to save record.",
+                    errorMessage = message,
                     errorMessageRes = if (message == null) R.string.quick_log_error_save_failed else null,
                 )
             }
@@ -558,6 +615,7 @@ class QuickLogViewModel
 
         fun undoSavedRecord(result: QuickLogSavedResult) {
             val id = result.recordId ?: return
+            if (!inFlightUndoIds.add(id)) return
             viewModelScope.launch {
                 try {
                     when (result.mode) {
@@ -568,11 +626,25 @@ class QuickLogViewModel
                     }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to undo quick log entry $id", e)
+                    setUndoFailureError(safeUserErrorMessage(e))
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to undo quick log entry $id", e)
+                    setUndoFailureError(safeUserErrorMessage(e))
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to undo quick log entry $id", e)
+                    setUndoFailureError(null)
+                } finally {
+                    inFlightUndoIds.remove(id)
                 }
+            }
+        }
+
+        private fun setUndoFailureError(message: String?) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = message,
+                    errorMessageRes = if (message == null) R.string.quick_log_error_undo_failed else null,
+                )
             }
         }
 
@@ -775,7 +847,6 @@ class QuickLogViewModel
 
         private companion object {
             const val TAG = "QuickLogViewModel"
-            const val ID_SUFFIX_CHARS = 4
             const val NOON_HOUR = 12
             val DEFAULT_WATER_STRINGS = setOf("", "5.0", "1.5")
         }

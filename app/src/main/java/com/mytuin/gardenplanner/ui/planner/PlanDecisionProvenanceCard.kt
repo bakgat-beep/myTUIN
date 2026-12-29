@@ -12,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -20,15 +19,13 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
 import com.mytuin.gardenplanner.domain.usecases.recommendation.RecommendationSnapshot
 import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.recommendationStatusLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Composable
 internal fun PlanDecisionProvenanceCard(
@@ -38,7 +35,6 @@ internal fun PlanDecisionProvenanceCard(
     onInspectRecommendation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dateFormatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
     Card(
         modifier = modifier.fillMaxWidth().testTag("plan_decision_provenance_card"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -49,7 +45,7 @@ internal fun PlanDecisionProvenanceCard(
                 style = MaterialTheme.typography.titleMedium,
             )
             decisions.forEach { decision ->
-                DecisionProvenanceItem(decision = decision, zoneId = zoneId, dateFormatter = dateFormatter)
+                DecisionProvenanceItem(decision = decision, zoneId = zoneId)
             }
             originRecommendation?.let { snapshot ->
                 OriginRecommendationSummary(snapshot = snapshot, onInspectRecommendation = onInspectRecommendation)
@@ -63,16 +59,8 @@ internal fun PlanDecisionProvenanceCard(
 private fun DecisionProvenanceItem(
     decision: UserDecision,
     zoneId: ZoneId,
-    dateFormatter: DateTimeFormatter,
 ) {
-    val dateText =
-        remember(decision.decidedAt, zoneId) {
-            Instant
-                .ofEpochMilli(decision.decidedAt)
-                .atZone(zoneId)
-                .toLocalDate()
-                .format(dateFormatter)
-        }
+    val dateText = DateFormatters.rememberMediumDate(decision.decidedAt, zoneId)
     val isOverride = decision.decisionType == UserDecisionType.OVERRIDDEN
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),

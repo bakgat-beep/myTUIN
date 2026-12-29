@@ -332,7 +332,8 @@ internal object RecommendationSoilEvaluators {
         when {
             minPh != null && maxPh != null -> formatRange(minPh, maxPh)
             minPh != null -> "≥ ${formatOneDecimal(minPh)}"
-            else -> "≤ ${formatOneDecimal(maxPh!!)}"
+            maxPh != null -> "≤ ${formatOneDecimal(maxPh)}"
+            else -> ""
         }
 
     private fun evaluateSalinityFactor(

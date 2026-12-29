@@ -1,7 +1,9 @@
 package com.mytuin.gardenplanner.domain.repository
 
 import com.mytuin.gardenplanner.domain.display.DisplayPreferences
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
+import com.mytuin.gardenplanner.domain.display.ReminderTimeSlot
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import kotlinx.coroutines.flow.Flow
@@ -44,4 +46,12 @@ interface DisplayPreferencesRepository {
         sentAtMillis: Long,
         notifiedSignatures: Set<String>,
     )
+
+    suspend fun setMapBasemap(basemap: MapBasemap)
+
+    suspend fun setDismissedSetupGardenIds(gardenIds: Set<String>)
+
+    suspend fun setWeatherEnabled(enabled: Boolean)
+
+    suspend fun setReminderTimeSlot(slot: ReminderTimeSlot)
 }

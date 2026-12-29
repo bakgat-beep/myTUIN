@@ -182,9 +182,9 @@ class ImportGardenBackup
             if (gardenRepository.getGarden(bundle.garden.id) != null) {
                 hits += "Garden '${bundle.garden.name}' (${bundle.garden.id}) already exists."
             }
-            val spaceHits = bundle.growingSpaces.count { growingSpaceRepository.getGrowingSpace(it.id) != null }
+            val spaceHits = growingSpaceRepository.getExistingIds(bundle.growingSpaces.map { it.id }).size
             if (spaceHits > 0) hits += "$spaceHits growing space(s) share IDs with existing spaces."
-            val plantHits = bundle.plantInstances.count { plantInstanceRepository.getPlantInstance(it.id) != null }
+            val plantHits = plantInstanceRepository.getExistingIds(bundle.plantInstances.map { it.id }).size
             if (plantHits > 0) hits += "$plantHits plant record(s) share IDs with existing records."
             return hits
         }
@@ -344,6 +344,11 @@ class ImportGardenBackup
                             cv != null && cv.plantId == resolvedPlantId
                         }
                     context.importCached(newId, "Plant records", policy, context.instanceCache) {
+                        if (inst.cultivarId != null && resolvedCultivarId == null) {
+                            warnings +=
+                                "Cleared cultivar reference '${inst.cultivarId}' on plant instance " +
+                                "'${inst.name ?: inst.id}': cultivar was missing or belongs to a different plant."
+                        }
                         val spaceId =
                             context.validateOptionalRef(
                                 id = mapNullableBackupId(inst.growingSpaceId, idMap),
@@ -594,6 +599,8 @@ class ImportGardenBackup
                 problemCache = ExistenceCache { problemRepository.getProblem(it) != null },
                 observationCache = ExistenceCache { observationRepository.getObservation(it) != null },
                 experimentCache = ExistenceCache { experimentRepository.getExperiment(it) != null },
+                harvestCache = ExistenceCache { harvestRepository.getHarvest(it) != null },
+                harvestLossCache = ExistenceCache { harvestLossRepository.getHarvestLoss(it) != null },
                 imported = imported,
                 skipped = skipped,
                 warnings = warnings,

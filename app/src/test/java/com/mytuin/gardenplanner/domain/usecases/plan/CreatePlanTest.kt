@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.plan
 
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
 import com.mytuin.gardenplanner.domain.model.garden.NewPlan
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
@@ -14,6 +15,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Test
 
 class CreatePlanTest {
@@ -113,6 +115,50 @@ class CreatePlanTest {
                 createPlan(minimalInput().copy(planType = type))
             }
             assertEquals(11, repository.snapshot().size)
+        }
+
+    @Test
+    fun invoke_rejects_plannedEnd_before_plannedStart_in_create_and_update() =
+        runBlocking {
+            try {
+                createPlan(
+                    minimalInput().copy(
+                        plannedStart = KnownDate(LocalDate.of(2026, 4, 10)),
+                        plannedEnd = KnownDate(LocalDate.of(2026, 4, 5)),
+                    ),
+                )
+                fail("Expected ValidationError for plannedEnd before plannedStart")
+            } catch (e: ValidationError) {
+                assertEquals("plannedEnd", e.field)
+            }
+
+            val validId =
+                createPlan(
+                    minimalInput().copy(
+                        plannedStart = KnownDate(LocalDate.of(2026, 4, 10)),
+                        plannedEnd = KnownDate(LocalDate.of(2026, 4, 12)),
+                    ),
+                )
+            val updatePlan = UpdatePlan(repository, clock)
+            try {
+                updatePlan(
+                    UpdatePlanInput(
+                        id = validId,
+                        planType = ActivityType.WATERING,
+                        status = PlanningStatus.PLANNED,
+                        plannedStart = KnownDate(LocalDate.of(2026, 4, 10)),
+                        plannedEnd = KnownDate(LocalDate.of(2026, 4, 8)),
+                        quantity = null,
+                        unit = null,
+                        priority = null,
+                        recurrence = null,
+                        notes = null,
+                    ),
+                )
+                fail("Expected ValidationError on UpdatePlan when plannedEnd < plannedStart")
+            } catch (e: ValidationError) {
+                assertEquals("plannedEnd", e.field)
+            }
         }
 
     private fun minimalInput(): NewPlan =

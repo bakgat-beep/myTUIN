@@ -39,17 +39,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.BuildConfig
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.data.database.GARDEN_DATABASE_VERSION
-import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import com.mytuin.gardenplanner.ui.theme.TouchTarget
-import com.mytuin.gardenplanner.ui.theme.paperGrainBackground
 
 private val HELP_MAX_CONTENT_WIDTH = 720.dp
 private val HELP_ICON_SIZE = 22.dp
@@ -103,21 +102,20 @@ fun HelpScreen(
     onNavigateToSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier =
-            modifier
-                .paperGrainBackground(
-                    baseColor = colorScheme.background,
-                    highlightColor = colorScheme.surfaceContainerLowest,
-                    warmTintColor = colorScheme.secondaryContainer,
-                    grainColor = colorScheme.outline,
-                ).testTag("help_screen"),
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("help_screen"),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text(stringResource(R.string.help_screen_title)) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,

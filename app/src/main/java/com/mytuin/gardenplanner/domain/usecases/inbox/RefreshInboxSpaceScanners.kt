@@ -9,6 +9,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Plan
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
 import com.mytuin.gardenplanner.domain.model.garden.Problem
+import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
@@ -29,6 +30,7 @@ internal data class InboxSnapshot(
     val instances: List<PlantInstance>,
     val observedSpaceIds: Set<String>,
     val measuredSpaceIds: Set<String>,
+    val soilRecordSpaceIds: Set<String> = emptySet(),
     val plans: List<Plan>,
     val plannedSpaceIds: Set<String>,
     val plantsById: Map<String, Plant>,
@@ -84,7 +86,7 @@ internal object RefreshInboxSpaceScanners {
             overlap.sorted().forEach { key ->
                 val displayLabel = key.removePrefix("rot_").replace('_', ' ')
                 val ruleId = RefreshInboxItems.rotationRuleId(space.id, key)
-                val legacyTitle = "Rotation check in ${space.name}: $displayLabel"
+                val legacyTitle = "${RefreshInboxItems.LEGACY_PREFIX_ROTATION} check in ${space.name}: $displayLabel"
                 activeRuleIds.add(ruleId)
                 insertRule(
                     snapshot.existingAll,
@@ -209,10 +211,14 @@ internal object RefreshInboxSpaceScanners {
                 .mapNotNull { it.growingSpaceId }
                 .toSet()
         val candidates =
-            snapshot.spaces.filter { space ->
-                val hasConditions = space.id in snapshot.observedSpaceIds || space.id in snapshot.measuredSpaceIds
-                hasConditions && space.id !in activeSpaceIdsWithPlants && space.id !in snapshot.plannedSpaceIds
-            }
+            snapshot.spaces
+                .filter { space ->
+                    val hasConditions =
+                        space.id in snapshot.observedSpaceIds ||
+                            space.id in snapshot.measuredSpaceIds ||
+                            space.id in snapshot.soilRecordSpaceIds
+                    hasConditions && space.id !in activeSpaceIdsWithPlants && space.id !in snapshot.plannedSpaceIds
+                }.sortedBy { it.name.lowercase() }
         val activeRuleIds = candidates.map { RefreshInboxItems.spaceOpportunityRuleId(it.id) }.toSet()
         candidates.take(MAX_OPPORTUNITY_ITEMS).forEach { space ->
             val ruleId = RefreshInboxItems.spaceOpportunityRuleId(space.id)
@@ -246,14 +252,17 @@ internal object RefreshInboxSpaceScanners {
         val nextMonth = (currentMonth % MONTHS_IN_YEAR) + 1
         val plannedPlantIds =
             snapshot.instances
-                .filter { it.status == RecordStatus.ACTIVE && it.lifecycle == PlantInstanceLifecycle.PLANNED }
-                .map { it.plantId }
+                .filter {
+                    it.status == RecordStatus.ACTIVE &&
+                        (it.lifecycle == null || it.lifecycle == PlantInstanceLifecycle.PLANNED)
+                }.map { it.plantId }
                 .distinct()
         val approachingMatches =
-            plannedPlantIds.mapNotNull { plantId ->
-                val facts = snapshot.temporalFactsByPlantId[plantId].orEmpty()
-                findApproachingFact(facts, garden, currentMonth, nextMonth)?.let { plantId to it }
-            }
+            plannedPlantIds
+                .mapNotNull { plantId ->
+                    val facts = snapshot.temporalFactsByPlantId[plantId].orEmpty()
+                    findApproachingFact(facts, garden, currentMonth, nextMonth)?.let { plantId to it }
+                }.sortedBy { (plantId, _) -> (snapshot.plantsById[plantId]?.canonicalName ?: plantId).lowercase() }
         val activeRuleIds =
             approachingMatches.map { (plantId, _) -> RefreshInboxItems.plantingWindowRuleId(plantId, nextMonth) }.toSet()
         approachingMatches.take(MAX_PLAN_ITEMS).forEach { (plantId, approaching) ->
@@ -295,7 +304,7 @@ internal object RefreshInboxSpaceScanners {
         facts
             .filter { it.factKind in PLANTING_FACT_KINDS }
             .firstNotNullOfOrNull { fact ->
-                val adapted = SeasonResolver.adaptWindow(fact, garden.hemisphere)
+                val adapted = SeasonResolver.adaptWindow(fact, garden.effectiveHemisphere())
                 val start = adapted.startMonth ?: return@firstNotNullOfOrNull null
                 val end = adapted.endMonth ?: return@firstNotNullOfOrNull null
                 val startsNextMonth =

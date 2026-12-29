@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 
@@ -38,7 +40,17 @@ fun MapLayersFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.testTag("map_layers_fab")) {
+    val activeStateDesc = if (showBadge) stringResource(R.string.map_layers_filters_active_state) else null
+    Box(
+        modifier =
+            modifier
+                .testTag("map_layers_fab")
+                .semantics {
+                    if (activeStateDesc != null) {
+                        stateDescription = activeStateDesc
+                    }
+                },
+    ) {
         FloatingActionButton(onClick = onClick) {
             Icon(
                 imageVector = Icons.Filled.Layers,

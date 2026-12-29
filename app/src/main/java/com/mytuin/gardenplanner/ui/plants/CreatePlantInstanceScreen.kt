@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,6 +51,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +63,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,12 +82,16 @@ import com.mytuin.gardenplanner.domain.garden.PlantSpacingSpec
 import com.mytuin.gardenplanner.domain.garden.SpacingResolutionSource
 import com.mytuin.gardenplanner.domain.vocabulary.PlantingStockType
 import com.mytuin.gardenplanner.ui.components.CapacityProgressBar
+import com.mytuin.gardenplanner.ui.components.DiscardChangesDialog
+import com.mytuin.gardenplanner.ui.components.PlantIconPickerField
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.plantingStockTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import com.mytuin.gardenplanner.ui.theme.TouchTarget
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,63 +101,187 @@ fun CreatePlantInstanceScreen(
     viewModel: CreatePlantInstanceViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(uiState.saveSuccess) {
-        if (uiState.saveSuccess) {
-            onNavigateBack()
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+    var initialSnapshot by rememberSaveable(stateSaver = CreatePlantSnapshotSaver) {
+        mutableStateOf<CreatePlantSnapshot?>(null)
+    }
+    LaunchedEffect(uiState.isLoading) {
+        if (!uiState.isLoading && initialSnapshot == null) {
+            initialSnapshot = CreatePlantSnapshot.from(uiState)
         }
     }
+    val isDirty = uiState.hasUnsavedDraftEdits(initialSnapshot)
+    val requestBack = { if (isDirty) showDiscardDialog = true else onNavigateBack() }
+    BackHandler(enabled = isDirty) { showDiscardDialog = true }
+    LaunchedEffect(uiState.saveSuccess) { if (uiState.saveSuccess) onNavigateBack() }
 
+    if (showDiscardDialog) {
+        DiscardChangesDialog(
+            onConfirmDiscard = {
+                showDiscardDialog = false
+                onNavigateBack()
+            },
+            onDismiss = { showDiscardDialog = false },
+        )
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.create_plant_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("create_plant_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back_action),
-                        )
-                    }
-                },
-            )
-        },
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = { CreatePlantInstanceTopBar(onNavigateBack = requestBack, scrollBehavior = scrollBehavior) },
     ) { innerPadding ->
-        if (uiState.isLoading) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            CreatePlantInstanceContent(
-                uiState = uiState,
-                callbacks =
-                    CreatePlantFormCallbacks(
-                        onGardenSelected = viewModel::onGardenSelected,
-                        onPlantSelected = viewModel::onPlantSelected,
-                        onCultivarSelected = viewModel::onCultivarSelected,
-                        onGrowingSpaceSelected = viewModel::onGrowingSpaceSelected,
-                        onCoordinateSelected = viewModel::onCoordinateSelected,
-                        onClearCoordinate = viewModel::onClearCoordinate,
-                        onCustomNameChanged = viewModel::onCustomNameChanged,
-                        onQuantityChanged = viewModel::onQuantityChanged,
-                        onUseRecommendedQuantity = viewModel::onUseRecommendedQuantity,
-                        onIsPlantedChanged = viewModel::onIsPlantedChanged,
-                        onDateChanged = viewModel::onDateChanged,
-                        onStockChanged = viewModel::onStockChanged,
-                        onNotesChanged = viewModel::onNotesChanged,
-                        onSave = viewModel::savePlantInstance,
-                    ),
-                modifier = Modifier.padding(innerPadding),
-            )
-        }
+        CreatePlantInstanceScaffoldBody(
+            uiState = uiState,
+            viewModel = viewModel,
+            modifier = Modifier.padding(innerPadding),
+        )
     }
+}
+
+private data class CreatePlantSnapshot(
+    val gardenId: String?,
+    val plantId: String?,
+    val cultivarId: String?,
+    val spaceId: String?,
+    val coordX: Double?,
+    val coordY: Double?,
+    val isPlanted: Boolean,
+    val dateEpochDay: Long,
+) {
+    companion object {
+        fun from(state: CreatePlantInstanceUiState): CreatePlantSnapshot =
+            CreatePlantSnapshot(
+                gardenId = state.selectedGardenId,
+                plantId = state.selectedPlantId,
+                cultivarId = state.selectedCultivarId,
+                spaceId = state.selectedGrowingSpaceId,
+                coordX = state.coordX,
+                coordY = state.coordY,
+                isPlanted = state.isPlanted,
+                dateEpochDay = state.date.toEpochDay(),
+            )
+    }
+}
+
+private val CreatePlantSnapshotSaver =
+    androidx.compose.runtime.saveable.listSaver<CreatePlantSnapshot?, String>(
+        save = { snap ->
+            if (snap == null) {
+                emptyList()
+            } else {
+                listOf(
+                    snap.gardenId.orEmpty(),
+                    snap.plantId.orEmpty(),
+                    snap.cultivarId.orEmpty(),
+                    snap.spaceId.orEmpty(),
+                    snap.coordX?.toString().orEmpty(),
+                    snap.coordY?.toString().orEmpty(),
+                    snap.isPlanted.toString(),
+                    snap.dateEpochDay.toString(),
+                )
+            }
+        },
+        restore = { list ->
+            if (list.isEmpty()) {
+                null
+            } else {
+                CreatePlantSnapshot(
+                    gardenId = list[0].ifEmpty { null },
+                    plantId = list[1].ifEmpty { null },
+                    cultivarId = list[2].ifEmpty { null },
+                    spaceId = list[3].ifEmpty { null },
+                    coordX = list[4].toDoubleOrNull(),
+                    coordY = list[5].toDoubleOrNull(),
+                    isPlanted = list[6].toBooleanStrictOrNull() ?: true,
+                    dateEpochDay = list[7].toLongOrNull() ?: LocalDate.EPOCH.toEpochDay(),
+                )
+            }
+        },
+    )
+
+private fun CreatePlantInstanceUiState.hasUnsavedDraftEdits(initial: CreatePlantSnapshot?): Boolean {
+    if (isLoading || saveSuccess) return false
+    val textOrOptionChanged =
+        customName.isNotBlank() ||
+            notes.isNotBlank() ||
+            quantity != "1" ||
+            selectedStock != PlantingStockType.SEEDLING ||
+            iconKey != null
+    if (textOrOptionChanged) return true
+    val baseline = initial ?: return false
+    return selectedGardenId != baseline.gardenId ||
+        selectedPlantId != baseline.plantId ||
+        selectedCultivarId != baseline.cultivarId ||
+        selectedGrowingSpaceId != baseline.spaceId ||
+        coordX != baseline.coordX ||
+        coordY != baseline.coordY ||
+        isPlanted != baseline.isPlanted ||
+        date.toEpochDay() != baseline.dateEpochDay
+}
+
+@Composable
+private fun CreatePlantInstanceScaffoldBody(
+    uiState: CreatePlantInstanceUiState,
+    viewModel: CreatePlantInstanceViewModel,
+    modifier: Modifier = Modifier,
+) {
+    if (uiState.isLoading) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    } else {
+        CreatePlantInstanceContent(
+            uiState = uiState,
+            callbacks =
+                CreatePlantFormCallbacks(
+                    onGardenSelected = viewModel::onGardenSelected,
+                    onPlantSelected = viewModel::onPlantSelected,
+                    onCultivarSelected = viewModel::onCultivarSelected,
+                    onGrowingSpaceSelected = viewModel::onGrowingSpaceSelected,
+                    onCoordinateSelected = viewModel::onCoordinateSelected,
+                    onClearCoordinate = viewModel::onClearCoordinate,
+                    onCustomNameChanged = viewModel::onCustomNameChanged,
+                    onQuantityChanged = viewModel::onQuantityChanged,
+                    onUseRecommendedQuantity = viewModel::onUseRecommendedQuantity,
+                    onIsPlantedChanged = viewModel::onIsPlantedChanged,
+                    onDateChanged = viewModel::onDateChanged,
+                    onStockChanged = viewModel::onStockChanged,
+                    onNotesChanged = viewModel::onNotesChanged,
+                    onIconKeyChanged = viewModel::onIconKeyChanged,
+                    onSave = viewModel::savePlantInstance,
+                ),
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreatePlantInstanceTopBar(
+    onNavigateBack: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
+) {
+    TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = { Text(stringResource(R.string.create_plant_title)) },
+        navigationIcon = {
+            IconButton(
+                onClick = onNavigateBack,
+                modifier = Modifier.testTag("create_plant_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back_action),
+                )
+            }
+        },
+    )
 }
 
 private data class CreatePlantFormCallbacks(
@@ -164,6 +298,7 @@ private data class CreatePlantFormCallbacks(
     val onDateChanged: (LocalDate) -> Unit,
     val onStockChanged: (PlantingStockType) -> Unit,
     val onNotesChanged: (String) -> Unit,
+    val onIconKeyChanged: (String?) -> Unit,
     val onSave: () -> Unit,
 )
 
@@ -178,6 +313,7 @@ private fun CreatePlantInstanceContent(
         modifier =
             modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m)
                 .padding(bottom = 32.dp),
@@ -216,6 +352,22 @@ private fun CreatePlantInstanceContent(
             modifier = Modifier.fillMaxWidth().testTag("create_plant_custom_name_field"),
             singleLine = true,
         )
+        val selectedPlant = uiState.plants.firstOrNull { it.id == uiState.selectedPlantId }
+        PlantIconPickerField(
+            selectedIconKey = uiState.iconKey,
+            automaticIcon =
+                PlantIconResolver.resolve(
+                    plantId = selectedPlant?.id,
+                    plantName = uiState.customName.ifBlank { selectedPlant?.canonicalName },
+                    canonicalName = selectedPlant?.canonicalName,
+                    family = selectedPlant?.family,
+                    plantIconKey = selectedPlant?.iconKey,
+                    cultivarIconKey = uiState.cultivars.firstOrNull { it.id == uiState.selectedCultivarId }?.iconKey,
+                ),
+            onSelect = callbacks.onIconKeyChanged,
+            inheritedLabel = true,
+            testTagPrefix = "create_plant_icon",
+        )
         PlantStockSection(selectedStock = uiState.selectedStock, onStockChanged = callbacks.onStockChanged)
         PlantNotesAndSaveSection(uiState = uiState, callbacks = callbacks)
     }
@@ -247,6 +399,32 @@ private fun CreatePlantInstanceSpaceAndGuide(
             onClearCoordinate = callbacks.onClearCoordinate,
             unitSystem = uiState.unitSystem,
         )
+    } else if (uiState.coordX != null && uiState.coordY != null) {
+        val spotText =
+            if (uiState.unitSystem == UnitSystem.METRIC) {
+                stringResource(R.string.plant_instance_coordinates_format, uiState.coordX, uiState.coordY)
+            } else {
+                val dx = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(uiState.coordX, uiState.unitSystem))
+                val dy = "%.2f".format(Locale.US, UnitConverter.lengthToDisplay(uiState.coordY, uiState.unitSystem))
+                stringResource(R.string.plant_instance_coordinates_imperial_format, dx, dy)
+            }
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = Spacing.xs)
+                    .testTag("create_plant_detached_coords_row"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = spotText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(
+                onClick = callbacks.onClearCoordinate,
+                modifier = Modifier.testTag("create_plant_clear_detached_coords"),
+            ) {
+                Text(stringResource(R.string.create_plant_coordinates_clear))
+            }
+        }
     }
 }
 

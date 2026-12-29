@@ -28,15 +28,15 @@ interface PlantAliasDao {
         aliases.forEach { upsert(it) }
     }
 
-    @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId")
+    @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId ORDER BY alias ASC, id ASC")
     suspend fun getForPlant(plantId: String): List<PlantAliasEntity>
 
-    @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId")
+    @Query("SELECT * FROM plant_alias WHERE plant_id = :plantId ORDER BY alias ASC, id ASC")
     fun observeForPlant(plantId: String): Flow<List<PlantAliasEntity>>
 
-    @Query("SELECT * FROM plant_alias")
+    @Query("SELECT * FROM plant_alias ORDER BY plant_id ASC, alias ASC, id ASC")
     fun observeAll(): Flow<List<PlantAliasEntity>>
 
-    @Query("SELECT * FROM plant_alias")
+    @Query("SELECT * FROM plant_alias ORDER BY plant_id ASC, alias ASC, id ASC")
     suspend fun getAll(): List<PlantAliasEntity>
 }

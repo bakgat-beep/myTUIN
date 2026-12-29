@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -26,17 +27,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.plant.Plant
+import com.mytuin.gardenplanner.ui.components.PlantIcon
+import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import com.mytuin.gardenplanner.ui.theme.TouchTarget
+import java.util.Locale
 
 @Composable
 fun DeletePlantConfirmationDialog(
@@ -125,18 +133,18 @@ fun SelectParentPlantForCultivarDialog(
     onPlantSelected: (Plant) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filtered =
         remember(plants, query) {
-            val trimmed = query.trim().lowercase()
+            val trimmed = query.trim().lowercase(Locale.ROOT)
             if (trimmed.isEmpty()) {
-                plants.sortedBy { it.canonicalName.lowercase() }
+                plants.sortedBy { it.canonicalName.lowercase(Locale.ROOT) }
             } else {
                 plants
                     .filter {
-                        it.canonicalName.lowercase().contains(trimmed) ||
-                            it.scientificName?.lowercase()?.contains(trimmed) == true
-                    }.sortedBy { it.canonicalName.lowercase() }
+                        it.canonicalName.lowercase(Locale.ROOT).contains(trimmed) ||
+                            it.scientificName?.lowercase(Locale.ROOT)?.contains(trimmed) == true
+                    }.sortedBy { it.canonicalName.lowercase(Locale.ROOT) }
             }
         }
 
@@ -153,7 +161,10 @@ fun SelectParentPlantForCultivarDialog(
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
+                            IconButton(
+                                onClick = { query = "" },
+                                modifier = Modifier.testTag("cultivar_parent_search_clear"),
+                            ) {
                                 Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.plants_clear_search_cd))
                             }
                         }
@@ -194,19 +205,38 @@ private fun ParentPlantPickerRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .heightIn(min = TouchTarget.minimum)
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = Spacing.s, horizontal = Spacing.xs)
                 .testTag("cultivar_parent_option_${plant.id}"),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        Column {
-            Text(plant.canonicalName, style = MaterialTheme.typography.bodyLarge)
+        PlantIcon(
+            kind =
+                PlantIconResolver.resolve(
+                    plantId = plant.id,
+                    plantName = plant.canonicalName,
+                    family = plant.family,
+                    plantIconKey = plant.iconKey,
+                ),
+            modifier = Modifier.size(28.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = plant.canonicalName,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             plant.scientificName?.let { sci ->
                 Text(
                     text = sci,
                     style = MaterialTheme.typography.bodySmall,
                     fontStyle = FontStyle.Italic,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

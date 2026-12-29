@@ -7,6 +7,11 @@ import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Yard
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.EditCalendar
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Yard
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.mytuin.gardenplanner.R
 import java.net.URLEncoder
@@ -16,16 +21,17 @@ sealed class Destination(
     val route: String,
     @StringRes val labelRes: Int,
     val icon: ImageVector,
+    val inactiveIcon: ImageVector = icon,
 ) {
-    data object Home : Destination("home", R.string.nav_home, Icons.Filled.Home)
+    data object Home : Destination("home", R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home)
 
-    data object Garden : Destination("garden", R.string.nav_garden, Icons.Filled.Yard)
+    data object Garden : Destination("garden", R.string.nav_garden, Icons.Filled.Yard, Icons.Outlined.Yard)
 
-    data object Plants : Destination("plants", R.string.nav_plants, Icons.Filled.Eco)
+    data object Plants : Destination("plants", R.string.nav_plants, Icons.Filled.Eco, Icons.Outlined.Eco)
 
-    data object Planner : Destination("planner", R.string.nav_planner, Icons.Filled.EditCalendar)
+    data object Planner : Destination("planner", R.string.nav_planner, Icons.Filled.EditCalendar, Icons.Outlined.EditCalendar)
 
-    data object Inbox : Destination("inbox", R.string.nav_inbox, Icons.Filled.Inbox)
+    data object Inbox : Destination("inbox", R.string.nav_inbox, Icons.Filled.Inbox, Icons.Outlined.Inbox)
 
     companion object {
         val all: List<Destination> = listOf(Home, Garden, Plants, Planner, Inbox)
@@ -182,11 +188,35 @@ object Routes {
     const val SETTINGS: String = "settings"
     const val HELP: String = "help"
     const val GARDEN_PREFERENCES: String = "garden_preferences"
+    const val GARDEN_PREFERENCES_ARG_FOCUS: String = "focusSection"
+    const val GARDEN_PREFERENCES_FOCUS_REMINDERS: String = "reminders"
+    const val GARDEN_PREFERENCES_PATTERN: String =
+        "garden_preferences?$GARDEN_PREFERENCES_ARG_FOCUS={$GARDEN_PREFERENCES_ARG_FOCUS}"
+
+    fun gardenPreferences(focusSection: String? = null): String =
+        if (focusSection.isNullOrBlank()) {
+            GARDEN_PREFERENCES
+        } else {
+            "$GARDEN_PREFERENCES?$GARDEN_PREFERENCES_ARG_FOCUS=${encodeArg(focusSection)}"
+        }
+
     const val IMPORT_EXPORT: String = "import_export"
     const val EXPERIMENTS: String = "experiments"
+    const val EXPERIMENTS_ARG_ID: String = "experimentId"
+    const val EXPERIMENTS_PATTERN: String = "experiments?$EXPERIMENTS_ARG_ID={$EXPERIMENTS_ARG_ID}"
+
+    fun experiments(experimentId: String? = null): String =
+        if (experimentId.isNullOrBlank()) {
+            EXPERIMENTS
+        } else {
+            "$EXPERIMENTS?$EXPERIMENTS_ARG_ID=${encodeArg(experimentId)}"
+        }
     const val SOIL_OVERVIEW: String = "soil_overview"
     const val UNIFIED_HISTORY: String = "unified_history"
     const val DECISION_HISTORY: String = "decision_history"
+    const val HARVEST_ANALYTICS: String = "harvest_analytics"
+    const val GARDEN_JOURNAL: String = "garden_journal"
+    const val PLANTING_CALENDAR: String = "planting_calendar"
 
     const val PLAN_DETAIL_ARG_ID: String = "planId"
     const val PLAN_DETAIL_PATTERN: String = "plan_detail/{$PLAN_DETAIL_ARG_ID}"

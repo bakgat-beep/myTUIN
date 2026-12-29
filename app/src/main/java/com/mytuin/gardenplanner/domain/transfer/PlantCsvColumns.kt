@@ -49,6 +49,7 @@ internal object PlantCsvColumns {
             "family",
             "lifecycle",
             "description",
+            "icon_key",
             "aliases",
             "aliases_en",
             "aliases_af",

@@ -15,6 +15,7 @@ import com.mytuin.gardenplanner.data.dao.HarvestDao
 import com.mytuin.gardenplanner.data.dao.HarvestLossDao
 import com.mytuin.gardenplanner.data.dao.InboxItemDao
 import com.mytuin.gardenplanner.data.dao.MeasurementDao
+import com.mytuin.gardenplanner.data.dao.MediaAttachmentDao
 import com.mytuin.gardenplanner.data.dao.ObservationDao
 import com.mytuin.gardenplanner.data.dao.PlanDao
 import com.mytuin.gardenplanner.data.dao.PlanTargetDao
@@ -40,6 +41,7 @@ import com.mytuin.gardenplanner.data.dao.SourceDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectDao
 import com.mytuin.gardenplanner.data.dao.SpatialObjectHistoryDao
 import com.mytuin.gardenplanner.data.dao.UserDecisionDao
+import com.mytuin.gardenplanner.data.dao.WeatherCacheDao
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
 import dagger.Module
 import dagger.Provides
@@ -176,4 +178,10 @@ object DatabaseModule {
 
     @Provides
     fun provideInboxItemDao(db: GardenDatabase): InboxItemDao = db.inboxItemDao()
+
+    @Provides
+    fun provideMediaAttachmentDao(db: GardenDatabase): MediaAttachmentDao = db.mediaAttachmentDao()
+
+    @Provides
+    fun provideWeatherCacheDao(db: GardenDatabase): WeatherCacheDao = db.weatherCacheDao()
 }

@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
@@ -39,6 +40,7 @@ import com.mytuin.gardenplanner.ui.components.labels.frostSensitivityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.lightRequirementLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.plantLifecycleLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.util.Locale
 
 @Composable
 fun PlantsQuickFilterRow(
@@ -48,17 +50,19 @@ fun PlantsQuickFilterRow(
     onToggleContainerOnly: () -> Unit,
     onToggleSuitableNowOnly: () -> Unit,
     onResetFilters: () -> Unit,
+    hasSearchOrCategory: Boolean = false,
 ) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.s),
     ) {
         item(key = "all_filters") {
+            val baseLabel = stringResource(R.string.plants_all_filters_action)
             val label =
                 if (filters.activeCount > 0) {
-                    "${stringResource(R.string.plants_all_filters_action)} (${filters.activeCount})"
+                    stringResource(R.string.plants_all_filters_count_format, baseLabel, filters.activeCount)
                 } else {
-                    stringResource(R.string.plants_all_filters_action)
+                    baseLabel
                 }
             FilterChip(
                 selected = filters.activeCount > 0,
@@ -92,7 +96,7 @@ fun PlantsQuickFilterRow(
                 modifier = Modifier.testTag("plants_filter_suitable_chip"),
             )
         }
-        if (filters.activeCount > 0) {
+        if (filters.activeCount > 0 || hasSearchOrCategory) {
             item(key = "reset_filters") {
                 AssistChip(
                     onClick = onResetFilters,
@@ -121,6 +125,7 @@ fun PlantFilterBottomSheet(
     onToggleSuitableNowOnly: () -> Unit,
     onResetAll: () -> Unit,
     onDismiss: () -> Unit,
+    hasSearchOrCategory: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -138,6 +143,7 @@ fun PlantFilterBottomSheet(
             onToggleSuitableNowOnly = onToggleSuitableNowOnly,
             onResetAll = onResetAll,
             onDismiss = onDismiss,
+            hasSearchOrCategory = hasSearchOrCategory,
         )
     }
 }
@@ -159,51 +165,69 @@ private fun PlantFilterBottomSheetContent(
     onToggleSuitableNowOnly: () -> Unit,
     onResetAll: () -> Unit,
     onDismiss: () -> Unit,
+    hasSearchOrCategory: Boolean = false,
 ) {
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Spacing.screenMargin)
-                .padding(bottom = Spacing.xl)
                 .testTag("plant_filter_sheet"),
-        verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        FilterSheetHeader(activeCount = filters.activeCount, onResetAll = onResetAll)
-        FilterSheetSection(stringResource(R.string.plants_filter_origin_label)) {
-            OriginFilterChips(filters.originFilter, onSelectOrigin)
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.screenMargin),
+            verticalArrangement = Arrangement.spacedBy(Spacing.m),
+        ) {
+            FilterSheetHeader(
+                activeCount = filters.activeCount,
+                hasSearchOrCategory = hasSearchOrCategory,
+                onResetAll = onResetAll,
+            )
+            FilterSheetSection(stringResource(R.string.plants_filter_origin_label)) {
+                OriginFilterChips(filters.originFilter, onSelectOrigin)
+            }
+            PlantFilterTraitSections(
+                filters = filters,
+                onSelectLight = onSelectLight,
+                onSelectLifecycle = onSelectLifecycle,
+                onSelectFrost = onSelectFrost,
+            )
+            PlantFilterGroupSections(
+                filters = filters,
+                availableRotationGroups = availableRotationGroups,
+                availableFamilies = availableFamilies,
+                onSelectRotation = onSelectRotation,
+                onSelectFamily = onSelectFamily,
+            )
+            HorizontalDivider()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                FilterChip(
+                    selected = filters.containerOnly,
+                    onClick = onToggleContainerOnly,
+                    label = { Text(stringResource(R.string.plants_filter_container_only)) },
+                    modifier = Modifier.testTag("filter_sheet_container_chip"),
+                )
+                FilterChip(
+                    selected = filters.suitableNowOnly,
+                    onClick = onToggleSuitableNowOnly,
+                    label = { Text(stringResource(R.string.plants_filter_suitable_now)) },
+                    modifier = Modifier.testTag("filter_sheet_suitable_chip"),
+                )
+            }
+            Spacer(Modifier.height(Spacing.s))
         }
-        PlantFilterTraitSections(
-            filters = filters,
-            onSelectLight = onSelectLight,
-            onSelectLifecycle = onSelectLifecycle,
-            onSelectFrost = onSelectFrost,
-        )
-        PlantFilterGroupSections(
-            filters = filters,
-            availableRotationGroups = availableRotationGroups,
-            availableFamilies = availableFamilies,
-            onSelectRotation = onSelectRotation,
-            onSelectFamily = onSelectFamily,
-        )
         HorizontalDivider()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            FilterChip(
-                selected = filters.containerOnly,
-                onClick = onToggleContainerOnly,
-                label = { Text(stringResource(R.string.plants_filter_container_only)) },
-            )
-            FilterChip(
-                selected = filters.suitableNowOnly,
-                onClick = onToggleSuitableNowOnly,
-                label = { Text(stringResource(R.string.plants_filter_suitable_now)) },
-            )
-        }
-        Spacer(Modifier.height(Spacing.xs))
         Button(
             onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth().testTag("plant_filter_sheet_done"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m)
+                    .testTag("plant_filter_sheet_done"),
         ) {
             Text(stringResource(R.string.common_done))
         }
@@ -223,6 +247,7 @@ private fun PlantFilterTraitSections(
                 selected = filters.lightRequirement == light,
                 onClick = { onSelectLight(light) },
                 label = { Text(stringResource(lightRequirementLabelRes(light))) },
+                modifier = Modifier.testTag("filter_light_${light.name.lowercase(Locale.ROOT)}"),
             )
         }
     }
@@ -232,6 +257,7 @@ private fun PlantFilterTraitSections(
                 selected = filters.lifecycle == lc,
                 onClick = { onSelectLifecycle(lc) },
                 label = { Text(stringResource(plantLifecycleLabelRes(lc))) },
+                modifier = Modifier.testTag("filter_lifecycle_${lc.name.lowercase(Locale.ROOT)}"),
             )
         }
     }
@@ -241,6 +267,7 @@ private fun PlantFilterTraitSections(
                 selected = filters.frostSensitivity == frost,
                 onClick = { onSelectFrost(frost) },
                 label = { Text(stringResource(frostSensitivityLabelRes(frost))) },
+                modifier = Modifier.testTag("filter_frost_${frost.name.lowercase(Locale.ROOT)}"),
             )
         }
     }
@@ -260,7 +287,8 @@ private fun PlantFilterGroupSections(
                 FilterChip(
                     selected = filters.rotationGroupId == group.id,
                     onClick = { onSelectRotation(group.id) },
-                    label = { Text(group.name) },
+                    label = { Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("filter_rotation_${group.id}"),
                 )
             }
         }
@@ -271,7 +299,8 @@ private fun PlantFilterGroupSections(
                 FilterChip(
                     selected = filters.family == fam,
                     onClick = { onSelectFamily(fam) },
-                    label = { Text(fam) },
+                    label = { Text(fam, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("filter_family_${fam.lowercase(Locale.ROOT)}"),
                 )
             }
         }
@@ -281,6 +310,7 @@ private fun PlantFilterGroupSections(
 @Composable
 private fun FilterSheetHeader(
     activeCount: Int,
+    hasSearchOrCategory: Boolean,
     onResetAll: () -> Unit,
 ) {
     Row(
@@ -292,7 +322,7 @@ private fun FilterSheetHeader(
             text = stringResource(R.string.plants_filters_sheet_title),
             style = MaterialTheme.typography.titleLarge,
         )
-        if (activeCount > 0) {
+        if (activeCount > 0 || hasSearchOrCategory) {
             TextButton(onClick = onResetAll, modifier = Modifier.testTag("filter_sheet_reset_all")) {
                 Text(stringResource(R.string.plants_filter_reset_all))
             }
@@ -333,6 +363,7 @@ private fun OriginFilterChips(
             selected = selected == value,
             onClick = { onSelect(value) },
             label = { Text(stringResource(labelRes)) },
+            modifier = Modifier.testTag("filter_origin_${value.name.lowercase(Locale.ROOT)}"),
         )
     }
 }

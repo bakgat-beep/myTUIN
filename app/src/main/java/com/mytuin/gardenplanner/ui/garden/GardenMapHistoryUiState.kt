@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -28,5 +29,7 @@ sealed interface GardenMapHistoryUiState {
         val spaceFilterOptions: List<Pair<String, String>> = emptyList(),
         val selectedSpaceFilterId: String? = null,
         val zoneId: ZoneId = ZoneOffset.UTC,
+        val hasValidCoordinates: Boolean = false,
+        val mapBasemap: MapBasemap = MapBasemap.NONE,
     ) : GardenMapHistoryUiState
 }

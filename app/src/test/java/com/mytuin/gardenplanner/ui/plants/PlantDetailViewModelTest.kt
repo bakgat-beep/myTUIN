@@ -136,6 +136,7 @@ class PlantDetailViewModelTest {
             displayPreferencesRepository = FakeDisplayPreferencesRepository(),
             engine = RecommendationEngine(SoilProfileEstimator()),
             clock = clock,
+            computeDispatcher = dispatcher,
         )
 
     @Test

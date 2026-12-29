@@ -4,6 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -35,7 +37,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +57,12 @@ import com.mytuin.gardenplanner.domain.usecases.recommendation.DecisionHistoryEn
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthStage
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.evidenceSourceTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.growthStageLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.personalFindingCategoryLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.recommendationFactorResultLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.resolveFindingStatement
 import com.mytuin.gardenplanner.ui.components.labels.suitabilityDimensionLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.userDecisionTypeLabelRes
@@ -67,10 +72,8 @@ import com.mytuin.gardenplanner.ui.theme.Ochre
 import com.mytuin.gardenplanner.ui.theme.Sage
 import com.mytuin.gardenplanner.ui.theme.SlateBlue
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 @Suppress("LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -91,11 +94,13 @@ fun RecommendationDetailSheet(
     pastDecisions: List<DecisionHistoryEntry> = emptyList(),
     onInspectDecisionSnapshot: (String) -> Unit = {},
     onOpenDecisionHistory: () -> Unit = {},
+    zoneId: ZoneId = ZoneOffset.UTC,
+    isEvaluatingCultivar: Boolean = false,
+    pendingCultivarId: String? = null,
+    isSaving: Boolean = false,
 ) {
-    var showLevel3Evidence by remember { mutableStateOf(false) }
-    var selectedCultivar by remember(evaluation.plant.id, evaluation.matchedCultivar?.id) {
-        mutableStateOf(evaluation.matchedCultivar)
-    }
+    var showLevel3Evidence by rememberSaveable { mutableStateOf(false) }
+    val selectedCultivar = resolveSelectedCultivar(evaluation, pendingCultivarId)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -115,33 +120,29 @@ fun RecommendationDetailSheet(
                     cultivars = evaluation.availableCultivars,
                     selected = selectedCultivar,
                     matchNote = evaluation.cultivarMatchNote,
-                    onSelect = { cultivar ->
-                        selectedCultivar = cultivar
-                        onSelectCultivar(cultivar)
-                    },
+                    isEvaluatingCultivar = isEvaluatingCultivar,
+                    onSelect = onSelectCultivar,
                 )
             }
             FactorsBreakdownSection(evaluation)
             ConflictsSection(evaluation.conflictNotes)
             PersonalFindingsAndPastDecisionsSection(
-                findings = personalFindings,
-                pastDecisions = pastDecisions,
-                onInspectDecisionSnapshot = onInspectDecisionSnapshot,
-                onOpenDecisionHistory = onOpenDecisionHistory,
+                personalFindings,
+                pastDecisions,
+                zoneId,
+                onInspectDecisionSnapshot,
+                onOpenDecisionHistory,
             )
             ConditionsAndMissingSection(evaluation, onRecordSoilConditions)
-            Level3EvidenceToggle(
-                evaluation = evaluation,
-                expanded = showLevel3Evidence,
-                ruleVersion = ruleVersion,
-                knowledgeVersion = knowledgeVersion,
-                onToggle = { showLevel3Evidence = !showLevel3Evidence },
-            )
+            Level3EvidenceToggle(evaluation, showLevel3Evidence, ruleVersion, knowledgeVersion) {
+                showLevel3Evidence = !showLevel3Evidence
+            }
             SheetActionButtons(
                 evaluation = evaluation,
-                onPlanCrop = { onPlanCrop(selectedCultivar) },
-                onPlantNow = { onPlantNow(selectedCultivar) },
-                onRequestOverride = { onRequestOverride(selectedCultivar) },
+                actionsEnabled = !isEvaluatingCultivar && !isSaving,
+                onPlanCrop = { onPlanCrop(evaluation.matchedCultivar) },
+                onPlantNow = { onPlantNow(evaluation.matchedCultivar) },
+                onRequestOverride = { onRequestOverride(evaluation.matchedCultivar) },
                 onDefer = onDefer,
                 onReject = onReject,
             )
@@ -149,6 +150,12 @@ fun RecommendationDetailSheet(
     }
 }
 
+private fun resolveSelectedCultivar(
+    evaluation: PlantRecommendationEvaluation,
+    pendingCultivarId: String?,
+): Cultivar? = pendingCultivarId?.let { id -> evaluation.availableCultivars.firstOrNull { it.id == id } } ?: evaluation.matchedCultivar
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SheetHeader(evaluation: PlantRecommendationEvaluation) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -156,15 +163,16 @@ private fun SheetHeader(evaluation: PlantRecommendationEvaluation) {
             text = evaluation.plant.canonicalName,
             style = MaterialTheme.typography.headlineSmall,
         )
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
             SuitabilityStatusBadge(evaluation.status)
             Text(
                 text = stringResource(R.string.planner_confidence_format, stringResource(confidenceLabelRes(evaluation.confidence))),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterVertically),
             )
             DecisionStatusBadge(evaluation.latestDecisionType, evaluation.latestDecisionExpired)
         }
@@ -240,6 +248,7 @@ private const val MAX_RECENT_DISPLAY_ITEMS = 3
 private fun PersonalFindingsAndPastDecisionsSection(
     findings: List<PersonalFinding>,
     pastDecisions: List<DecisionHistoryEntry>,
+    zoneId: ZoneId,
     onInspectDecisionSnapshot: (String) -> Unit,
     onOpenDecisionHistory: () -> Unit,
 ) {
@@ -251,6 +260,7 @@ private fun PersonalFindingsAndPastDecisionsSection(
     if (pastDecisions.isNotEmpty()) {
         PastDecisionsBlock(
             pastDecisions = pastDecisions,
+            zoneId = zoneId,
             onInspectDecisionSnapshot = onInspectDecisionSnapshot,
             onOpenDecisionHistory = onOpenDecisionHistory,
         )
@@ -290,10 +300,10 @@ private fun PersonalFindingsBlock(findings: List<PersonalFinding>) {
 @Composable
 private fun PastDecisionsBlock(
     pastDecisions: List<DecisionHistoryEntry>,
+    zoneId: ZoneId,
     onInspectDecisionSnapshot: (String) -> Unit,
     onOpenDecisionHistory: () -> Unit,
 ) {
-    val formatter = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         modifier = Modifier.testTag("rec_sheet_past_decisions_section"),
@@ -303,14 +313,7 @@ private fun PastDecisionsBlock(
             style = MaterialTheme.typography.titleMedium,
         )
         pastDecisions.take(MAX_RECENT_DISPLAY_ITEMS).forEach { entry ->
-            val dateText =
-                remember(entry.decision.decidedAt) {
-                    Instant
-                        .ofEpochMilli(entry.decision.decidedAt)
-                        .atZone(ZoneOffset.UTC)
-                        .toLocalDate()
-                        .format(formatter)
-                }
+            val dateText = DateFormatters.rememberMediumDate(entry.decision.decidedAt, zoneId)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -335,13 +338,19 @@ private fun PastDecisionsBlock(
                     }
                 }
                 entry.decision.recommendationId?.let { recId ->
-                    TextButton(onClick = { onInspectDecisionSnapshot(recId) }) {
+                    TextButton(
+                        onClick = { onInspectDecisionSnapshot(recId) },
+                        modifier = Modifier.testTag("rec_sheet_open_snapshot_$recId"),
+                    ) {
                         Text(stringResource(R.string.decision_history_open_snapshot_action))
                     }
                 }
             }
         }
-        TextButton(onClick = onOpenDecisionHistory) {
+        TextButton(
+            onClick = onOpenDecisionHistory,
+            modifier = Modifier.testTag("rec_sheet_history_button"),
+        ) {
             Text(stringResource(R.string.planner_history_action))
         }
     }
@@ -352,6 +361,7 @@ private fun CultivarSelectorSection(
     cultivars: List<Cultivar>,
     selected: Cultivar?,
     matchNote: String?,
+    isEvaluatingCultivar: Boolean,
     onSelect: (Cultivar) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
@@ -367,10 +377,19 @@ private fun CultivarSelectorSection(
                 FilterChip(
                     selected = selected?.id == cultivar.id,
                     onClick = { onSelect(cultivar) },
+                    enabled = !isEvaluatingCultivar,
                     label = { Text(cultivar.name) },
                     modifier = Modifier.testTag("planner_cultivar_chip_${cultivar.id}"),
                 )
             }
+        }
+        if (isEvaluatingCultivar) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag("cultivar_evaluating_indicator"))
+            Text(
+                text = stringResource(R.string.planner_evaluating_cultivar),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         val activeNote =
             selected?.let { chosen ->
@@ -386,6 +405,7 @@ private fun CultivarSelectorSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FactorsBreakdownSection(evaluation: PlantRecommendationEvaluation) {
     Text(
@@ -401,31 +421,32 @@ private fun FactorsBreakdownSection(evaluation: PlantRecommendationEvaluation) {
             ) {
                 Icon(
                     imageVector = factorIcon(factor.result),
-                    contentDescription = factor.result.id,
+                    contentDescription = stringResource(recommendationFactorResultLabelRes(factor.result)),
                     tint = factorTint(factor.result),
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
                         Text(
                             text = "${stringResource(suitabilityDimensionLabelRes(factor.dimension))}: ${factor.shortSummary}",
                             style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.align(Alignment.CenterVertically),
                         )
                         if (factor.cultivarSpecific) {
                             Text(
                                 text = stringResource(R.string.planner_cultivar_specific_badge),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
                         }
                         if (factor.ruleStatus == RuleStatus.EXPERIMENTAL) {
                             Surface(
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                                 shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.testTag("experimental_factor_badge"),
+                                modifier = Modifier.align(Alignment.CenterVertically).testTag("experimental_factor_badge"),
                             ) {
                                 Text(
                                     text = stringResource(R.string.planner_experimental_rule_badge),
@@ -513,7 +534,10 @@ private fun ConditionsAndMissingSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        OutlinedButton(onClick = onRecordSoilConditions) {
+        OutlinedButton(
+            onClick = onRecordSoilConditions,
+            modifier = Modifier.testTag("rec_sheet_record_soil_button"),
+        ) {
             Text(stringResource(R.string.planner_record_soil_action))
         }
     }
@@ -565,8 +589,9 @@ private fun Level3EvidenceToggle(
                     )
                 } else {
                     evaluation.evidenceRefs.forEach { ref ->
+                        val sourceLabel = stringResource(evidenceSourceTypeLabelRes(ref.sourceType))
                         Text(
-                            text = "[${ref.sourceType.id}] ${ref.summary}",
+                            text = "[$sourceLabel] ${ref.summary}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -576,9 +601,11 @@ private fun Level3EvidenceToggle(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun SheetActionButtons(
     evaluation: PlantRecommendationEvaluation,
+    actionsEnabled: Boolean,
     onPlanCrop: () -> Unit,
     onPlantNow: () -> Unit,
     onRequestOverride: () -> Unit,
@@ -597,6 +624,7 @@ private fun SheetActionButtons(
             if (requiresOverride) {
                 OutlinedButton(
                     onClick = onRequestOverride,
+                    enabled = actionsEnabled,
                     modifier = Modifier.weight(1f).testTag("planner_override_button"),
                 ) {
                     Text(stringResource(R.string.planner_override_action))
@@ -604,6 +632,7 @@ private fun SheetActionButtons(
             } else {
                 OutlinedButton(
                     onClick = onPlanCrop,
+                    enabled = actionsEnabled,
                     modifier = Modifier.weight(1f).testTag("planner_create_plan_button"),
                 ) {
                     Text(stringResource(R.string.planner_plan_crop_action))
@@ -611,6 +640,7 @@ private fun SheetActionButtons(
             }
             Button(
                 onClick = onPlantNow,
+                enabled = actionsEnabled,
                 modifier = Modifier.weight(1f).testTag("planner_plant_now_button"),
             ) {
                 Text(stringResource(R.string.planner_plant_now_action))
@@ -622,12 +652,14 @@ private fun SheetActionButtons(
         ) {
             TextButton(
                 onClick = onDefer,
+                enabled = actionsEnabled,
                 modifier = Modifier.testTag("planner_defer_button"),
             ) {
                 Text(stringResource(R.string.planner_defer_action))
             }
             TextButton(
                 onClick = onReject,
+                enabled = actionsEnabled,
                 modifier = Modifier.testTag("planner_reject_button"),
             ) {
                 Text(stringResource(R.string.planner_reject_action))
@@ -641,8 +673,9 @@ fun OverrideConfirmationDialog(
     evaluation: PlantRecommendationEvaluation,
     onDismiss: () -> Unit,
     onConfirm: (reason: String) -> Unit,
+    isSaving: Boolean = false,
 ) {
-    var reason by remember { mutableStateOf("") }
+    var reason by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.planner_override_dialog_title, evaluation.plant.canonicalName)) },
@@ -664,6 +697,7 @@ fun OverrideConfirmationDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(reason) },
+                enabled = !isSaving,
                 modifier = Modifier.testTag("confirm_override_button"),
             ) {
                 Text(stringResource(R.string.planner_override_confirm))

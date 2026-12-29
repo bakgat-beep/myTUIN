@@ -477,7 +477,7 @@ class SpacesObjectsAndMapUiCujTest {
             GardenMapScreenCallbacks(
                 onSelectShape = {},
                 onClearSelection = {},
-                onSaveGeometry = { _, _, _ -> },
+                onSaveGeometry = { _, _, _, _ -> },
                 onArchiveSelected = {},
                 onUndoSelected = {},
                 onNavigateToHistory = {},

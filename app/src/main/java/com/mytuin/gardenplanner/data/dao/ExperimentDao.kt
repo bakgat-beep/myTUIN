@@ -15,6 +15,9 @@ interface ExperimentDao {
     @Query("SELECT * FROM experiment WHERE id = :id")
     suspend fun getById(id: String): ExperimentEntity?
 
+    @Query("SELECT * FROM experiment WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<ExperimentEntity>
+
     @Query("SELECT * FROM experiment WHERE id = :id")
     fun observeById(id: String): Flow<ExperimentEntity?>
 
@@ -26,6 +29,21 @@ interface ExperimentDao {
     """,
     )
     fun observeForGarden(gardenId: String): Flow<List<ExperimentEntity>>
+
+    @Query(
+        """
+    SELECT * FROM experiment
+    WHERE garden_id = :gardenId
+      AND status IN (:statuses)
+    ORDER BY updated_at DESC, id ASC
+    LIMIT :limit
+    """,
+    )
+    fun observeRecentWithStatusesForGarden(
+        gardenId: String,
+        statuses: List<ExperimentStatus>,
+        limit: Int,
+    ): Flow<List<ExperimentEntity>>
 
     @Query(
         """

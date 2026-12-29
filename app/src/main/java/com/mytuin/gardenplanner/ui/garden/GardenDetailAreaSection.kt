@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Edit
@@ -26,12 +27,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
@@ -78,6 +83,11 @@ internal fun GardenAreasSection(
             }
         }
     }
+    var pendingArchiveAreaId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingArchiveArea =
+        remember(pendingArchiveAreaId, areas) {
+            pendingArchiveAreaId?.let { id -> areas.firstOrNull { it.id == id } }
+        }
     if (areas.isEmpty()) {
         Text(
             text = stringResource(R.string.garden_detail_areas_empty),
@@ -92,12 +102,43 @@ internal fun GardenAreasSection(
                     childCounts = areaChildCounts[area.id] ?: AreaChildCounts(),
                     onClick = { onAreaClick(area.id) },
                     onEdit = { onEditArea(area) },
-                    onArchive = { onArchiveArea(area.id) },
+                    onArchive = { pendingArchiveAreaId = area.id },
                     onRestore = { onRestoreArea(area.id) },
                 )
             }
         }
     }
+    pendingArchiveArea?.let { areaToArchive ->
+        ArchiveAreaConfirmDialog(
+            areaName = areaToArchive.name,
+            onConfirm = {
+                pendingArchiveAreaId = null
+                onArchiveArea(areaToArchive.id)
+            },
+            onDismiss = { pendingArchiveAreaId = null },
+        )
+    }
+}
+
+@Composable
+private fun ArchiveAreaConfirmDialog(
+    areaName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.area_archive_confirm_title)) },
+        text = { Text(stringResource(R.string.area_archive_confirm_message, areaName)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("confirm_archive_area_button")) {
+                Text(stringResource(R.string.area_archive_confirm_action))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -131,6 +172,7 @@ private fun AreaRowCard(
             )
             AreaRowActions(
                 areaId = area.id,
+                areaName = area.name,
                 isArchived = isArchived,
                 onEdit = onEdit,
                 onArchive = onArchive,
@@ -161,8 +203,11 @@ private fun AreaRowSummaryColumn(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
         )
+        val spacesLabel = pluralStringResource(R.plurals.area_child_spaces_count, childCounts.spaceCount, childCounts.spaceCount)
+        val objectsLabel =
+            pluralStringResource(R.plurals.area_child_objects_count, childCounts.spatialObjectCount, childCounts.spatialObjectCount)
         Text(
-            text = stringResource(R.string.area_child_counts_format, childCounts.spaceCount, childCounts.spatialObjectCount),
+            text = "$spacesLabel · $objectsLabel",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -175,6 +220,7 @@ private fun AreaRowSummaryColumn(
 @Composable
 private fun AreaRowActions(
     areaId: String,
+    areaName: String,
     isArchived: Boolean,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
@@ -190,7 +236,7 @@ private fun AreaRowActions(
             }
         } else {
             IconButton(onClick = onArchive, modifier = Modifier.testTag("archive_area_$areaId")) {
-                Icon(Icons.Filled.Archive, contentDescription = stringResource(R.string.garden_detail_archive_action))
+                Icon(Icons.Filled.Archive, contentDescription = stringResource(R.string.area_archive_named_cd, areaName))
             }
         }
     }
@@ -216,34 +262,15 @@ internal fun AreaEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(titleRes)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.garden_detail_area_name_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add_area_name_field"),
-                )
-                Text(stringResource(R.string.garden_detail_area_type_label), style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                    AreaType.entries.forEach { type ->
-                        FilterChip(
-                            selected = areaType == type,
-                            onClick = { areaType = type },
-                            label = { Text(stringResource(areaTypeLabelRes(type))) },
-                            modifier = Modifier.testTag("area_type_${type.id}"),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text(stringResource(R.string.garden_detail_area_desc_label)) },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth().testTag("add_area_desc_field"),
-                )
-                errorText?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            }
+            AreaEditorFormFields(
+                name = name,
+                onNameChange = { name = it },
+                areaType = areaType,
+                onAreaTypeChange = { areaType = it },
+                description = description,
+                onDescriptionChange = { description = it },
+                errorText = errorText,
+            )
         },
         confirmButton = {
             TextButton(onClick = { onSave(name, areaType, description) }, modifier = Modifier.testTag("save_area_button")) {
@@ -254,4 +281,67 @@ internal fun AreaEditorDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.form_action_cancel)) }
         },
     )
+}
+
+@Suppress("LongParameterList")
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AreaEditorFormFields(
+    name: String,
+    onNameChange: (String) -> Unit,
+    areaType: AreaType,
+    onAreaTypeChange: (AreaType) -> Unit,
+    description: String,
+    onDescriptionChange: (String) -> Unit,
+    errorText: String?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text(stringResource(R.string.garden_detail_area_name_label)) },
+            isError = errorText != null,
+            supportingText =
+                if (errorText != null) {
+                    { Text(errorText) }
+                } else if (name.isBlank()) {
+                    { Text(stringResource(R.string.area_name_empty_error)) }
+                } else {
+                    null
+                },
+            singleLine = true,
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next,
+                ),
+            modifier = Modifier.fillMaxWidth().testTag("add_area_name_field"),
+        )
+        Text(stringResource(R.string.garden_detail_area_type_label), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            AreaType.entries.forEach { type ->
+                FilterChip(
+                    selected = areaType == type,
+                    onClick = { onAreaTypeChange(type) },
+                    label = { Text(stringResource(areaTypeLabelRes(type))) },
+                    modifier = Modifier.testTag("area_type_${type.id}"),
+                )
+            }
+        }
+        OutlinedTextField(
+            value = description,
+            onValueChange = onDescriptionChange,
+            label = { Text(stringResource(R.string.garden_detail_area_desc_label)) },
+            minLines = 2,
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+            modifier = Modifier.fillMaxWidth().testTag("add_area_desc_field"),
+        )
+        if (errorText != null && name.isNotBlank()) {
+            Text(text = errorText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+    }
 }

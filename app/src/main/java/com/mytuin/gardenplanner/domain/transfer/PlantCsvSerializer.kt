@@ -147,6 +147,7 @@ internal object PlantCsvSerializer {
         out["family"] = p.family.orEmpty()
         out["lifecycle"] = p.lifecycle?.id.orEmpty()
         out["description"] = p.description.orEmpty()
+        out["icon_key"] = p.iconKey.orEmpty()
         out["aliases"] = entry.aliases.filter { it.language == null }.joinToString("|") { it.alias }
         out["aliases_en"] = entry.aliases.filter { it.language.equals("en", ignoreCase = true) }.joinToString("|") { it.alias }
         out["aliases_af"] = entry.aliases.filter { it.language.equals("af", ignoreCase = true) }.joinToString("|") { it.alias }
@@ -286,6 +287,7 @@ internal object PlantCsvSerializer {
             "parent_plant" to cultivar.plantId,
             "canonical_name" to cultivar.name,
             "description" to cultivar.description.orEmpty(),
+            "icon_key" to cultivar.iconKey.orEmpty(),
             "light_requirement" to override?.lightRequirement?.id.orEmpty(),
             "frost_sensitivity" to override?.frostSensitivity?.id.orEmpty(),
             "container_suitable" to override?.containerSuitable?.toString().orEmpty(),
@@ -301,7 +303,19 @@ internal object PlantCsvSerializer {
         )
 
     private fun escapeCsvField(field: String): String {
-        val needsQuotes = field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r')
-        return if (needsQuotes) "\"${field.replace("\"", "\"\"")}\"" else field
+        val safeField = neutralizeFormulaPrefix(field)
+        val needsQuotes =
+            safeField.contains(',') || safeField.contains('"') || safeField.contains('\n') || safeField.contains('\r')
+        return if (needsQuotes) "\"${safeField.replace("\"", "\"\"")}\"" else safeField
+    }
+
+    private fun neutralizeFormulaPrefix(field: String): String {
+        if (field.isEmpty()) return field
+        val first = field[0]
+        val isDangerousPrefix =
+            first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r'
+        if (!isDangerousPrefix) return field
+        if ((first == '-' || first == '+') && field.toDoubleOrNull()?.isFinite() == true) return field
+        return "'$field"
     }
 }

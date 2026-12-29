@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.transfer
 
+import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.repository.ActivityRepository
 import com.mytuin.gardenplanner.domain.repository.ExperimentRepository
 import com.mytuin.gardenplanner.domain.repository.HarvestLossRepository
@@ -10,7 +11,6 @@ import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.transfer.ConflictPolicy
 import com.mytuin.gardenplanner.domain.transfer.GardenBackupBundle
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
-import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 
 @Suppress("LongParameterList")
 internal class BackupRecordImporter(
@@ -29,11 +29,45 @@ internal class BackupRecordImporter(
         policy: ConflictPolicy,
         context: BackupImportContext,
     ) {
-        val linkedActivityStatus = bundle.activities.associate { it.id to it.status }
-        writeActivitiesAndObservations(bundle, targetGardenId, idMap, policy, linkedActivityStatus, context)
-        writeHarvestsAndLosses(bundle, targetGardenId, idMap, policy, linkedActivityStatus, context)
+        val linkedActivitiesById = bundle.activities.associateBy { it.id }
+        writeActivitiesAndObservations(bundle, targetGardenId, idMap, policy, linkedActivitiesById, context)
+        writeHarvestsAndLosses(bundle, targetGardenId, idMap, policy, linkedActivitiesById, context)
         writeMeasurementsAndProblems(bundle, targetGardenId, idMap, policy, context)
         writeRecordLinks(bundle, idMap, context)
+    }
+
+    private suspend fun insertActivityRecord(
+        activity: Activity,
+        newId: String,
+        targetGardenId: String,
+        idMap: Map<String, String>,
+        context: BackupImportContext,
+    ) {
+        val remapped = remapBackupActivity(activity, newId, targetGardenId, idMap)
+        activityRepository.insert(
+            remapped.copy(
+                areaId = context.validateOptionalRef(remapped.areaId, context.areaCache, "area"),
+                growingSpaceId = context.validateOptionalRef(remapped.growingSpaceId, context.spaceCache, "growing space"),
+                spatialObjectId = context.validateOptionalRef(remapped.spatialObjectId, context.objectCache, "spatial object"),
+                plantInstanceId = context.validateOptionalRef(remapped.plantInstanceId, context.instanceCache, "plant record"),
+                planId = context.validateOptionalRef(remapped.planId, context.planCache, "plan"),
+            ),
+        )
+    }
+
+    private suspend fun insertLinkedActivityIfPresent(
+        linkedActivity: Activity?,
+        newActId: String,
+        targetGardenId: String,
+        idMap: Map<String, String>,
+        context: BackupImportContext,
+    ): Boolean {
+        if (linkedActivity == null) return false
+        if (!context.activityCache.exists(newActId)) {
+            insertActivityRecord(linkedActivity, newActId, targetGardenId, idMap, context)
+            context.activityCache.markPresent(newActId)
+        }
+        return true
     }
 
     private suspend fun writeActivitiesAndObservations(
@@ -41,29 +75,21 @@ internal class BackupRecordImporter(
         targetGardenId: String,
         idMap: Map<String, String>,
         policy: ConflictPolicy,
-        linkedActivityStatus: Map<String, RecordStatus?>,
+        linkedActivitiesById: Map<String, Activity>,
         context: BackupImportContext,
     ) {
         val excludedIds = bundle.observations.map { it.activityId }.toSet() + bundle.harvests.map { it.activityId }.toSet()
         bundle.activities.filter { it.id !in excludedIds }.forEach { act ->
             val newId = mapBackupId(act.id, idMap)
             context.importCached(newId, "Activities", policy, context.activityCache) {
-                val remapped = remapBackupActivity(act, newId, targetGardenId, idMap)
-                activityRepository.insert(
-                    remapped.copy(
-                        areaId = context.validateOptionalRef(remapped.areaId, context.areaCache, "area"),
-                        growingSpaceId = context.validateOptionalRef(remapped.growingSpaceId, context.spaceCache, "growing space"),
-                        spatialObjectId = context.validateOptionalRef(remapped.spatialObjectId, context.objectCache, "spatial object"),
-                        plantInstanceId = context.validateOptionalRef(remapped.plantInstanceId, context.instanceCache, "plant record"),
-                        planId = context.validateOptionalRef(remapped.planId, context.planCache, "plan"),
-                    ),
-                )
+                insertActivityRecord(act, newId, targetGardenId, idMap, context)
             }
         }
         bundle.observations.forEach { obs ->
             val newId = mapBackupId(obs.id, idMap)
             val newActId = mapBackupId(obs.activityId, idMap)
             context.importCached(newId, "Observations", policy, context.observationCache) {
+                insertLinkedActivityIfPresent(linkedActivitiesById[obs.activityId], newActId, targetGardenId, idMap, context)
                 val remapped = remapBackupObservation(obs, newId, newActId, targetGardenId, idMap)
                 observationRepository.insert(
                     remapped.copy(
@@ -74,9 +100,6 @@ internal class BackupRecordImporter(
                     ),
                 )
                 context.activityCache.markPresent(newActId)
-                if (linkedActivityStatus[obs.activityId] == RecordStatus.ARCHIVED) {
-                    observationRepository.archive(newId, obs.createdAt)
-                }
             }
         }
     }
@@ -86,15 +109,14 @@ internal class BackupRecordImporter(
         targetGardenId: String,
         idMap: Map<String, String>,
         policy: ConflictPolicy,
-        linkedActivityStatus: Map<String, RecordStatus?>,
+        linkedActivitiesById: Map<String, Activity>,
         context: BackupImportContext,
     ) {
         bundle.harvests.forEach { har ->
             val newId = mapBackupId(har.id, idMap)
-            if (policy == ConflictPolicy.SKIP_EXISTING && harvestRepository.getHarvest(newId) != null) {
-                context.recordSkipped("Harvests")
-            } else {
+            context.importCached(newId, "Harvests", policy, context.harvestCache) {
                 val remapped = remapBackupHarvest(har, newId, targetGardenId, idMap)
+                insertLinkedActivityIfPresent(linkedActivitiesById[har.activityId], remapped.activityId, targetGardenId, idMap, context)
                 harvestRepository.insert(
                     remapped.copy(
                         plantInstanceId = context.validateOptionalRef(remapped.plantInstanceId, context.instanceCache, "plant record"),
@@ -102,17 +124,11 @@ internal class BackupRecordImporter(
                     ),
                 )
                 context.activityCache.markPresent(remapped.activityId)
-                if (linkedActivityStatus[har.activityId] == RecordStatus.ARCHIVED) {
-                    harvestRepository.archive(newId, har.createdAt)
-                }
-                context.recordImported("Harvests")
             }
         }
         bundle.harvestLosses.forEach { loss ->
             val newId = mapBackupId(loss.id, idMap)
-            if (policy == ConflictPolicy.SKIP_EXISTING && harvestLossRepository.getHarvestLoss(newId) != null) {
-                context.recordSkipped("Harvest losses")
-            } else {
+            context.importCached(newId, "Harvest losses", policy, context.harvestLossCache) {
                 val remapped = remapBackupHarvestLoss(loss, newId, targetGardenId, idMap)
                 harvestLossRepository.insert(
                     remapped.copy(
@@ -121,7 +137,6 @@ internal class BackupRecordImporter(
                         growingSpaceId = context.validateOptionalRef(remapped.growingSpaceId, context.spaceCache, "growing space"),
                     ),
                 )
-                context.recordImported("Harvest losses")
             }
         }
     }

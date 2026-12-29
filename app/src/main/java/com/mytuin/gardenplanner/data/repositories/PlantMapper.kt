@@ -42,6 +42,7 @@ fun PlantEntity.toDomain(): Plant =
         dataOrigin = data_origin ?: DataOrigin.BUILT_IN,
         packId = pack_id,
         packVersion = pack_version,
+        iconKey = icon_key,
     )
 
 fun Plant.toEntity(): PlantEntity =
@@ -76,6 +77,7 @@ fun Plant.toEntity(): PlantEntity =
         data_origin = dataOrigin,
         pack_id = packId,
         pack_version = packVersion,
+        icon_key = iconKey,
     )
 
 fun PlantAliasEntity.toDomain(): PlantAlias =
@@ -108,6 +110,7 @@ fun CultivarEntity.toDomain(): Cultivar =
         updatedAt = updated_at,
         dataOrigin = data_origin ?: DataOrigin.BUILT_IN,
         packId = pack_id,
+        iconKey = icon_key,
     )
 
 fun Cultivar.toEntity(): CultivarEntity =
@@ -122,6 +125,7 @@ fun Cultivar.toEntity(): CultivarEntity =
         notes = notes,
         data_origin = dataOrigin,
         pack_id = packId,
+        icon_key = iconKey,
     )
 
 fun CultivarOverrideEntity.toDomain(): CultivarTraitOverride =

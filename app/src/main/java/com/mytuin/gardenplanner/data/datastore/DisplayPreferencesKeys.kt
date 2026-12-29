@@ -29,4 +29,8 @@ internal object DisplayPreferencesKeys {
     val DISABLED_REMINDER_CATEGORIES = stringSetPreferencesKey("disabled_reminder_categories")
     val LAST_REMINDER_SENT_AT_MILLIS = longPreferencesKey("last_reminder_sent_at_millis")
     val NOTIFIED_ITEM_SIGNATURES = stringSetPreferencesKey("notified_item_signatures")
+    val MAP_BASEMAP = stringPreferencesKey("map_basemap")
+    val DISMISSED_SETUP_GARDEN_IDS = stringSetPreferencesKey("dismissed_setup_garden_ids")
+    val WEATHER_ENABLED = booleanPreferencesKey("weather_enabled")
+    val REMINDER_TIME_SLOT = stringPreferencesKey("reminder_time_slot")
 }

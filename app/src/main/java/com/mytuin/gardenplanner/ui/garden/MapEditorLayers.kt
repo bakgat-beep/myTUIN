@@ -46,8 +46,8 @@ object MapEditorLayers {
     private const val DRAW_VERTEX_STROKE_COLOR = "#FAF9F5"
     private const val DRAW_VERTEX_STROKE_WIDTH_PX = 2f
 
-    const val VERTEX_HIT_RADIUS_PX = 24f
-    const val EDGE_HIT_RADIUS_PX = 24f
+    const val VERTEX_HIT_RADIUS_DP = 24f
+    const val EDGE_HIT_RADIUS_DP = 24f
 
     fun install(style: Style) {
         style.addSource(GeoJsonSource(SOURCE_SELECTION, FeatureCollection.fromFeatures(emptyList())))

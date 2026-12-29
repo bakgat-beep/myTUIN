@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,8 +32,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Source
 import com.mytuin.gardenplanner.domain.vocabulary.SourceStatus
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.labels.geographicScopeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.hemisphereLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.measurementPropertyLabelRes
@@ -71,6 +75,13 @@ fun SourceDetailSheet(
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
             ) {
                 SourceStatusSection(currentStatus = source.status, onStatusChange = onStatusChange)
+                detail.statusErrorRes?.let { errorRes ->
+                    Text(
+                        text = stringResource(errorRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SourceMetadataSection(source = source)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -138,8 +149,8 @@ private fun SourceMetadataSection(source: Source) {
     source.authorOrOrganisation?.let { MetadataRow(R.string.source_detail_author_label, it) }
     source.geographicScope?.let { MetadataRow(R.string.source_detail_scope_label, stringResource(geographicScopeLabelRes(it))) }
     source.hemisphere?.let { MetadataRow(R.string.source_detail_hemisphere_label, stringResource(hemisphereLabelRes(it))) }
-    source.publicationDate?.let { MetadataRow(R.string.source_detail_pub_date_label, it.date.toString()) }
-    source.accessDate?.let { MetadataRow(R.string.source_detail_access_date_label, it.date.toString()) }
+    source.publicationDate?.let { MetadataRow(R.string.source_detail_pub_date_label, DateFormatters.rememberMediumDate(it.date)) }
+    source.accessDate?.let { MetadataRow(R.string.source_detail_access_date_label, DateFormatters.rememberMediumDate(it.date)) }
     source.url?.let { MetadataRow(R.string.source_detail_url_label, it) }
     source.context?.let { MetadataRow(R.string.source_detail_context_label, it) }
     source.notes?.let { MetadataRow(R.string.source_detail_notes_label, it) }
@@ -161,6 +172,12 @@ private fun SourceUsagesSection(
     )
     when {
         detail.isLoadingUsages -> CircularProgressIndicator()
+        detail.usagesError ->
+            Text(
+                text = stringResource(R.string.source_detail_error_usages_load),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         usages.totalCount == 0 ->
             Text(
                 text = stringResource(R.string.source_detail_usages_empty),
@@ -191,7 +208,7 @@ private fun SourcePlantAndProblemUsageRows(
         val relLabel = citation.relationship?.let { stringResource(sourceRelationshipLabelRes(it)) }
         val base = stringResource(R.string.source_detail_usage_plant_format, citation.plantName)
         UsageRow(
-            label = if (relLabel != null) "$base · $relLabel" else base,
+            label = if (relLabel != null) stringResource(R.string.common_dot_pair_format, base, relLabel) else base,
             tag = "source_usage_plant_${citation.plantId}",
             onClick = { onPlantClick(citation.plantId) },
         )
@@ -228,15 +245,17 @@ private fun SourceGardenUsageRows(
     usages.measurementCitations.forEach { citation ->
         val propLabel = stringResource(measurementPropertyLabelRes(citation.property))
         val targetName = citation.spaceName ?: citation.gardenName
+        val formattedValue = UnitConverter.formatMeasurement(citation.value, citation.unit, UnitSystem.DEFAULT)
+        val formattedDate = DateFormatters.rememberMediumDate(citation.measuredAt.date)
         UsageRow(
             label =
                 stringResource(
                     R.string.source_detail_usage_meas_format,
-                    "$targetName · $propLabel ${citation.value}",
-                    citation.measuredAt.date.toString(),
+                    stringResource(R.string.common_dot_pair_format, targetName, "$propLabel $formattedValue"),
+                    formattedDate,
                 ),
             tag = "source_usage_meas_${citation.measurementId}",
-            onClick = { citation.spaceId?.let(onSpaceClick) },
+            onClick = citation.spaceId?.let { spaceId -> { onSpaceClick(spaceId) } },
         )
     }
     usages.recommendationCitations.forEach { citation ->
@@ -275,14 +294,19 @@ private fun MetadataRow(
 private fun UsageRow(
     label: String,
     tag: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .testTag(tag),
+                .then(
+                    if (onClick != null) {
+                        Modifier.defaultMinSize(minHeight = 48.dp).clickable(onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).testTag(tag),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -293,7 +317,7 @@ private fun UsageRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

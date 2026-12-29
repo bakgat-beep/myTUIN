@@ -45,6 +45,20 @@ interface MeasurementDao {
 
     @Query(
         """
+    SELECT EXISTS(
+        SELECT 1 FROM measurement
+        WHERE garden_id = :gardenId
+          AND property IN (:properties)
+    )
+    """,
+    )
+    fun observeExistsOfPropertiesForGarden(
+        gardenId: String,
+        properties: List<com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty>,
+    ): Flow<Boolean>
+
+    @Query(
+        """
     SELECT * FROM measurement
     WHERE plant_instance_id = :plantInstanceId
     ORDER BY measured_at_epoch_day DESC
@@ -69,4 +83,13 @@ interface MeasurementDao {
     """,
     )
     suspend fun getForSource(sourceId: String): List<MeasurementEntity>
+
+    @Query(
+        """
+    SELECT DISTINCT growing_space_id FROM measurement
+    WHERE garden_id = :gardenId
+      AND growing_space_id IS NOT NULL
+    """,
+    )
+    suspend fun getDistinctGrowingSpaceIds(gardenId: String): List<String>
 }

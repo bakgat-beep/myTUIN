@@ -29,6 +29,14 @@ class FakeMeasurementRepository : MeasurementRepository {
                 ).take(limit.coerceAtLeast(0))
         }
 
+    override fun observeHasMeasurementsOfPropertiesInGarden(
+        gardenId: String,
+        properties: Set<com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty>,
+    ): Flow<Boolean> =
+        store.map { rows ->
+            properties.isNotEmpty() && rows.any { it.gardenId == gardenId && it.property in properties }
+        }
+
     override fun observeMeasurementsForPlantInstance(plantInstanceId: String): Flow<List<Measurement>> =
         store.map { rows ->
             rows.filter { it.plantInstanceId == plantInstanceId }.sortedByDescending { it.measuredAt.date }

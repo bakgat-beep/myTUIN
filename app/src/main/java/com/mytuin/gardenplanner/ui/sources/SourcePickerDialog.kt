@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +48,8 @@ fun SourcePickerDialog(
     onCreateNewSourceAction: ((NewSource) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var showCreateEditor by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var showCreateEditor by rememberSaveable { mutableStateOf(false) }
 
     val filtered =
         remember(sources, query) {
@@ -96,7 +97,6 @@ fun SourcePickerDialog(
                     ),
                 )
                 showCreateEditor = false
-                onDismiss()
             },
         )
     }
@@ -180,7 +180,7 @@ fun SourcePickerDialog(
                                         listOfNotNull(
                                             source.authorOrOrganisation,
                                             stringResource(sourceTypeLabelRes(source.sourceType)),
-                                        ).joinToString(" · ")
+                                        ).joinToString(stringResource(R.string.common_dot_separator))
                                     Text(
                                         text = sub,
                                         style = MaterialTheme.typography.bodySmall,

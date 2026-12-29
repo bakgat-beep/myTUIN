@@ -38,4 +38,10 @@ interface RecommendationRepository {
     fun observeEvidenceForRecommendation(recommendationId: String): Flow<List<RecommendationEvidence>>
 
     suspend fun insertEvidence(evidence: RecommendationEvidence)
+
+    suspend fun insertRecommendationSnapshot(
+        recommendation: Recommendation,
+        factors: List<RecommendationFactor>,
+        evidence: List<RecommendationEvidence>,
+    )
 }

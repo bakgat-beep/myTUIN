@@ -87,6 +87,7 @@ class FakePlantInstanceRepository : PlantInstanceRepository {
                         plantedDate = details.plantedDate,
                         plantingStock = details.plantingStock,
                         notes = details.notes,
+                        iconKey = details.iconKey,
                         updatedAt = updatedAt,
                     )
                 } else {

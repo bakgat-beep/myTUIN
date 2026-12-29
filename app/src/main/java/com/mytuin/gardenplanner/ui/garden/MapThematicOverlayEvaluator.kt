@@ -554,32 +554,14 @@ object MapThematicOverlayEvaluator {
         activeProblems: List<Problem>,
         instanceSpaceById: Map<String, String>,
         allSpaces: List<GrowingSpace>,
-    ): Boolean {
-        val targetGeom = space.geometry ?: return false
-        val nearbySpaceIds =
-            allSpaces
-                .filter {
-                    it.id != space.id &&
-                        it.status == RecordStatus.ACTIVE &&
-                        it.geometry != null &&
-                        SpatialAdjacencyCalculator.minDistanceMetres(targetGeom, it.geometry!!) <= NEARBY_DISEASE_RADIUS_M
-                }.mapTo(HashSet()) { it.id }
-        if (nearbySpaceIds.isEmpty()) return false
-        val nearbyAreaIds =
-            allSpaces
-                .filter { it.id in nearbySpaceIds && it.areaId != null }
-                .mapNotNullTo(HashSet()) { it.areaId }
-        return activeProblems.any { prob ->
-            prob.problemType == ProblemCategory.DISEASE &&
-                (prob.severity == ProblemSeverity.MAJOR || prob.severity == ProblemSeverity.CRITICAL) &&
-                when {
-                    prob.growingSpaceId != null -> prob.growingSpaceId in nearbySpaceIds
-                    prob.plantInstanceId != null -> instanceSpaceById[prob.plantInstanceId] in nearbySpaceIds
-                    prob.areaId != null -> prob.areaId in nearbyAreaIds
-                    else -> false
-                }
-        }
-    }
+    ): Boolean =
+        hasNearbySevereDiseaseHelper(
+            space = space,
+            activeProblems = activeProblems,
+            instanceSpaceById = instanceSpaceById,
+            allSpaces = allSpaces,
+            radiusMetres = NEARBY_DISEASE_RADIUS_M,
+        )
 
     private fun evaluateExperiments(
         space: GrowingSpace,
@@ -615,7 +597,13 @@ object MapThematicOverlayEvaluator {
         context: MapOverlayContext,
         spaces: List<GrowingSpace>,
     ): Map<String, Set<String>> {
-        val spacesByArea = spaces.filter { it.areaId != null }.groupBy({ it.areaId!! }, { it.id })
+        val spacesByArea =
+            buildMap<String, MutableList<String>> {
+                for (space in spaces) {
+                    val areaId = space.areaId ?: continue
+                    getOrPut(areaId) { mutableListOf() }.add(space.id)
+                }
+            }
         val instanceSpaceById =
             context.allInstances
                 .mapNotNull { inst -> inst.growingSpaceId?.let { inst.id to it } }
@@ -710,3 +698,84 @@ object MapThematicOverlayEvaluator {
             else -> emptyList()
         }
 }
+
+private data class AffectedSevereDiseaseTargets(
+    val spaceIds: Set<String>,
+    val areaIds: Set<String>,
+) {
+    val isEmpty: Boolean get() = spaceIds.isEmpty() && areaIds.isEmpty()
+}
+
+private fun hasNearbySevereDiseaseHelper(
+    space: GrowingSpace,
+    activeProblems: List<Problem>,
+    instanceSpaceById: Map<String, String>,
+    allSpaces: List<GrowingSpace>,
+    radiusMetres: Double,
+): Boolean {
+    val targetGeom = space.geometry ?: return false
+    val targetBounds = MapEditorGeometryOps.boundingBoxOf(targetGeom) ?: return false
+    val targets = collectSevereDiseaseTargets(activeProblems, instanceSpaceById)
+    if (targets.isEmpty) return false
+    return allSpaces.any { candidate ->
+        isNearbyAffectedSpace(
+            targetId = space.id,
+            targetGeom = targetGeom,
+            targetBounds = targetBounds,
+            candidate = candidate,
+            targets = targets,
+            radiusMetres = radiusMetres,
+        )
+    }
+}
+
+private fun collectSevereDiseaseTargets(
+    activeProblems: List<Problem>,
+    instanceSpaceById: Map<String, String>,
+): AffectedSevereDiseaseTargets {
+    val spaceIds = HashSet<String>()
+    val areaIds = HashSet<String>()
+    for (prob in activeProblems) {
+        if (!isSevereDisease(prob)) continue
+        when {
+            prob.growingSpaceId != null -> spaceIds.add(prob.growingSpaceId)
+            prob.plantInstanceId != null -> instanceSpaceById[prob.plantInstanceId]?.let { spaceIds.add(it) }
+            prob.areaId != null -> areaIds.add(prob.areaId)
+        }
+    }
+    return AffectedSevereDiseaseTargets(spaceIds = spaceIds, areaIds = areaIds)
+}
+
+private fun isSevereDisease(prob: Problem): Boolean =
+    prob.problemType == ProblemCategory.DISEASE &&
+        (prob.severity == ProblemSeverity.MAJOR || prob.severity == ProblemSeverity.CRITICAL)
+
+@Suppress("LongParameterList")
+private fun isNearbyAffectedSpace(
+    targetId: String,
+    targetGeom: com.mytuin.gardenplanner.domain.model.garden.Geometry,
+    targetBounds: BoundingBox,
+    candidate: GrowingSpace,
+    targets: AffectedSevereDiseaseTargets,
+    radiusMetres: Double,
+): Boolean {
+    val candidateGeom = candidate.geometry ?: return false
+    val isCandidateAffected =
+        candidate.id != targetId &&
+            candidate.status == RecordStatus.ACTIVE &&
+            (candidate.id in targets.spaceIds || candidate.areaId in targets.areaIds)
+    if (!isCandidateAffected) return false
+    val candidateBounds = MapEditorGeometryOps.boundingBoxOf(candidateGeom) ?: return false
+    return boundingBoxesWithin(targetBounds, candidateBounds, radiusMetres) &&
+        SpatialAdjacencyCalculator.minDistanceMetres(targetGeom, candidateGeom) <= radiusMetres
+}
+
+private fun boundingBoxesWithin(
+    a: BoundingBox,
+    b: BoundingBox,
+    distanceMetres: Double,
+): Boolean =
+    a.minX <= b.maxX + distanceMetres &&
+        a.maxX >= b.minX - distanceMetres &&
+        a.minY <= b.maxY + distanceMetres &&
+        a.maxY >= b.minY - distanceMetres

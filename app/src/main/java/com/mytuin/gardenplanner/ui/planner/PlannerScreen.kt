@@ -13,26 +13,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditCalendar
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Yard
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -46,11 +42,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,9 +68,7 @@ import com.mytuin.gardenplanner.domain.recommendations.PlantRecommendationEvalua
 import com.mytuin.gardenplanner.domain.recommendations.PreferenceEffectType
 import com.mytuin.gardenplanner.domain.recommendations.RECOMMENDATION_RULE_VERSION
 import com.mytuin.gardenplanner.domain.recommendations.SpaceEvaluationReport
-import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
-import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanningStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
@@ -82,20 +80,17 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarHost
 import com.mytuin.gardenplanner.ui.components.CapacityProgressBar
 import com.mytuin.gardenplanner.ui.components.EmptyState
-import com.mytuin.gardenplanner.ui.components.StatusPill
-import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
-import com.mytuin.gardenplanner.ui.components.labels.planRecurrenceLabelRes
-import com.mytuin.gardenplanner.ui.components.labels.planningStatusLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.monthShortLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.seasonLabelRes
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
-private val FAB_BOTTOM_CLEARANCE = 88.dp
+internal val FAB_BOTTOM_CLEARANCE = 88.dp
 private const val MONTHS_AHEAD_COUNT = 5
 private const val MONTHS_IN_YEAR = 12
-private const val MAX_COMPARE_CANDIDATES = 3
-private const val MIN_COMPARE_CANDIDATES = 2
+private const val MAX_AMENDMENT_NOTE_HINTS = 3
+private val SECTION_ICON_SIZE = 18.dp
 
 internal data class PlanCardCallbacks(
     val onOpenCreatePlan: () -> Unit,
@@ -124,12 +119,13 @@ fun PlannerScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var activeQuickLogPlan by remember { mutableStateOf<PlanItemUi?>(null) }
+    var activeQuickLogPlanId by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeQuickLogPlan = activeQuickLogPlanId?.let { id -> uiState.plans.firstOrNull { it.plan.id == id } }
     var lastSavedEvent by remember { mutableStateOf<QuickLogSavedEvent?>(null) }
 
     val callbacks =
         remember(viewModel, onPlanClick, onPlantNow) {
-            buildPlanCardCallbacks(viewModel, onPlanClick, onPlantNow) { activeQuickLogPlan = it }
+            buildPlanCardCallbacks(viewModel, onPlanClick, onPlantNow) { activeQuickLogPlanId = it.plan.id }
         }
     PlannerEffects(uiState, lastSavedEvent, snackbarHostState, onSelectedSpaceChanged, viewModel::clearMessages) {
         lastSavedEvent = null
@@ -137,7 +133,7 @@ fun PlannerScreen(
     PlannerModals(
         uiState = uiState,
         activeQuickLogPlan = activeQuickLogPlan,
-        onDismissQuickLog = { activeQuickLogPlan = null },
+        onDismissQuickLog = { activeQuickLogPlanId = null },
         onQuickLogSaved = { planItem, result, undo ->
             viewModel.completePlanFromActivity(planItem, result)
             lastSavedEvent =
@@ -175,7 +171,7 @@ internal fun buildPlanCardCallbacks(
     PlanCardCallbacks(
         onOpenCreatePlan = { viewModel.setCreatePlanDialogOpen(true) },
         onPlanClick = onPlanClick,
-        onCompleteTarget = viewModel::markTargetComplete,
+        onCompleteTarget = viewModel::toggleTargetCompletion,
         onRemoveTarget = viewModel::removeTarget,
         onUpdatePlanStatus = viewModel::setPlanStatus,
         onArchivePlan = viewModel::removePlan,
@@ -196,10 +192,15 @@ private fun PlannerEffects(
         onSelectedSpaceChanged(uiState.selectedSpaceId)
     }
 
-    LaunchedEffect(uiState.actionMessage, uiState.errorMessage) {
-        val msg = uiState.actionMessage ?: uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        onClearMessages()
+    val resolvedActionMsg = uiState.actionMessage ?: uiState.actionMessageRes?.let { resolvePlannerMessage(it) }
+    val resolvedErrorMsg = uiState.errorMessage ?: uiState.errorMessageRes?.let { resolvePlannerMessage(it) }
+    LaunchedEffect(resolvedActionMsg, resolvedErrorMsg) {
+        val msg = resolvedActionMsg ?: resolvedErrorMsg ?: return@LaunchedEffect
+        try {
+            snackbarHostState.showSnackbar(msg)
+        } finally {
+            onClearMessages()
+        }
     }
 
     QuickLogSnackbarEffect(
@@ -253,38 +254,13 @@ private fun PlannerRecommendationModals(
     onSourceClick: (String) -> Unit,
 ) {
     uiState.selectedEvaluation?.let { evaluation ->
-        val matchingFindings =
-            uiState.gardenFindings.filter { f ->
-                (f.subjectType == PersonalFindingSubjectType.PLANT && f.subjectId == evaluation.plant.id) ||
-                    (f.subjectType == PersonalFindingSubjectType.GROWING_SPACE && f.subjectId == uiState.selectedSpaceId)
-            }
-        val matchingDecisions = uiState.pastDecisions.filter { it.plantId == evaluation.plant.id }
-        RecommendationDetailSheet(
+        PlannerDetailSheetModal(
+            uiState = uiState,
             evaluation = evaluation,
-            onDismiss = viewModel::dismissDetailSheet,
-            onPlanCrop = { cultivar -> viewModel.acceptAndCreatePlan(evaluation, cultivar) },
-            onPlantNow = { cultivar ->
-                viewModel.dismissDetailSheet()
-                onPlantNow(evaluation.plant.id, uiState.selectedSpaceId, null, cultivar?.id)
-            },
-            onRequestOverride = { cultivar -> viewModel.requestOverride(evaluation, cultivar) },
-            onRecordSoilConditions = {
-                val spaceId = uiState.selectedSpaceId ?: return@RecommendationDetailSheet
-                viewModel.dismissDetailSheet()
-                onOpenSoilDialog(spaceId)
-            },
-            onDefer = { viewModel.deferRecommendation(evaluation) },
-            onReject = { viewModel.rejectRecommendation(evaluation) },
-            onSelectCultivar = { cultivar -> viewModel.selectCultivarForEvaluation(evaluation.plant.id, cultivar.id) },
-            ruleVersion = uiState.evaluationReport?.ruleVersion ?: RECOMMENDATION_RULE_VERSION,
-            knowledgeVersion = uiState.evaluationReport?.knowledgeVersion ?: PLANT_KNOWLEDGE_VERSION,
-            personalFindings = matchingFindings,
-            pastDecisions = matchingDecisions,
-            onInspectDecisionSnapshot = viewModel::inspectRecommendationSnapshot,
-            onOpenDecisionHistory = {
-                viewModel.dismissDetailSheet()
-                onOpenDecisionHistory()
-            },
+            viewModel = viewModel,
+            onPlantNow = onPlantNow,
+            onOpenSoilDialog = onOpenSoilDialog,
+            onOpenDecisionHistory = onOpenDecisionHistory,
         )
     }
 
@@ -292,6 +268,7 @@ private fun PlannerRecommendationModals(
         RecommendationSnapshotDialog(
             snapshot = snapshot,
             zoneId = uiState.garden?.resolvedZoneId() ?: java.time.ZoneOffset.UTC,
+            nowMillis = uiState.snapshotNowMillis.takeIf { it > 0L } ?: viewModel.nowMillis(),
             onDismiss = viewModel::dismissInspectedSnapshot,
             onOpenPlan = { planId ->
                 viewModel.dismissInspectedSnapshot()
@@ -303,6 +280,69 @@ private fun PlannerRecommendationModals(
             },
         )
     }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PlannerDetailSheetModal(
+    uiState: PlannerUiState,
+    evaluation: PlantRecommendationEvaluation,
+    viewModel: PlannerViewModel,
+    onPlantNow: (plantId: String, spaceId: String?, planId: String?, cultivarId: String?) -> Unit,
+    onOpenSoilDialog: (spaceId: String) -> Unit,
+    onOpenDecisionHistory: () -> Unit,
+) {
+    val context = LocalContext.current
+    val effectiveSpaceId = uiState.inspectedSpaceId ?: uiState.selectedSpaceId
+    val matchingFindings =
+        uiState.gardenFindings.filter { f ->
+            (f.subjectType == PersonalFindingSubjectType.PLANT && f.subjectId == evaluation.plant.id) ||
+                (f.subjectType == PersonalFindingSubjectType.GROWING_SPACE && f.subjectId == effectiveSpaceId)
+        }
+    val matchingDecisions = uiState.pastDecisions.filter { it.plantId == evaluation.plant.id }
+    val zoneId = uiState.garden?.resolvedZoneId() ?: java.time.ZoneOffset.UTC
+    val report = uiState.evaluationReport
+    val targetMonth =
+        if (uiState.inspectedSpaceId != null) {
+            uiState.inspectedTargetMonth
+        } else {
+            uiState.selectedTargetMonth
+        }
+    val spaceName = uiState.growingSpaces.firstOrNull { it.id == effectiveSpaceId }?.name.orEmpty()
+    RecommendationDetailSheet(
+        evaluation = evaluation,
+        onDismiss = viewModel::dismissDetailSheet,
+        onPlanCrop = { cultivar ->
+            val note = formatPlanRecommendationNote(context, evaluation, cultivar?.name, spaceName, targetMonth, reason = null)
+            viewModel.acceptAndCreatePlan(evaluation, cultivar, noteOverride = note)
+        },
+        onPlantNow = { cultivar ->
+            viewModel.dismissDetailSheet()
+            onPlantNow(evaluation.plant.id, effectiveSpaceId, null, cultivar?.id)
+        },
+        onRequestOverride = { cultivar -> viewModel.requestOverride(evaluation, cultivar) },
+        onRecordSoilConditions = {
+            val spaceId = effectiveSpaceId ?: return@RecommendationDetailSheet
+            viewModel.dismissDetailSheet()
+            onOpenSoilDialog(spaceId)
+        },
+        onDefer = { viewModel.deferRecommendation(evaluation) },
+        onReject = { viewModel.rejectRecommendation(evaluation) },
+        onSelectCultivar = { cultivar -> viewModel.selectCultivarForEvaluation(evaluation.plant.id, cultivar.id) },
+        ruleVersion = uiState.inspectedRuleVersion ?: report?.ruleVersion ?: RECOMMENDATION_RULE_VERSION,
+        knowledgeVersion = uiState.inspectedKnowledgeVersion ?: report?.knowledgeVersion ?: PLANT_KNOWLEDGE_VERSION,
+        personalFindings = matchingFindings,
+        pastDecisions = matchingDecisions,
+        onInspectDecisionSnapshot = viewModel::inspectRecommendationSnapshot,
+        onOpenDecisionHistory = {
+            viewModel.dismissDetailSheet()
+            onOpenDecisionHistory()
+        },
+        zoneId = zoneId,
+        isEvaluatingCultivar = uiState.isEvaluatingCultivar,
+        pendingCultivarId = uiState.pendingCultivarId,
+        isSaving = uiState.isSavingAction,
+    )
 }
 
 @Composable
@@ -324,11 +364,29 @@ private fun PlannerPlanActionModals(
         },
     )
 
+    val context = LocalContext.current
     uiState.overrideTarget?.let { target ->
         OverrideConfirmationDialog(
             evaluation = target,
+            isSaving = uiState.isSavingAction,
             onDismiss = viewModel::dismissOverrideDialog,
-            onConfirm = { reason -> viewModel.confirmOverrideAndCreatePlan(target, reason) },
+            onConfirm = { reason ->
+                val spaceId = uiState.inspectedSpaceId ?: uiState.selectedSpaceId
+                val spaceName = uiState.growingSpaces.firstOrNull { it.id == spaceId }?.name.orEmpty()
+                val targetMonth =
+                    if (uiState.inspectedSpaceId != null) uiState.inspectedTargetMonth else uiState.selectedTargetMonth
+                val cultivar = uiState.overrideCultivar ?: target.matchedCultivar
+                val note =
+                    formatPlanRecommendationNote(
+                        context = context,
+                        evaluation = target,
+                        cultivarName = cultivar?.name,
+                        spaceName = spaceName,
+                        targetMonth = targetMonth,
+                        reason = reason.trim().ifBlank { null },
+                    )
+                viewModel.confirmOverrideAndCreatePlan(target, reason, noteOverride = note)
+            },
         )
     }
 
@@ -341,6 +399,7 @@ private fun PlannerPlanActionModals(
             onConfirm = viewModel::createCustomPlan,
             defaultDate =
                 uiState.gardenToday.takeIf { it != java.time.LocalDate.EPOCH } ?: java.time.LocalDate.now(java.time.ZoneOffset.UTC),
+            isSaving = uiState.isSavingAction,
         )
     }
 
@@ -425,6 +484,15 @@ internal fun PlannerContent(
     Box(modifier = modifier.fillMaxSize().testTag("planner_screen")) {
         when {
             uiState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            uiState.loadFailed && uiState.garden == null ->
+                EmptyState(
+                    title = stringResource(R.string.planner_error_load),
+                    description = stringResource(R.string.planner_error_load_description),
+                    icon = Icons.Filled.ErrorOutline,
+                    actionLabel = stringResource(R.string.error_retry),
+                    onAction = viewModel::retryLoad,
+                    modifier = Modifier.fillMaxSize().testTag("planner_load_error_state"),
+                )
             uiState.garden == null ->
                 EmptyState(
                     title = stringResource(R.string.empty_planner_title),
@@ -466,6 +534,7 @@ private fun PlannerActiveSectionBody(
     planCallbacks: PlanCardCallbacks,
     onCreateGrowingSpace: () -> Unit,
 ) {
+    val context = LocalContext.current
     when (uiState.activeSection) {
         PlannerSection.GROW_HERE ->
             GrowHereTab(
@@ -474,9 +543,24 @@ private fun PlannerActiveSectionBody(
                 onSelectTargetMonth = viewModel::selectTargetMonth,
                 onSelectFilter = viewModel::selectFilter,
                 onOpenEvaluation = viewModel::openDetailSheet,
-                onPlanCrop = viewModel::acceptAndCreatePlan,
+                onPlanCrop = { eval ->
+                    val spaceName = uiState.growingSpaces.firstOrNull { it.id == uiState.selectedSpaceId }?.name.orEmpty()
+                    val note =
+                        formatPlanRecommendationNote(
+                            context = context,
+                            evaluation = eval,
+                            cultivarName = eval.matchedCultivar?.name,
+                            spaceName = spaceName,
+                            targetMonth = uiState.selectedTargetMonth,
+                            reason = null,
+                        )
+                    viewModel.acceptAndCreatePlan(eval, noteOverride = note)
+                },
                 onRequestOverride = viewModel::requestOverride,
-                onRestAmendBed = viewModel::createRestOrAmendPlan,
+                onRestAmendBed = { report ->
+                    val note = formatRestOrAmendNote(context, report)
+                    viewModel.createRestOrAmendPlan(report, noteOverride = note)
+                },
                 onOpenSoilDialog = onOpenSoilDialog,
                 onToggleCompare = viewModel::toggleCompareCandidate,
                 onOpenCompare = viewModel::openCompareSheet,
@@ -490,12 +574,87 @@ private fun PlannerActiveSectionBody(
                 onSelectGroupBy = viewModel::setForwardGroupBy,
                 onToggleUnplannedOnly = viewModel::toggleForwardUnplannedOnly,
                 onExploreSpaceMonth = viewModel::openGrowHereFor,
-                onPlanCropInSpaceMonth = viewModel::planForwardCrop,
-                onInspectEvaluation = viewModel::openDetailSheet,
+                onPlanCropInSpaceMonth = { spaceId, month, eval ->
+                    val spaceName = uiState.growingSpaces.firstOrNull { it.id == spaceId }?.name.orEmpty()
+                    val note =
+                        formatPlanRecommendationNote(
+                            context = context,
+                            evaluation = eval,
+                            cultivarName = eval.matchedCultivar?.name,
+                            spaceName = spaceName,
+                            targetMonth = month,
+                            reason = null,
+                        )
+                    viewModel.planForwardCrop(spaceId, month, eval, noteOverride = note)
+                },
+                onInspectEvaluation = { spaceId, month, eval ->
+                    val forecast = uiState.forwardSpaceForecasts.firstOrNull { it.space.id == spaceId }
+                    viewModel.openDetailSheet(
+                        evaluation = eval,
+                        spaceId = spaceId,
+                        targetMonth = month,
+                        ruleVersion = forecast?.ruleVersion,
+                        knowledgeVersion = forecast?.knowledgeVersion,
+                    )
+                },
                 onCreateGrowingSpace = onCreateGrowingSpace,
             )
         PlannerSection.PLANS -> PlansTab(plans = uiState.plans, callbacks = planCallbacks)
     }
+}
+
+private fun formatPlanRecommendationNote(
+    context: android.content.Context,
+    evaluation: PlantRecommendationEvaluation,
+    cultivarName: String?,
+    spaceName: String,
+    targetMonth: Int?,
+    reason: String?,
+): String {
+    val cropLabel =
+        if (!cultivarName.isNullOrBlank()) {
+            context.getString(R.string.planner_note_crop_with_cultivar_format, evaluation.plant.canonicalName, cultivarName)
+        } else {
+            evaluation.plant.canonicalName
+        }
+    val monthLabel =
+        targetMonth?.let { month ->
+            monthShortLabelRes(month)?.let { context.getString(it) }
+        }
+    return when {
+        monthLabel != null && reason != null ->
+            context.getString(R.string.planner_note_grow_month_override_format, cropLabel, spaceName, monthLabel, reason)
+        monthLabel != null ->
+            context.getString(R.string.planner_note_grow_month_format, cropLabel, spaceName, monthLabel)
+        reason != null ->
+            context.getString(R.string.planner_note_grow_override_format, cropLabel, spaceName, reason)
+        else ->
+            context.getString(R.string.planner_note_grow_format, cropLabel, spaceName)
+    }
+}
+
+private fun formatRestOrAmendNote(
+    context: android.content.Context,
+    report: SpaceEvaluationReport,
+): String {
+    val suggestions =
+        report.evaluations
+            .flatMap { it.conditionsRequired }
+            .map { it.title }
+            .distinct()
+            .take(MAX_AMENDMENT_NOTE_HINTS)
+    val blockers = report.topBlockingReasons.take(MAX_AMENDMENT_NOTE_HINTS)
+    return buildList {
+        add(context.getString(R.string.planner_note_rest_amend_header_format, report.space.name))
+        if (blockers.isNotEmpty()) {
+            add(context.getString(R.string.planner_note_rest_amend_blockers_format, blockers.joinToString("; ")))
+        }
+        if (suggestions.isNotEmpty()) {
+            add(context.getString(R.string.planner_note_rest_amend_actions_format, suggestions.joinToString(", ")))
+        } else {
+            add(context.getString(R.string.planner_note_rest_amend_default_action))
+        }
+    }.joinToString(". ")
 }
 
 private const val PLANNER_SECTION_COUNT = 3
@@ -516,14 +675,22 @@ private fun PlannerSectionHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = stringResource(R.string.nav_planner), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = stringResource(R.string.nav_planner),
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = Spacing.s),
+            )
             TextButton(
                 onClick = onOpenDecisionHistory,
                 modifier = Modifier.testTag("planner_decision_history_button"),
             ) {
-                Icon(Icons.Filled.Insights, contentDescription = null)
+                Icon(Icons.Filled.Insights, contentDescription = null, modifier = Modifier.size(SECTION_ICON_SIZE))
                 Text(
                     text = stringResource(R.string.planner_history_action),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = Spacing.xs),
                 )
             }
@@ -535,7 +702,7 @@ private fun PlannerSectionHeader(
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = PLANNER_SECTION_COUNT),
                 modifier = Modifier.testTag("planner_tab_grow_here"),
             ) {
-                Text(stringResource(R.string.planner_tab_grow_here))
+                Text(stringResource(R.string.planner_tab_grow_here), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SegmentedButton(
                 selected = activeSection == PlannerSection.FORWARD_PLAN,
@@ -543,7 +710,7 @@ private fun PlannerSectionHeader(
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = PLANNER_SECTION_COUNT),
                 modifier = Modifier.testTag("planner_tab_forward"),
             ) {
-                Text(stringResource(R.string.planner_tab_forward))
+                Text(stringResource(R.string.planner_tab_forward), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SegmentedButton(
                 selected = activeSection == PlannerSection.PLANS,
@@ -551,7 +718,7 @@ private fun PlannerSectionHeader(
                 shape = SegmentedButtonDefaults.itemShape(index = 2, count = PLANNER_SECTION_COUNT),
                 modifier = Modifier.testTag("planner_tab_plans"),
             ) {
-                Text(stringResource(R.string.planner_tab_plans_format, plansCount))
+                Text(stringResource(R.string.planner_tab_plans_format, plansCount), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -595,7 +762,7 @@ private fun GrowHereTab(
                 it.preferenceEffect == PreferenceEffectType.SUPPRESSED_AVOID
             }
         }
-    var showExcluded by remember { mutableStateOf(false) }
+    var showExcluded by rememberSaveable { mutableStateOf(false) }
 
     GrowHereRecommendationsList(
         uiState = uiState,
@@ -689,16 +856,18 @@ private fun LazyListScope.growHereHeaderItems(
             )
         }
     }
-    uiState.evaluationReport?.let { report ->
-        item { SiteConditionStrip(report = report, unitSystem = uiState.unitSystem) }
-        if (report.nothingSuitableRightNow && uiState.suitabilityFilter == SuitabilityFilter.READY_NOW) {
-            item {
-                NothingSuitableCard(
-                    report = report,
-                    onShowAll = { onSelectFilter(SuitabilityFilter.SHOW_ALL) },
-                    onRestAmendBed = { onRestAmendBed(report) },
-                    onRecordSoil = { onOpenSoilDialog(report.space.id) },
-                )
+    if (!uiState.isEvaluating) {
+        uiState.evaluationReport?.let { report ->
+            item { SiteConditionStrip(report = report, unitSystem = uiState.unitSystem) }
+            if (report.nothingSuitableRightNow && uiState.suitabilityFilter == SuitabilityFilter.READY_NOW) {
+                item {
+                    NothingSuitableCard(
+                        report = report,
+                        onShowAll = { onSelectFilter(SuitabilityFilter.SHOW_ALL) },
+                        onRestAmendBed = { onRestAmendBed(report) },
+                        onRecordSoil = { onOpenSoilDialog(report.space.id) },
+                    )
+                }
             }
         }
     }
@@ -762,7 +931,7 @@ private fun SpaceSelectorRow(
             FilterChip(
                 selected = space.id == selectedSpaceId,
                 onClick = { onSelectSpace(space.id) },
-                label = { Text(space.name) },
+                label = { Text(space.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.testTag("planner_space_chip_${space.id}"),
             )
         }
@@ -786,14 +955,14 @@ private fun TargetMonthSelectorRow(
         FilterChip(
             selected = selectedTargetMonth == null,
             onClick = { onSelectTargetMonth(null) },
-            label = { Text(stringResource(R.string.planner_target_timing_now, SeasonResolver.monthName(currentMonth))) },
+            label = { Text(stringResource(R.string.planner_target_timing_now, localizedMonthLabel(currentMonth))) },
             modifier = Modifier.testTag("planner_month_chip_now"),
         )
         upcomingMonths.forEach { month ->
             FilterChip(
                 selected = selectedTargetMonth == month,
                 onClick = { onSelectTargetMonth(month) },
-                label = { Text(stringResource(R.string.planner_target_timing_month_format, SeasonResolver.monthName(month))) },
+                label = { Text(stringResource(R.string.planner_target_timing_month_format, localizedMonthLabel(month))) },
                 modifier = Modifier.testTag("planner_month_chip_$month"),
             )
         }
@@ -842,7 +1011,7 @@ private fun SiteConditionStrip(
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             val seasonLabel = stringResource(seasonLabelRes(cond.currentSeason))
-            val monthLabel = SeasonResolver.monthName(cond.evaluatedMonth)
+            val monthLabel = localizedMonthLabel(cond.evaluatedMonth)
             Text(
                 text = stringResource(R.string.planner_site_summary_month_format, monthLabel, seasonLabel),
                 style = MaterialTheme.typography.titleSmall,
@@ -985,7 +1154,7 @@ private fun RecommendationCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .testTag("planner_eval_card_${evaluation.plant.id}"),
         colors = PaperCardDefaults.sheetColors(),
         border = PaperCardDefaults.hairlineBorder(),
@@ -1055,16 +1224,29 @@ private fun RecommendationCardHeader(evaluation: PlantRecommendationEvaluation) 
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(evaluation.plant.canonicalName, style = MaterialTheme.typography.titleMedium)
+        Column(modifier = Modifier.weight(1f).padding(end = Spacing.s)) {
+            Text(
+                text = evaluation.plant.canonicalName,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             evaluation.plant.scientificName?.let { sci ->
-                Text(sci, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = sci,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             evaluation.matchedCultivar?.let { cultivar ->
                 Text(
                     text = stringResource(R.string.planner_matched_cultivar_format, cultivar.name),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1141,243 +1323,6 @@ private fun RecommendationActionsRow(
                     Text(stringResource(R.string.planner_plan_crop_action))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PlansTab(
-    plans: List<PlanItemUi>,
-    callbacks: PlanCardCallbacks,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = FAB_BOTTOM_CLEARANCE),
-        verticalArrangement = Arrangement.spacedBy(Spacing.m),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(stringResource(R.string.planner_plans_header), style = MaterialTheme.typography.titleMedium)
-                Button(onClick = callbacks.onOpenCreatePlan, modifier = Modifier.testTag("planner_new_plan_button")) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.padding(2.dp))
-                    Text(stringResource(R.string.planner_new_plan_button))
-                }
-            }
-        }
-        if (plans.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = PaperCardDefaults.sheetColors(),
-                    border = PaperCardDefaults.hairlineBorder(),
-                    elevation = PaperCardDefaults.cardElevation(),
-                ) {
-                    Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        Text(stringResource(R.string.empty_planner_title), style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = stringResource(R.string.empty_planner_description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(plans, key = { it.plan.id }) { planItem ->
-                PlanCard(
-                    item = planItem,
-                    callbacks = callbacks,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlanCard(
-    item: PlanItemUi,
-    callbacks: PlanCardCallbacks,
-) {
-    val plan = item.plan
-    val targetIdOf = { type: PlanTargetType ->
-        item.targets
-            .firstOrNull { it.target.targetType == type }
-            ?.target
-            ?.targetId
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { callbacks.onPlanClick(plan.id) }.testTag("plan_card_${plan.id}"),
-        colors = PaperCardDefaults.sheetColors(),
-        border = PaperCardDefaults.hairlineBorder(),
-        elevation = PaperCardDefaults.cardElevation(),
-    ) {
-        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            PlanCardHeader(plan.planType, plan.status, item.isOverdue, plan.recurrence)
-            plan.plannedStart?.date?.let { start ->
-                Text(
-                    text = stringResource(R.string.planner_planned_for_format, start.toString()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (item.isOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
-            }
-            plan.notes?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            if (item.targets.isNotEmpty()) {
-                PlanTargetsSection(
-                    targets = item.targets,
-                    onCompleteTarget = { callbacks.onCompleteTarget(item, it) },
-                    onRemoveTarget = { callbacks.onRemoveTarget(item, it) },
-                )
-            }
-            PlanCardActionsRow(
-                planId = plan.id,
-                status = plan.status,
-                planType = plan.planType,
-                plantTargetId = targetIdOf(PlanTargetType.PLANT),
-                cultivarTargetId = targetIdOf(PlanTargetType.CULTIVAR),
-                spaceTargetId = targetIdOf(PlanTargetType.GROWING_SPACE),
-                onPlantFromPlan = callbacks.onPlantFromPlan,
-                onLogActivity = { callbacks.onLogPlanActivity(item) },
-                onUpdateStatus = { callbacks.onUpdatePlanStatus(plan.id, it) },
-                onArchive = { callbacks.onArchivePlan(plan.id) },
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlanCardHeader(
-    planType: ActivityType,
-    status: PlanningStatus,
-    isOverdue: Boolean,
-    recurrence: PlanRecurrence?,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(activityTypeLabelRes(planType)),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-        ) {
-            if (isOverdue) {
-                StatusPill(
-                    text = stringResource(R.string.planner_overdue_badge),
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
-                    modifier = Modifier.testTag("plan_overdue_badge"),
-                )
-            }
-            recurrence?.let { cadence ->
-                StatusPill(
-                    text = stringResource(planRecurrenceLabelRes(cadence)),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.testTag("plan_recurrence_badge"),
-                )
-            }
-            StatusPill(
-                text = stringResource(planningStatusLabelRes(status)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlanTargetsSection(
-    targets: List<PlanTargetUi>,
-    onCompleteTarget: (PlanTarget) -> Unit,
-    onRemoveTarget: (PlanTarget) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        targets.forEach { targetUi ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Checkbox(
-                        checked = targetUi.target.completedAt != null,
-                        onCheckedChange = { checked -> if (checked) onCompleteTarget(targetUi.target) },
-                    )
-                    Text(
-                        text = targetUi.label,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (targetUi.target.completedAt == null && targets.size > 1) {
-                    IconButton(onClick = { onRemoveTarget(targetUi.target) }) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.planner_remove_target_cd),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Suppress("LongParameterList")
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlanCardActionsRow(
-    planId: String,
-    status: PlanningStatus,
-    planType: ActivityType,
-    plantTargetId: String?,
-    cultivarTargetId: String?,
-    spaceTargetId: String?,
-    onPlantFromPlan: (String, String?, String?, String?) -> Unit,
-    onLogActivity: () -> Unit,
-    onUpdateStatus: (PlanningStatus) -> Unit,
-    onArchive: () -> Unit,
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        val isOpen = status != PlanningStatus.COMPLETED && status != PlanningStatus.CANCELLED
-        if (isOpen) {
-            if (planType == ActivityType.PLANTING && plantTargetId != null) {
-                OutlinedButton(onClick = { onPlantFromPlan(plantTargetId, spaceTargetId, planId, cultivarTargetId) }) {
-                    Text(stringResource(R.string.planner_plant_from_plan_action))
-                }
-            } else {
-                OutlinedButton(onClick = onLogActivity) {
-                    Text(stringResource(R.string.planner_log_activity_action))
-                }
-            }
-        }
-        if (status != PlanningStatus.COMPLETED) {
-            OutlinedButton(onClick = { onUpdateStatus(PlanningStatus.COMPLETED) }) {
-                Icon(Icons.Filled.Check, contentDescription = null)
-                Spacer(Modifier.padding(2.dp))
-                Text(stringResource(R.string.planner_mark_done))
-            }
-        }
-        if (status != PlanningStatus.SKIPPED && isOpen) {
-            TextButton(onClick = { onUpdateStatus(PlanningStatus.SKIPPED) }) {
-                Text(stringResource(R.string.planner_skip_action))
-            }
-        }
-        if (isOpen) {
-            TextButton(onClick = { onUpdateStatus(PlanningStatus.CANCELLED) }) {
-                Text(stringResource(R.string.planner_cancel_action))
-            }
-        }
-        TextButton(onClick = onArchive) {
-            Text(stringResource(R.string.growing_space_detail_archive_action))
         }
     }
 }

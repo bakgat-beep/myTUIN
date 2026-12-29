@@ -36,6 +36,17 @@ class SpatialObjectFormState(
     val errors: SpatialObjectFormErrors
         get() = if (attempted) validate() else SpatialObjectFormErrors.NONE
 
+    fun isDirty(seed: SpatialObjectFormSeed): Boolean =
+        objectType != seed.objectType ||
+            name != seed.name ||
+            description != seed.description ||
+            notes != seed.notes ||
+            areaId != seed.areaId ||
+            rectX1 != seed.rectX1 ||
+            rectY1 != seed.rectY1 ||
+            rectX2 != seed.rectX2 ||
+            rectY2 != seed.rectY2
+
     fun toFormData(): SpatialObjectFormData? {
         if (!validate().isValid) return null
         return when (mode) {

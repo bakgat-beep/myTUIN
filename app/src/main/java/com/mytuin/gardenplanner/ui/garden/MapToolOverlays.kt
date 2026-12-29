@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Yard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -43,17 +44,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.display.UnitConverter
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.validation.NumberInputParser
@@ -61,6 +69,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
 import com.mytuin.gardenplanner.ui.components.PlantIcon
 import com.mytuin.gardenplanner.ui.components.labels.areaTypeLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.util.Locale
 
 private const val MIN_SPACE_DIMENSION_M = 0.2
 private const val DEFAULT_SPACE_WIDTH_M = 2.0
@@ -110,7 +119,7 @@ fun MapQuickToolsBar(
         )
         QuickToolChip(
             label = stringResource(R.string.map_tool_new_area),
-            icon = Icons.Filled.AddLocationAlt,
+            icon = Icons.Filled.GridView,
             testTag = "map_tool_new_area",
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
             onClick = onStartPlaceNewArea,
@@ -184,10 +193,13 @@ fun EmptyGardenMapBanner(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("map_empty_banner_dismiss"),
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.form_action_cancel),
+                        contentDescription = stringResource(R.string.inbox_dismiss_action),
                         modifier = Modifier.size(SMALL_ICON_SIZE),
                     )
                 }
@@ -246,11 +258,17 @@ fun ToolModeInstructionBanner(
                 fontWeight = FontWeight.Medium,
             )
             if (hintMessage != null) {
-                Text(
-                    text = hintMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = hintMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = Spacing.s, vertical = Spacing.xs),
+                    )
+                }
             }
             ToolModeBannerActions(onCancel = onCancel, onPlaceAtCenter = onPlaceAtCenter)
         }
@@ -314,6 +332,8 @@ fun SelectedShapeContextCard(
     onViewPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onDeletePlant: (MapShape) -> Unit,
     modifier: Modifier = Modifier,
+    onUndoPlant: (MapShape) -> Unit = {},
+    canUndoPlant: Boolean = false,
     onViewSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
     onViewAreaDetail: (areaId: String) -> Unit = {},
     isAreaFiltered: Boolean = false,
@@ -334,6 +354,8 @@ fun SelectedShapeContextCard(
                 kind = kind,
                 onViewPlantInstanceDetail = onViewPlantInstanceDetail,
                 onDeletePlant = onDeletePlant,
+                onUndoPlant = onUndoPlant,
+                canUndoPlant = canUndoPlant,
                 modifier = modifier,
             )
         is MapShapeKind.SpatialObject ->
@@ -376,6 +398,8 @@ private fun SelectedSpaceCard(
                 text = kind.name.ifBlank { stringResource(spaceTypeLabelRes(kind.type)) },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             val typeLabel = stringResource(spaceTypeLabelRes(kind.type))
             val subtitle =
@@ -388,6 +412,8 @@ private fun SelectedSpaceCard(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -412,12 +438,15 @@ private fun SelectedSpaceCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun SelectedPlantCard(
     shape: MapShape,
     kind: MapShapeKind.Plant,
     onViewPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onDeletePlant: (MapShape) -> Unit,
+    onUndoPlant: (MapShape) -> Unit,
+    canUndoPlant: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -438,9 +467,11 @@ private fun SelectedPlantCard(
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
-                    text = kind.plantName,
+                    text = kind.plantName.ifBlank { stringResource(R.string.map_shape_kind_plant) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
@@ -454,6 +485,13 @@ private fun SelectedPlantCard(
                     modifier = Modifier.testTag("map_selected_plant_details"),
                 ) {
                     Text(stringResource(R.string.map_selected_details_action))
+                }
+                TextButton(
+                    onClick = { onUndoPlant(shape) },
+                    enabled = canUndoPlant,
+                    modifier = Modifier.testTag("map_selected_plant_undo"),
+                ) {
+                    Text(stringResource(R.string.map_editor_undo_action))
                 }
                 TextButton(
                     onClick = { onDeletePlant(shape) },
@@ -490,12 +528,16 @@ private fun SelectedSpatialObjectCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (kind.name.isNotBlank()) {
                     Text(
                         text = typeLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -586,7 +628,7 @@ private fun UnplacedSpaceCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onPlace)
+                .clickable(role = Role.Button, onClick = onPlace)
                 .testTag("map_unplaced_space_${space.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -599,6 +641,8 @@ private fun UnplacedSpaceCard(
                 Text(
                     text = space.name,
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(spaceTypeLabelRes(space.spaceType)),
@@ -606,9 +650,12 @@ private fun UnplacedSpaceCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = onPlace) {
-                Text(stringResource(R.string.map_unplaced_place_action))
-            }
+            Text(
+                text = stringResource(R.string.map_unplaced_place_action),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = Spacing.s),
+            )
         }
     }
 }
@@ -617,14 +664,19 @@ private fun UnplacedSpaceCard(
 fun QuickCreateSpaceOnMapDialog(
     onDismiss: () -> Unit,
     onConfirm: (name: String, type: GrowingSpaceType, widthMetres: Double, lengthMetres: Double) -> Unit,
+    unitSystem: UnitSystem = UnitSystem.DEFAULT,
 ) {
-    var name by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(GrowingSpaceType.RAISED_BED) }
-    var widthText by remember { mutableStateOf(DEFAULT_SPACE_WIDTH_M.toString()) }
-    var lengthText by remember { mutableStateOf(DEFAULT_SPACE_LENGTH_M.toString()) }
-    val parsedWidth = parseValidDimension(widthText)
-    val parsedLength = parseValidDimension(lengthText)
-    val hasDimError = parsedWidth == null || parsedLength == null
+    val defaultWidth = formatQuickDim(UnitConverter.lengthToDisplay(DEFAULT_SPACE_WIDTH_M, unitSystem))
+    val defaultLength = formatQuickDim(UnitConverter.lengthToDisplay(DEFAULT_SPACE_LENGTH_M, unitSystem))
+    var name by rememberSaveable { mutableStateOf("") }
+    var nameTouched by rememberSaveable { mutableStateOf(false) }
+    var selectedType by rememberSaveable { mutableStateOf(GrowingSpaceType.RAISED_BED) }
+    var widthText by rememberSaveable(unitSystem) { mutableStateOf(defaultWidth) }
+    var lengthText by rememberSaveable(unitSystem) { mutableStateOf(defaultLength) }
+    val parsedWidthM = parseValidSpaceDimensionMetres(widthText, unitSystem)
+    val parsedLengthM = parseValidSpaceDimensionMetres(lengthText, unitSystem)
+    val hasDimError = parsedWidthM == null || parsedLengthM == null
+    val showNameError = nameTouched && name.isBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -632,13 +684,18 @@ fun QuickCreateSpaceOnMapDialog(
         text = {
             QuickCreateSpaceFormContent(
                 name = name,
+                showNameError = showNameError,
                 selectedType = selectedType,
+                unitSystem = unitSystem,
                 widthText = widthText,
                 lengthText = lengthText,
-                widthError = parsedWidth == null,
-                lengthError = parsedLength == null,
+                widthError = parsedWidthM == null,
+                lengthError = parsedLengthM == null,
                 showDimError = hasDimError,
-                onNameChange = { name = it },
+                onNameChange = {
+                    nameTouched = true
+                    name = it
+                },
                 onTypeChange = { selectedType = it },
                 onWidthChange = { widthText = it },
                 onLengthChange = { lengthText = it },
@@ -647,8 +704,9 @@ fun QuickCreateSpaceOnMapDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (parsedWidth != null && parsedLength != null && name.isNotBlank()) {
-                        onConfirm(name.trim(), selectedType, parsedWidth, parsedLength)
+                    nameTouched = true
+                    if (parsedWidthM != null && parsedLengthM != null && name.isNotBlank()) {
+                        onConfirm(name.trim(), selectedType, parsedWidthM, parsedLengthM)
                     }
                 },
                 enabled = name.isNotBlank() && !hasDimError,
@@ -669,7 +727,9 @@ fun QuickCreateSpaceOnMapDialog(
 @Composable
 private fun QuickCreateSpaceFormContent(
     name: String,
+    showNameError: Boolean,
     selectedType: GrowingSpaceType,
+    unitSystem: UnitSystem,
     widthText: String,
     lengthText: String,
     widthError: Boolean,
@@ -680,32 +740,32 @@ private fun QuickCreateSpaceFormContent(
     onWidthChange: (String) -> Unit,
     onLengthChange: (String) -> Unit,
 ) {
+    val unitLabel = UnitConverter.lengthUnitLabel(unitSystem)
+    val minDisplay = formatQuickDim(UnitConverter.lengthToDisplay(MIN_SPACE_DIMENSION_M, unitSystem))
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(
             text = stringResource(R.string.map_quick_create_tap_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
-            label = { Text(stringResource(R.string.form_growing_space_name_label)) },
-            placeholder = { Text(stringResource(R.string.map_quick_create_name_hint)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier.fillMaxWidth().testTag("map_quick_create_space_name"),
+        QuickCreateSpaceNameField(
+            name = name,
+            showNameError = showNameError,
+            onNameChange = onNameChange,
         )
         SpaceTypeSelectorBox(
             selectedType = selectedType,
             onSelectType = onTypeChange,
         )
         QuickSizePresetChips(
+            unitSystem = unitSystem,
             onSelectPreset = { w, l ->
                 onWidthChange(w)
                 onLengthChange(l)
             },
         )
         SpaceDimensionsFields(
+            unitLabel = unitLabel,
             widthText = widthText,
             widthError = widthError,
             onWidthChange = onWidthChange,
@@ -715,13 +775,38 @@ private fun QuickCreateSpaceFormContent(
         )
         if (showDimError) {
             Text(
-                text = stringResource(R.string.map_quick_create_dim_error),
+                text = stringResource(R.string.map_quick_create_dim_error_unit, minDisplay, unitLabel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("map_quick_create_dim_error"),
             )
         }
     }
+}
+
+@Composable
+private fun QuickCreateSpaceNameField(
+    name: String,
+    showNameError: Boolean,
+    onNameChange: (String) -> Unit,
+) {
+    val supportingTextRes =
+        if (showNameError) R.string.map_quick_create_name_error_blank else R.string.map_quick_create_name_required_hint
+    OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text(stringResource(R.string.form_growing_space_name_label)) },
+        placeholder = { Text(stringResource(R.string.map_quick_create_name_hint)) },
+        isError = showNameError,
+        supportingText = { Text(text = stringResource(supportingTextRes)) },
+        singleLine = true,
+        keyboardOptions =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Next,
+            ),
+        modifier = Modifier.fillMaxWidth().testTag("map_quick_create_space_name"),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -765,22 +850,34 @@ private fun SpaceTypeSelectorBox(
 }
 
 @Composable
-private fun QuickSizePresetChips(onSelectPreset: (width: String, length: String) -> Unit) {
-    val unitLabel = "m"
+private fun QuickSizePresetChips(
+    unitSystem: UnitSystem,
+    onSelectPreset: (width: String, length: String) -> Unit,
+) {
+    val unitLabel = UnitConverter.lengthUnitLabel(unitSystem)
     val presets =
-        listOf(
-            stringResource(R.string.map_quick_size_preset_format, "1", "2", unitLabel) to ("1.0" to "2.0"),
-            stringResource(R.string.map_quick_size_preset_format, "1.2", "2.4", unitLabel) to ("1.2" to "2.4"),
-            stringResource(R.string.map_quick_size_preset_format, "1", "1", unitLabel) to ("1.0" to "1.0"),
-        )
+        when (unitSystem) {
+            UnitSystem.METRIC ->
+                listOf(
+                    Triple("1", "2", "1.0" to "2.0"),
+                    Triple("1.2", "2.4", "1.2" to "2.4"),
+                    Triple("1", "1", "1.0" to "1.0"),
+                )
+            UnitSystem.IMPERIAL ->
+                listOf(
+                    Triple("3", "6", "3.0" to "6.0"),
+                    Triple("4", "8", "4.0" to "8.0"),
+                    Triple("4", "4", "4.0" to "4.0"),
+                )
+        }
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        presets.forEach { (label, dims) ->
+        presets.forEach { (wLabel, lLabel, dims) ->
             AssistChip(
                 onClick = { onSelectPreset(dims.first, dims.second) },
-                label = { Text(label) },
+                label = { Text(stringResource(R.string.map_quick_size_preset_format, wLabel, lLabel, unitLabel)) },
             )
         }
     }
@@ -789,6 +886,7 @@ private fun QuickSizePresetChips(onSelectPreset: (width: String, length: String)
 @Suppress("LongParameterList")
 @Composable
 private fun SpaceDimensionsFields(
+    unitLabel: String,
     widthText: String,
     widthError: Boolean,
     onWidthChange: (String) -> Unit,
@@ -800,25 +898,34 @@ private fun SpaceDimensionsFields(
         OutlinedTextField(
             value = widthText,
             onValueChange = onWidthChange,
-            label = { Text(stringResource(R.string.map_quick_create_space_width_label)) },
+            label = { Text(stringResource(R.string.map_quick_create_space_width_unit_label, unitLabel)) },
             isError = widthError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
             modifier = Modifier.weight(1f).testTag("map_quick_create_space_width"),
         )
         OutlinedTextField(
             value = lengthText,
             onValueChange = onLengthChange,
-            label = { Text(stringResource(R.string.map_quick_create_space_length_label)) },
+            label = { Text(stringResource(R.string.map_quick_create_space_length_unit_label, unitLabel)) },
             isError = lengthError,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.weight(1f).testTag("map_quick_create_space_length"),
         )
     }
 }
 
-private fun parseValidDimension(raw: String): Double? = NumberInputParser.parseFiniteDouble(raw)?.takeIf { it > MIN_SPACE_DIMENSION_M }
+private fun parseValidSpaceDimensionMetres(
+    raw: String,
+    unitSystem: UnitSystem,
+): Double? =
+    NumberInputParser
+        .parseFiniteDouble(raw)
+        ?.let { UnitConverter.lengthToMetres(it, unitSystem) }
+        ?.takeIf { it > MIN_SPACE_DIMENSION_M }
+
+private fun formatQuickDim(value: Double): String = String.format(Locale.US, "%.1f", value).removeSuffix(".0")
 
 @Composable
 fun OverlapShapePickerDialog(
@@ -862,7 +969,7 @@ private fun OverlapShapeChoiceRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onSelect)
+                .clickable(role = Role.Button, onClick = onSelect)
                 .testTag("map_overlap_choice_${shape.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -876,11 +983,15 @@ private fun OverlapShapeChoiceRow(
                 Text(
                     text = resolveShapeTitle(shape.kind),
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = resolveShapeKindSubtitle(shape.kind),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -946,7 +1057,7 @@ private fun GrowingSpaceCandidateRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onSelect)
+                .clickable(role = Role.Button, onClick = onSelect)
                 .testTag("plant_space_choice_${option.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
@@ -960,6 +1071,8 @@ private fun GrowingSpaceCandidateRow(
                 Text(
                     text = option.name.ifBlank { stringResource(spaceTypeLabelRes(option.spaceType)) },
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(spaceTypeLabelRes(option.spaceType)),
@@ -976,12 +1089,32 @@ fun ArchiveMapShapeConfirmDialog(
     shape: MapShape,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    linkedPlantCount: Int = 0,
+    linkedSpaceCount: Int = 0,
 ) {
     val label = resolveShapeTitle(shape.kind)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.map_archive_confirm_title, label)) },
-        text = { Text(stringResource(R.string.map_archive_confirm_message)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(stringResource(R.string.map_archive_confirm_message))
+                if (linkedSpaceCount > 0) {
+                    Text(
+                        text = pluralStringResource(R.plurals.map_archive_linked_spaces_warning, linkedSpaceCount, linkedSpaceCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (linkedPlantCount > 0) {
+                    Text(
+                        text = pluralStringResource(R.plurals.map_archive_linked_plants_warning, linkedPlantCount, linkedPlantCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,

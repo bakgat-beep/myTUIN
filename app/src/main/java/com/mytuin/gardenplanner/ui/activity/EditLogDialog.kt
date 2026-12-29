@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,8 @@ import com.mytuin.gardenplanner.domain.vocabulary.HarvestLossSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
+import com.mytuin.gardenplanner.ui.components.DateFormatters
+import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.harvestLossCauseLabelRes
@@ -59,6 +62,8 @@ import com.mytuin.gardenplanner.ui.theme.Spacing
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+
+private const val EDIT_LOG_ID_SUFFIX_CHARS = 4
 
 @Composable
 fun EditLogDialog(
@@ -99,7 +104,7 @@ fun EditLogDialog(
                         onDismiss()
                     }
                 },
-                enabled = !uiState.isSaving,
+                enabled = !uiState.isSaving && !uiState.isLoading && uiState.loadErrorRes == null,
                 modifier = Modifier.testTag("edit_log_save_button"),
             ) {
                 if (uiState.isSaving) {
@@ -134,6 +139,23 @@ private fun EditLogBody(
     viewModel: EditLogViewModel,
     modifier: Modifier = Modifier,
 ) {
+    if (uiState.isLoading) {
+        Column(
+            modifier = modifier.fillMaxWidth().padding(vertical = Spacing.l),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+    uiState.loadErrorRes?.let { errorRes ->
+        ErrorState(
+            message = stringResource(errorRes),
+            onRetry = { viewModel.initialize(record) },
+            modifier = modifier.fillMaxWidth(),
+        )
+        return
+    }
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
@@ -184,7 +206,12 @@ private fun EditDateRow(
     recordDate: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
 ) {
-    var showPicker by remember { mutableStateOf(false) }
+    var showPicker by rememberSaveable { mutableStateOf(false) }
+    val locale = DateFormatters.currentLocale()
+    val formattedDate =
+        remember(recordDate, locale) {
+            DateFormatters.formatMediumDate(recordDate, locale)
+        }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,7 +219,7 @@ private fun EditDateRow(
     ) {
         Column {
             Text(text = stringResource(R.string.quick_log_date_label), style = MaterialTheme.typography.labelMedium)
-            Text(text = recordDate.toString(), style = MaterialTheme.typography.bodyMedium)
+            Text(text = formattedDate, style = MaterialTheme.typography.bodyMedium)
         }
         OutlinedButton(
             onClick = { showPicker = true },
@@ -267,7 +294,10 @@ private fun EditTargetSelectors(
                 modifier = Modifier.testTag("edit_log_plant_none"),
             )
             uiState.plantInstances.forEach { plant ->
-                val label = uiState.plantLabels[plant.id] ?: plant.name ?: plant.id
+                val label =
+                    uiState.plantLabels[plant.id]
+                        ?: plant.name
+                        ?: stringResource(R.string.quick_log_plant_fallback_format, plant.id.takeLast(EDIT_LOG_ID_SUFFIX_CHARS))
                 FilterChip(
                     selected = uiState.selectedPlantInstanceId == plant.id,
                     onClick = { viewModel.selectPlantInstance(plant.id) },
@@ -331,7 +361,11 @@ private fun EditActivitySection(
         onSelectInterventionType = viewModel::setInterventionType,
         testTagPrefix = "edit_log_method",
     )
-    EditQuantityAndUnit(uiState = uiState, viewModel = viewModel)
+    EditQuantityAndUnit(
+        mode = QuickLogMode.GeneralActivity(uiState.activityType),
+        uiState = uiState,
+        viewModel = viewModel,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -420,7 +454,11 @@ private fun EditHarvestSection(
     uiState: EditLogUiState,
     viewModel: EditLogViewModel,
 ) {
-    EditQuantityAndUnit(uiState = uiState, viewModel = viewModel)
+    EditQuantityAndUnit(
+        mode = QuickLogMode.Harvest,
+        uiState = uiState,
+        viewModel = viewModel,
+    )
     HarvestSizeSelectorSection(
         selectedSize = uiState.harvestSizeCategory,
         onSelectSize = viewModel::setHarvestSize,
@@ -439,7 +477,11 @@ private fun EditLossSection(
     uiState: EditLogUiState,
     viewModel: EditLogViewModel,
 ) {
-    EditQuantityAndUnit(uiState = uiState, viewModel = viewModel)
+    EditQuantityAndUnit(
+        mode = QuickLogMode.HarvestLoss,
+        uiState = uiState,
+        viewModel = viewModel,
+    )
     Text(text = stringResource(R.string.quick_log_loss_cause_label), style = MaterialTheme.typography.labelMedium)
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -472,9 +514,16 @@ private fun EditLossSection(
 
 @Composable
 private fun EditQuantityAndUnit(
+    mode: QuickLogMode,
     uiState: EditLogUiState,
     viewModel: EditLogViewModel,
 ) {
+    val allowedUnits =
+        remember(mode, uiState.unitSystem, uiState.selectedDisplayUnit) {
+            val base = unitOptionsForMode(mode, uiState.unitSystem)
+            val current = uiState.selectedDisplayUnit
+            if (current != null && current !in base) base + current else base
+        }
     OutlinedTextField(
         value = uiState.quantityText,
         onValueChange = viewModel::setQuantityText,
@@ -486,11 +535,11 @@ private fun EditQuantityAndUnit(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        QuickLogDisplayUnit.entries.forEach { option ->
+        allowedUnits.forEach { option ->
             FilterChip(
                 selected = uiState.selectedDisplayUnit == option,
                 onClick = { viewModel.setDisplayUnit(option) },
-                label = { Text(option.label) },
+                label = { Text(stringResource(option.labelRes)) },
             )
         }
     }

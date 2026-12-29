@@ -17,6 +17,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal object SoilProfileInference {
     const val MILLIS_PER_DAY = 86_400_000L
@@ -41,7 +42,13 @@ internal object SoilProfileInference {
     private const val PHRASE_LOOKBEHIND_CHARS = 20
     private const val PHRASE_LOOKAHEAD_CHARS = 10
 
+    private val PHRASE_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
+    private val FERTILITY_DEFICIT_REGEX = Regex("(?<![a-z])(needs?|add|apply|lacks?)\\s+(compost|manure)")
+    private val SLOW_DRAINAGE = setOf(SoilDrainage.SLOW, SoilDrainage.VERY_SLOW)
+    private val FAST_DRAINAGE = setOf(SoilDrainage.FAST, SoilDrainage.VERY_FAST)
     private val LIGHT_OBSERVATION_TYPES = setOf(ObservationType.ENVIRONMENT, ObservationType.WEATHER, ObservationType.GENERAL)
+    private val SPECIFIC_LIGHTS =
+        setOf(LightRequirement.FULL_SUN, LightRequirement.PARTIAL_SHADE, LightRequirement.FULL_SHADE)
     private val NEGATION_PREFIXES = listOf("no ", "not ", "without ", "free of ", "free ", "non-", "non ")
     private val DEFICIT_PREFIXES = listOf("needs ", "need ", "add ", "apply ", "lacks ", "lack ", "low ", "missing ")
 
@@ -187,14 +194,11 @@ internal object SoilProfileInference {
         lightCondition: AssessedValue<LightRequirement>,
     ): String? {
         val primary = lightCondition.value ?: return null
+        if (primary !in SPECIFIC_LIGHTS) return null
         val obsLights = observations.mapNotNull(::extractLightObservation)
-        val hasOpposite =
-            obsLights.any {
-                (primary == LightRequirement.FULL_SUN && it == LightRequirement.FULL_SHADE) ||
-                    (primary == LightRequirement.FULL_SHADE && it == LightRequirement.FULL_SUN)
-            }
-        return if (hasOpposite) {
-            "Conflicting sunlight evidence between sun and shade records; verify bed exposure."
+        val hasConflict = obsLights.any { it in SPECIFIC_LIGHTS && it != primary }
+        return if (hasConflict) {
+            "Conflicting sunlight evidence across bed records; verify bed exposure."
         } else {
             null
         }
@@ -256,15 +260,27 @@ internal object SoilProfileInference {
         phrase: String,
         rejectDeficit: Boolean = false,
     ): Boolean {
-        val pattern = Regex("(?<![a-z0-9])${Regex.escape(phrase)}(?![a-z0-9])")
+        val pattern =
+            PHRASE_REGEX_CACHE.getOrPut(phrase) {
+                Regex("(?<![a-z0-9])${Regex.escape(phrase)}(?![a-z0-9])")
+            }
         return pattern.findAll(text).any { match ->
             val before = text.substring(0, match.range.first).trimEnd().takeLast(PHRASE_LOOKBEHIND_CHARS)
             val after = text.substring((match.range.last + 1).coerceAtMost(text.length)).take(PHRASE_LOOKAHEAD_CHARS)
-            val negatedBefore = NEGATION_PREFIXES.any { prefix -> before.endsWith(prefix.trimEnd()) }
+            val negatedBefore = NEGATION_PREFIXES.any { prefix -> endsWithPrefixWord(before, prefix.trimEnd()) }
             val negatedAfter = after.startsWith("-free") || after.startsWith(" free")
-            val deficitBefore = rejectDeficit && DEFICIT_PREFIXES.any { prefix -> before.endsWith(prefix.trimEnd()) }
+            val deficitBefore = rejectDeficit && DEFICIT_PREFIXES.any { prefix -> endsWithPrefixWord(before, prefix.trimEnd()) }
             !negatedBefore && !negatedAfter && !deficitBefore
         }
+    }
+
+    private fun endsWithPrefixWord(
+        before: String,
+        prefix: String,
+    ): Boolean {
+        if (!before.endsWith(prefix)) return false
+        val startIndex = before.length - prefix.length
+        return startIndex == 0 || !before[startIndex - 1].isLetterOrDigit()
     }
 
     private fun inferLightFromText(text: String): LightRequirement? =
@@ -301,11 +317,7 @@ internal object SoilProfileInference {
     fun isOppositeDrainage(
         a: SoilDrainage,
         b: SoilDrainage,
-    ): Boolean {
-        val slowSet = setOf(SoilDrainage.SLOW, SoilDrainage.VERY_SLOW)
-        val fastSet = setOf(SoilDrainage.FAST, SoilDrainage.VERY_FAST)
-        return (a in slowSet && b in fastSet) || (a in fastSet && b in slowSet)
-    }
+    ): Boolean = (a in SLOW_DRAINAGE && b in FAST_DRAINAGE) || (a in FAST_DRAINAGE && b in SLOW_DRAINAGE)
 
     private fun inferTextureFromText(text: String): SoilTexture? =
         when {
@@ -331,7 +343,7 @@ internal object SoilProfileInference {
                 matchesAffirmativePhrase(text, "poor soil") ||
                 matchesAffirmativePhrase(text, "exhausted") ||
                 matchesAffirmativePhrase(text, "nutrient poor") ||
-                Regex("(?<![a-z])(needs?|add|apply|lacks?)\\s+(compost|manure)").containsMatchIn(text) ->
+                FERTILITY_DEFICIT_REGEX.containsMatchIn(text) ->
                 FertilityRequirement.LOW
             else -> null
         }

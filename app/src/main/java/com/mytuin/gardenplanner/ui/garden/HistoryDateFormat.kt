@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Formatting rules for the history slider's current-time label
@@ -24,6 +25,8 @@ object HistoryDateFormat {
     private const val PATTERN_DAY_RANGE = "yyyy-MM-dd HH:mm"
     private const val PATTERN_HOUR_RANGE = "HH:mm:ss"
 
+    private val formatterCache = ConcurrentHashMap<Pair<String, Locale>, DateTimeFormatter>()
+
     fun format(
         time: Long,
         minTime: Long,
@@ -38,9 +41,13 @@ object HistoryDateFormat {
                 range > MILLIS_PER_DAY -> PATTERN_DAY_RANGE
                 else -> PATTERN_HOUR_RANGE
             }
+        val formatter =
+            formatterCache.getOrPut(pattern to locale) {
+                DateTimeFormatter.ofPattern(pattern, locale)
+            }
         return Instant
             .ofEpochMilli(time)
             .atZone(zone)
-            .format(DateTimeFormatter.ofPattern(pattern, locale))
+            .format(formatter)
     }
 }

@@ -171,6 +171,7 @@ internal object BackupEntityParsers {
                     issues,
                 ),
             geometry = BackupParseHelpers.parseGeometry(obj.fields["geometry"], "$path.geometry", issues),
+            iconKey = obj.fields["iconKey"].asStringOrNull(),
             notes = obj.fields["notes"].asStringOrNull(),
             createdAt = obj.fields["createdAt"].asLongOrNull() ?: 0L,
             updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,

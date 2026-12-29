@@ -41,8 +41,8 @@ class UserDecisionRepositoryImpl
 
         override suspend fun insert(decision: UserDecision) {
             requireGardenExists(decision.gardenId)
-            decision.recommendationId?.let { requireRecommendationExists(it) }
-            decision.planId?.let { requirePlanExists(it) }
+            decision.recommendationId?.let { requireRecommendationInGarden(it, decision.gardenId) }
+            decision.planId?.let { requirePlanInGarden(it, decision.gardenId) }
             try {
                 userDecisionDao.insert(decision.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -62,19 +62,39 @@ class UserDecisionRepositoryImpl
                 )
         }
 
-        private suspend fun requireRecommendationExists(recommendationId: String) {
-            recommendationDao.getById(recommendationId)
-                ?: throw ValidationError(
+        private suspend fun requireRecommendationInGarden(
+            recommendationId: String,
+            gardenId: String,
+        ) {
+            val recommendation =
+                recommendationDao.getById(recommendationId)
+                    ?: throw ValidationError(
+                        field = "recommendation_id",
+                        reason = "Recommendation does not exist: $recommendationId",
+                    )
+            if (recommendation.garden_id != gardenId) {
+                throw ValidationError(
                     field = "recommendation_id",
-                    reason = "Recommendation does not exist: $recommendationId",
+                    reason = "Recommendation $recommendationId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requirePlanExists(planId: String) {
-            planDao.getById(planId)
-                ?: throw ValidationError(
+        private suspend fun requirePlanInGarden(
+            planId: String,
+            gardenId: String,
+        ) {
+            val plan =
+                planDao.getById(planId)
+                    ?: throw ValidationError(
+                        field = "plan_id",
+                        reason = "Plan does not exist: $planId",
+                    )
+            if (plan.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plan_id",
-                    reason = "Plan does not exist: $planId",
+                    reason = "Plan $planId belongs to a different garden",
                 )
+            }
         }
     }

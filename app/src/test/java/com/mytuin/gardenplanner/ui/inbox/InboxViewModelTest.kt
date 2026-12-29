@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.inbox
 
+import androidx.lifecycle.SavedStateHandle
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -67,11 +68,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxViewModelTest {
@@ -874,6 +877,220 @@ class InboxViewModelTest {
             assertTrue(active.any { it.relatedEntityId == RefreshInboxItems.rotationRuleId("space-1", "Brassicaceae") })
         }
 
+    @Test
+    fun concurrent_refresh_calls_are_serialized_without_duplicates() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel(buildRefresher())
+            advanceUntilIdle()
+            val baseline = inboxRepo.snapshot().size
+
+            val j1 = launch { vm.refresh() }
+            val j2 = launch { vm.refresh() }
+            j1.join()
+            j2.join()
+            advanceUntilIdle()
+
+            assertEquals(baseline, inboxRepo.snapshot().size)
+        }
+
+    @Test
+    fun selectedTab_persists_in_savedStateHandle() =
+        runTest(testDispatcher) {
+            val handle = SavedStateHandle()
+            val vm1 = buildViewModel(buildRefresher(), savedStateHandle = handle)
+            advanceUntilIdle()
+
+            vm1.selectTab(InboxTab.HISTORY)
+            assertEquals(InboxTab.HISTORY, vm1.uiState.value.selectedTab)
+
+            val vm2 = buildViewModel(buildRefresher(), savedStateHandle = handle)
+            advanceUntilIdle()
+            assertEquals(InboxTab.HISTORY, vm2.uiState.value.selectedTab)
+        }
+
+    @Test
+    fun undoLastAction_restores_completed_dismissed_and_muted_items() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel(buildRefresher())
+            advanceUntilIdle()
+
+            val item = vm.uiState.value.activeItems.first()
+            vm.complete(item.id)
+            advanceUntilIdle()
+            assertEquals(InboxUndoKind.COMPLETED, vm.uiState.value.pendingUndo?.kind)
+            assertEquals(InboxItemStatus.COMPLETED, inboxRepo.getInboxItem(item.id)?.status)
+
+            vm.undoLastAction()
+            advanceUntilIdle()
+            assertEquals(InboxItemStatus.PENDING, inboxRepo.getInboxItem(item.id)?.status)
+            assertNull(vm.uiState.value.pendingUndo)
+
+            vm.muteDays(item.id, 7)
+            advanceUntilIdle()
+            assertEquals(InboxUndoKind.MUTED, vm.uiState.value.pendingUndo?.kind)
+            assertNotNull(inboxRepo.getInboxItem(item.id)?.mutedUntil)
+
+            vm.undoLastAction()
+            advanceUntilIdle()
+            assertNull(inboxRepo.getInboxItem(item.id)?.mutedUntil)
+        }
+
+    @Test
+    fun activeFilteredByMutesCount_tracks_hidden_pending_items() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel(buildRefresher())
+            advanceUntilIdle()
+            val initialInfo = vm.uiState.value.activeItems.count { it.itemType == InboxItemType.INFORMATION_REQUEST }
+            assertTrue(initialInfo >= 1)
+
+            vm.muteCategory(InboxItemType.INFORMATION_REQUEST)
+            advanceUntilIdle()
+            assertEquals(initialInfo, vm.uiState.value.activeFilteredByMutesCount)
+        }
+
+    @Test
+    fun soilRecord_only_space_triggers_ready_opportunity_and_null_lifecycle_triggers_window() =
+        runTest(testDispatcher) {
+            val soilRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeSoilRecordRepository()
+            gardenRepo.updateLocation(
+                id = "garden-1",
+                location = NewGardenLocation("NL", null, null, null, null, null, Hemisphere.NORTHERN),
+                updatedAt = clock.nowMillis(),
+            )
+            soilRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.SoilRecord(
+                    id = "soil-1",
+                    gardenId = "garden-1",
+                    status = RecordStatus.ACTIVE,
+                    createdAt = clock.nowMillis(),
+                    updatedAt = clock.nowMillis(),
+                    areaId = null,
+                    growingSpaceId = "space-1",
+                    name = "Bed loam",
+                    notes = null,
+                ),
+            )
+            plantRepo =
+                FakePlantRepository(
+                    initialPlants = listOf(samplePlant("p-carrot", "Carrot")),
+                    initialTemporalFacts =
+                        listOf(
+                            PlantTemporalFact(
+                                plantId = "p-carrot",
+                                factKind = PlantTemporalFactKind.SOWING_PERIOD,
+                                startMonth = 12,
+                                startDay = null,
+                                endMonth = 2,
+                                endDay = null,
+                                season = Season.WINTER,
+                                hemisphere = Hemisphere.NORTHERN,
+                                geographicScope = null,
+                                notes = null,
+                            ),
+                        ),
+                )
+            plantInstanceRepo.insert(
+                PlantInstance(
+                    id = "pi-carrot-null",
+                    gardenId = "garden-1",
+                    plantId = "p-carrot",
+                    status = RecordStatus.ACTIVE,
+                    cultivarId = null,
+                    growingSpaceId = null,
+                    spatialObjectId = null,
+                    name = "Carrots",
+                    quantity = 1,
+                    plannedDate = null,
+                    plantedDate = null,
+                    expectedEndDate = null,
+                    removedDate = null,
+                    plantingStock = null,
+                    lifecycle = null,
+                    geometry = null,
+                    notes = null,
+                    createdAt = 1000L,
+                    updatedAt = 1000L,
+                ),
+            )
+
+            val vm = buildViewModel(buildRefresher(soilRepo))
+            advanceUntilIdle()
+
+            val ruleIds = vm.uiState.value.activeItems.mapNotNull { it.relatedEntityId }.toSet()
+            assertTrue(RefreshInboxItems.spaceOpportunityRuleId("space-1") in ruleIds)
+            assertTrue(RefreshInboxItems.plantingWindowRuleId("p-carrot", 12) in ruleIds)
+        }
+
+    @Test
+    fun overdue_plans_sort_oldest_first_before_cap_and_use_planned_date_as_dueAt() =
+        runTest(testDispatcher) {
+            val today =
+                Instant
+                    .ofEpochMilli(clock.nowMillis())
+                    .atZone(ZoneOffset.UTC)
+                    .toLocalDate()
+            gardenRepo.updateLocation(
+                id = "garden-1",
+                location = NewGardenLocation("NL", null, null, null, null, null, Hemisphere.NORTHERN),
+                updatedAt = clock.nowMillis(),
+            )
+            // Insert 6 overdue plans newest-first so unsorted take(5) would drop the oldest one
+            listOf(1L, 2L, 3L, 4L, 5L, 20L).forEachIndexed { idx, daysAgo ->
+                planRepo.insert(
+                    Plan(
+                        id = "plan_d_$daysAgo",
+                        gardenId = "garden-1",
+                        planType = ActivityType.WATERING,
+                        status = PlanningStatus.PLANNED,
+                        recordStatus = RecordStatus.ACTIVE,
+                        createdAt = idx.toLong(),
+                        updatedAt = idx.toLong(),
+                        plannedStart = KnownDate(today.minusDays(daysAgo)),
+                        plannedEnd = null,
+                        quantity = null,
+                        unit = null,
+                        priority = PlanningPriority.NORMAL,
+                        notes = null,
+                    ),
+                )
+            }
+            val dueToday =
+                Plan(
+                    id = "plan_today",
+                    gardenId = "garden-1",
+                    planType = ActivityType.FEEDING,
+                    status = PlanningStatus.PLANNED,
+                    recordStatus = RecordStatus.ACTIVE,
+                    createdAt = 10L,
+                    updatedAt = 10L,
+                    plannedStart = KnownDate(today),
+                    plannedEnd = null,
+                    quantity = null,
+                    unit = null,
+                    priority = PlanningPriority.NORMAL,
+                    notes = null,
+                )
+            planRepo.insert(dueToday)
+
+            val vm = buildViewModel(buildRefresher())
+            advanceUntilIdle()
+
+            val byRule = vm.uiState.value.activeItems.associateBy { it.relatedEntityId }
+            val oldest = byRule[RefreshInboxItems.planOverdueRuleId("plan_d_20")]
+            assertNotNull(oldest)
+            assertFalse(byRule.containsKey(RefreshInboxItems.planOverdueRuleId("plan_d_1")))
+            assertEquals(
+                today.minusDays(20).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+                oldest?.dueAt,
+            )
+            assertEquals(
+                today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+                byRule["plan_today"]?.dueAt,
+            )
+        }
+
     private fun samplePlant(
         id: String,
         name: String,
@@ -908,7 +1125,11 @@ class InboxViewModelTest {
             toxicity = null,
         )
 
-    private fun buildRefresher(): RefreshInboxItems =
+    private fun buildRefresher(
+        soilRecordRepository: com.mytuin.gardenplanner.domain.repository.SoilRecordRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeSoilRecordRepository(),
+    ): RefreshInboxItems =
         RefreshInboxItems(
             gardenRepository = gardenRepo,
             growingSpaceRepository = spaceRepo,
@@ -917,6 +1138,7 @@ class InboxViewModelTest {
             plantRepository = plantRepo,
             observationRepository = FakeObservationRepository(),
             measurementRepository = measurementRepo,
+            soilRecordRepository = soilRecordRepository,
             planRepository = planRepo,
             problemRepository = problemRepo,
             experimentRepository = experimentRepo,
@@ -926,16 +1148,24 @@ class InboxViewModelTest {
             clock = clock,
         )
 
-    private fun buildViewModel(refresher: RefreshInboxItems): InboxViewModel =
+    private fun buildViewModel(
+        refresher: RefreshInboxItems,
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    ): InboxViewModel =
         InboxViewModel(
+            savedStateHandle = savedStateHandle,
             observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
             inboxItemRepository = inboxRepo,
             growingSpaceRepository = spaceRepo,
             problemRepository = problemRepo,
+            planRepository = planRepo,
+            experimentRepository = experimentRepo,
+            plantInstanceRepository = plantInstanceRepo,
+            plantRepository = plantRepo,
             displayPreferencesRepository = prefsRepo,
             refreshInboxItems = refresher,
             updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
             muteInboxItem = MuteInboxItem(inboxRepo, clock),
             clock = clock,
-        )
+        ).also { it.computeDispatcher = testDispatcher }
 }

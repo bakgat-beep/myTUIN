@@ -31,6 +31,19 @@ class InboxItemRepositoryImpl
             return source.map { rows -> rows.map { it.toDomain() } }
         }
 
+        override fun observeTopPriorityPendingInGarden(
+            gardenId: String,
+            nowMillis: Long,
+            limit: Int,
+        ): Flow<List<InboxItem>> =
+            if (limit <= 0) {
+                kotlinx.coroutines.flow.flowOf(emptyList())
+            } else {
+                inboxItemDao
+                    .observeTopPriorityPendingForGarden(gardenId, nowMillis, limit)
+                    .map { rows -> rows.map { it.toDomain() } }
+            }
+
         override fun observeInboxItem(id: String): Flow<InboxItem?> = inboxItemDao.observeById(id).map { it?.toDomain() }
 
         override suspend fun getInboxItem(id: String): InboxItem? = inboxItemDao.getById(id)?.toDomain()

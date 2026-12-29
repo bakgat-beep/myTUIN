@@ -4,6 +4,8 @@ import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 
 /**
  * State for the Garden map screen (Steps 9f and 9h).
@@ -37,12 +39,15 @@ sealed interface GardenMapUiState {
         val unplacedSpaces: List<GrowingSpace> = emptyList(),
         val areas: List<Area> = emptyList(),
         val unplacedAreas: List<Area> = emptyList(),
+        val spatialObjects: List<SpatialObject> = emptyList(),
+        val plantInstances: List<PlantInstance> = emptyList(),
         val overlayLegend: List<MapOverlayLegendItem> = emptyList(),
         val gardens: List<Garden> = emptyList(),
         val filterOptions: MapFilterOptions = MapFilterOptions(),
         val suitabilityPlantOptions: List<MapFilterOption> = emptyList(),
         val suitabilityEvaluationFailed: Boolean = false,
         val occupiedGeometries: List<Geometry> = emptyList(),
+        val hasValidCoordinates: Boolean = false,
     ) : GardenMapUiState
 
     data object Error : GardenMapUiState

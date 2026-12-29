@@ -1,14 +1,14 @@
 package com.mytuin.gardenplanner.ui.settings
 
 import com.mytuin.gardenplanner.R
-import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
-import com.mytuin.gardenplanner.domain.display.ThemeMode
-import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.reminders.EvaluateReminderCandidates
 import com.mytuin.gardenplanner.domain.reminders.RunReminderCheckUseCase
+import com.mytuin.gardenplanner.domain.model.weather.WeatherSnapshot
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.WeatherCacheRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.inbox.CreateInboxItem
 import com.mytuin.gardenplanner.domain.usecases.inbox.RefreshInboxItems
@@ -39,16 +39,22 @@ import com.mytuin.gardenplanner.testdoubles.FakeReminderNotifier
 import com.mytuin.gardenplanner.testdoubles.FakeReminderScheduler
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -141,16 +147,10 @@ class GardenPreferencesViewModelTest {
             advanceUntilIdle()
 
             assertNull(vmNoGarden.uiState.value.garden)
-            vmNoGarden.setThemeMode(ThemeMode.DARK)
-            vmNoGarden.setUnitSystem(UnitSystem.IMPERIAL)
             vmNoGarden.setIncludeExperimentalRules(false)
             advanceUntilIdle()
 
-            assertEquals(ThemeMode.DARK, vmNoGarden.uiState.value.themeMode)
-            assertEquals(UnitSystem.IMPERIAL, vmNoGarden.uiState.value.unitSystem)
             assertEquals(false, vmNoGarden.uiState.value.includeExperimentalRules)
-            assertEquals(ThemeMode.DARK, displayPrefsRepo.preferences.first().themeMode)
-            assertEquals(UnitSystem.IMPERIAL, displayPrefsRepo.preferences.first().unitSystem)
             assertEquals(false, displayPrefsRepo.preferences.first().includeExperimentalRules)
 
             val vmWithGarden = createViewModel(gardenRepo, mixedPlantRepo, displayPrefsRepo)
@@ -217,24 +217,6 @@ class GardenPreferencesViewModelTest {
         }
 
     @Test
-    fun setLanguage_persists_code_and_updates_uiState() =
-        runTest(testDispatcher) {
-            val displayPrefsRepo = FakeDisplayPreferencesRepository()
-            val vm = createViewModel(gardenRepo, plantRepo, displayPrefsRepo)
-            advanceUntilIdle()
-
-            vm.setLanguage(AppLanguage.AFRIKAANS)
-            advanceUntilIdle()
-            assertEquals("af", vm.uiState.value.languageCode)
-            assertEquals("af", displayPrefsRepo.preferences.first().languageCode)
-
-            vm.setLanguage(AppLanguage.SYSTEM)
-            advanceUntilIdle()
-            assertEquals("", vm.uiState.value.languageCode)
-            assertEquals("", displayPrefsRepo.preferences.first().languageCode)
-        }
-
-    @Test
     fun preference_write_failure_surfaces_localized_error_res_and_clearError_resets_it() =
         runTest(testDispatcher) {
             val failingPrefRepo =
@@ -255,6 +237,9 @@ class GardenPreferencesViewModelTest {
                     plantRepository = plantRepo,
                     observationRepository = FakeObservationRepository(),
                     measurementRepository = FakeMeasurementRepository(),
+                    soilRecordRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeSoilRecordRepository(),
                     planRepository = FakePlanRepository(),
                     problemRepository = problemRepo,
                     experimentRepository = FakeExperimentRepository(),
@@ -271,6 +256,7 @@ class GardenPreferencesViewModelTest {
                     displayPreferencesRepository = displayPrefsRepo,
                     reminderScheduler = scheduler,
                     reminderNotifier = notifier,
+                    weatherCacheRepository = FakeWeatherCacheRepo(),
                     runReminderCheck =
                         RunReminderCheckUseCase(
                             observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
@@ -294,6 +280,166 @@ class GardenPreferencesViewModelTest {
             assertNull(vm.uiState.value.errorMessageRes)
         }
 
+    @Test
+    fun checkRemindersNow_surfaces_disabled_status_when_reminders_turned_off() =
+        runTest(testDispatcher) {
+            val displayPrefsRepo = FakeDisplayPreferencesRepository()
+            val vm = createViewModel(gardenRepo, plantRepo, displayPrefsRepo)
+            advanceUntilIdle()
+
+            vm.setRemindersEnabled(false)
+            advanceUntilIdle()
+
+            vm.checkRemindersNow()
+            advanceUntilIdle()
+
+            assertEquals(R.string.preferences_reminders_status_disabled, vm.uiState.value.statusMessageRes)
+            assertEquals(0, notifier.deliveredPlans.size)
+        }
+
+    @Test
+    fun toggleReminderCategory_concurrent_calls_preserve_both_updates() =
+        runTest(testDispatcher) {
+            val baseRepo = FakeDisplayPreferencesRepository()
+            val writeGate = CompletableDeferred<Unit>()
+            val gatedRepo =
+                object : DisplayPreferencesRepository by baseRepo {
+                    override suspend fun setDisabledReminderCategories(categories: Set<String>) {
+                        writeGate.await()
+                        baseRepo.setDisabledReminderCategories(categories)
+                    }
+                }
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val refreshInbox =
+                RefreshInboxItems(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = FakeGrowingSpaceRepository(),
+                    plantInstanceRepository = FakePlantInstanceRepository(),
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    plantRepository = plantRepo,
+                    observationRepository = FakeObservationRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    soilRecordRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeSoilRecordRepository(),
+                    planRepository = FakePlanRepository(),
+                    problemRepository = problemRepo,
+                    experimentRepository = FakeExperimentRepository(),
+                    inboxItemRepository = inboxRepo,
+                    createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                    clock = clock,
+                )
+            val vm =
+                GardenPreferencesViewModel(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    plantRepository = plantRepo,
+                    preferenceRepository = prefRepo,
+                    displayPreferencesRepository = gatedRepo,
+                    reminderScheduler = scheduler,
+                    reminderNotifier = notifier,
+                    weatherCacheRepository = FakeWeatherCacheRepo(),
+                    runReminderCheck =
+                        RunReminderCheckUseCase(
+                            observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                            refreshInboxItems = refreshInbox,
+                            inboxItemRepository = inboxRepo,
+                            problemRepository = problemRepo,
+                            displayPreferencesRepository = gatedRepo,
+                            evaluator = EvaluateReminderCandidates(),
+                            notifier = notifier,
+                            clock = clock,
+                        ),
+                )
+            advanceUntilIdle()
+
+            vm.toggleReminderCategory(InboxItemType.KNOWLEDGE)
+            vm.toggleReminderCategory(InboxItemType.WARNING)
+            runCurrent()
+            writeGate.complete(Unit)
+            advanceUntilIdle()
+
+            val disabled = baseRepo.preferences.first().disabledReminderCategories
+            assertTrue(InboxItemType.KNOWLEDGE.id in disabled)
+            assertTrue(InboxItemType.WARNING.id in disabled)
+        }
+
+    @Test
+    fun checkRemindersNow_ignores_concurrent_calls_while_in_flight() =
+        runTest(testDispatcher) {
+            val baseRepo = FakeDisplayPreferencesRepository()
+            val recordGate = CompletableDeferred<Unit>()
+            val gatedRepo =
+                object : DisplayPreferencesRepository by baseRepo {
+                    override suspend fun recordReminderDelivery(
+                        sentAtMillis: Long,
+                        notifiedSignatures: Set<String>,
+                    ) {
+                        recordGate.await()
+                        baseRepo.recordReminderDelivery(sentAtMillis, notifiedSignatures)
+                    }
+                }
+            val inboxRepo = FakeInboxItemRepository()
+            val problemRepo = FakeProblemRepository()
+            val refreshInbox =
+                RefreshInboxItems(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = FakeGrowingSpaceRepository(),
+                    plantInstanceRepository = FakePlantInstanceRepository(),
+                    plantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+                    plantRepository = plantRepo,
+                    observationRepository = FakeObservationRepository(),
+                    measurementRepository = FakeMeasurementRepository(),
+                    soilRecordRepository =
+                        com.mytuin.gardenplanner.testdoubles
+                            .FakeSoilRecordRepository(),
+                    planRepository = FakePlanRepository(),
+                    problemRepository = problemRepo,
+                    experimentRepository = FakeExperimentRepository(),
+                    inboxItemRepository = inboxRepo,
+                    createInboxItem = CreateInboxItem(inboxRepo, FakeIdGenerator(), clock),
+                    updateInboxItemStatus = UpdateInboxItemStatus(inboxRepo, clock),
+                    clock = clock,
+                )
+            val vm =
+                GardenPreferencesViewModel(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    plantRepository = plantRepo,
+                    preferenceRepository = prefRepo,
+                    displayPreferencesRepository = gatedRepo,
+                    reminderScheduler = scheduler,
+                    reminderNotifier = notifier,
+                    weatherCacheRepository = FakeWeatherCacheRepo(),
+                    runReminderCheck =
+                        RunReminderCheckUseCase(
+                            observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                            refreshInboxItems = refreshInbox,
+                            inboxItemRepository = inboxRepo,
+                            problemRepository = problemRepo,
+                            displayPreferencesRepository = gatedRepo,
+                            evaluator = EvaluateReminderCandidates(),
+                            notifier = notifier,
+                            clock = clock,
+                        ),
+                )
+            advanceUntilIdle()
+            vm.setRemindersEnabled(true)
+            advanceUntilIdle()
+
+            vm.checkRemindersNow()
+            runCurrent()
+            assertTrue(vm.uiState.value.isCheckingReminders)
+
+            // Re-entrant call while in flight must be ignored.
+            vm.checkRemindersNow()
+            recordGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isCheckingReminders)
+            assertEquals(1, notifier.deliveredPlans.size)
+        }
+
     private fun createViewModel(
         targetGardenRepo: FakeGardenRepository,
         targetPlantRepo: FakePlantRepository,
@@ -310,6 +456,9 @@ class GardenPreferencesViewModelTest {
                 plantRepository = targetPlantRepo,
                 observationRepository = FakeObservationRepository(),
                 measurementRepository = FakeMeasurementRepository(),
+                soilRecordRepository =
+                    com.mytuin.gardenplanner.testdoubles
+                        .FakeSoilRecordRepository(),
                 planRepository = FakePlanRepository(),
                 problemRepository = problemRepo,
                 experimentRepository = FakeExperimentRepository(),
@@ -337,6 +486,7 @@ class GardenPreferencesViewModelTest {
             reminderScheduler = scheduler,
             reminderNotifier = notifier,
             runReminderCheck = runReminderCheck,
+            weatherCacheRepository = FakeWeatherCacheRepo(),
         )
     }
 
@@ -373,4 +523,24 @@ class GardenPreferencesViewModelTest {
             fertilityRequirement = null,
             toxicity = null,
         )
+
+    private class FakeWeatherCacheRepo : WeatherCacheRepository {
+        private val items = MutableStateFlow<Map<String, WeatherSnapshot>>(emptyMap())
+
+        override fun observeForGarden(gardenId: String): Flow<WeatherSnapshot?> = items.map { it[gardenId] }
+
+        override suspend fun getForGarden(gardenId: String): WeatherSnapshot? = items.value[gardenId]
+
+        override suspend fun save(snapshot: WeatherSnapshot) {
+            items.value = items.value + (snapshot.gardenId to snapshot)
+        }
+
+        override suspend fun deleteForGarden(gardenId: String) {
+            items.value = items.value - gardenId
+        }
+
+        override suspend fun clearAll() {
+            items.value = emptyMap()
+        }
+    }
 }

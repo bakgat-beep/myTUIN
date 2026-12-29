@@ -219,7 +219,10 @@ class PlantImportExportViewModelTest {
             fileAccess.failNextRead = true
             viewModel.inspectUri("content://in/missing.csv")
             advanceUntilIdle()
-            assertEquals(TransferMessage.Raw("Simulated read failure"), viewModel.uiState.value.errorMessage)
+            assertEquals(
+                TransferMessage.Resource(com.mytuin.gardenplanner.R.string.plant_transfer_error_read_file),
+                viewModel.uiState.value.errorMessage,
+            )
 
             viewModel.clearMessages()
             assertNull(viewModel.uiState.value.errorMessage)
@@ -228,7 +231,10 @@ class PlantImportExportViewModelTest {
             fileAccess.failNextWrite = true
             viewModel.exportCustomPlants("content://out/fail.csv", PlantImportFormat.CSV_SPREADSHEET)
             advanceUntilIdle()
-            assertEquals(TransferMessage.Raw("Simulated write failure"), viewModel.uiState.value.errorMessage)
+            assertEquals(
+                TransferMessage.Resource(com.mytuin.gardenplanner.R.string.plant_transfer_error_export_failed),
+                viewModel.uiState.value.errorMessage,
+            )
         }
 
     @Test

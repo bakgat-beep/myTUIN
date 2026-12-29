@@ -20,13 +20,14 @@ interface PlantMultiValueDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: PlantMultiValueEntity)
 
-    @Query("SELECT * FROM plant_multi_value WHERE plant_id = :plantId")
+    @Query("SELECT * FROM plant_multi_value WHERE plant_id = :plantId ORDER BY kind ASC, value_id ASC")
     fun observeForPlant(plantId: String): Flow<List<PlantMultiValueEntity>>
 
     @Query(
         """
         SELECT * FROM plant_multi_value
         WHERE plant_id = :plantId AND kind = :kind
+        ORDER BY value_id ASC
         """,
     )
     fun observeForPlantByKind(
@@ -34,10 +35,10 @@ interface PlantMultiValueDao {
         kind: PlantMultiValueKind,
     ): Flow<List<PlantMultiValueEntity>>
 
-    @Query("SELECT * FROM plant_multi_value")
+    @Query("SELECT * FROM plant_multi_value ORDER BY plant_id ASC, kind ASC, value_id ASC")
     suspend fun getAll(): List<PlantMultiValueEntity>
 
-    @Query("SELECT * FROM plant_multi_value")
+    @Query("SELECT * FROM plant_multi_value ORDER BY plant_id ASC, kind ASC, value_id ASC")
     fun observeAll(): Flow<List<PlantMultiValueEntity>>
 
     @Query("DELETE FROM plant_multi_value WHERE plant_id = :plantId AND kind = :kind")

@@ -40,7 +40,7 @@ class PersistRecommendationAssessment
                     "Engine $ruleVersion / $knowledgeVersion",
                     baseNote,
                 ).joinToString(" · ")
-            recommendationRepository.insertRecommendation(
+            val recommendation =
                 Recommendation(
                     id = recommendationId,
                     gardenId = gardenId,
@@ -54,10 +54,9 @@ class PersistRecommendationAssessment
                     expiresAt = now + ASSESSMENT_EXPIRY_MILLIS,
                     context = "growing_space:$growingSpaceId",
                     notes = metaNote,
-                ),
-            )
-            evaluation.factors.forEach { factor ->
-                recommendationRepository.insertFactor(
+                )
+            val factors =
+                evaluation.factors.map { factor ->
                     RecommendationFactor(
                         id = idGenerator.newRecommendationFactorId(),
                         recommendationId = recommendationId,
@@ -67,11 +66,10 @@ class PersistRecommendationAssessment
                         weight = factor.weight,
                         reasonType = factor.reasonType,
                         notes = factor.detailExplanation,
-                    ),
-                )
-            }
-            evaluation.evidenceRefs.forEach { ref ->
-                recommendationRepository.insertEvidence(
+                    )
+                }
+            val evidence =
+                evaluation.evidenceRefs.map { ref ->
                     RecommendationEvidence(
                         id = idGenerator.newRecommendationEvidenceId(),
                         recommendationId = recommendationId,
@@ -79,9 +77,13 @@ class PersistRecommendationAssessment
                         sourceId = ref.sourceId,
                         role = ref.role,
                         notes = ref.summary,
-                    ),
-                )
-            }
+                    )
+                }
+            recommendationRepository.insertRecommendationSnapshot(
+                recommendation = recommendation,
+                factors = factors,
+                evidence = evidence,
+            )
             return recommendationId
         }
 

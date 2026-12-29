@@ -18,6 +18,12 @@ import org.maplibre.android.maps.Style
  * handle's public properties; callers that only need display (the
  * history screen) ignore them.
  */
+internal class CameraSessionMeta(
+    @Volatile var cameraSessionKey: String? = null,
+    @Volatile var gardenId: String? = null,
+    @Volatile var hasNonEmptyShapes: Boolean = false,
+)
+
 class ShapesCanvasHandle internal constructor(
     internal val mapView: MapView?,
     internal val mapRef: MutableState<MapLibreMap?>,
@@ -28,6 +34,11 @@ class ShapesCanvasHandle internal constructor(
     internal val mapInitFailed: MutableState<Boolean> = mutableStateOf(mapView == null),
     internal var asyncMapRequested: Boolean = false,
     internal var hasInitializedCamera: Boolean = false,
+    internal var lifecycleStarted: Boolean = false,
+    internal var lifecycleResumed: Boolean = false,
+    internal var cameraMoveListener: MapLibreMap.OnCameraMoveListener? = null,
+    internal var cameraIdleListener: MapLibreMap.OnCameraIdleListener? = null,
+    internal val cameraSessionMeta: CameraSessionMeta = CameraSessionMeta(),
 ) {
     val currentStyle: Style? get() = styleRef.value
     val currentStyleVersion: Int get() = styleVersion.intValue

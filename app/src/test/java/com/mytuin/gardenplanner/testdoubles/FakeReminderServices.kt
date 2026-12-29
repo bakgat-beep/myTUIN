@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.testdoubles
 
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
+import com.mytuin.gardenplanner.domain.display.ReminderTimeSlot
 import com.mytuin.gardenplanner.domain.reminders.ReminderNotifier
 import com.mytuin.gardenplanner.domain.reminders.ReminderPlan
 import com.mytuin.gardenplanner.domain.reminders.ReminderPostResult
@@ -43,13 +44,16 @@ class FakeReminderNotifier(
 
 class FakeReminderScheduler : ReminderScheduler {
     val syncedSchedules = mutableListOf<Pair<Boolean, ReminderFrequency>>()
+    val syncedTimeSlots = mutableListOf<ReminderTimeSlot>()
     var immediateTriggerCount: Int = 0
 
     override fun syncSchedule(
         enabled: Boolean,
         frequency: ReminderFrequency,
+        timeSlot: ReminderTimeSlot,
     ) {
         syncedSchedules.add(enabled to frequency)
+        syncedTimeSlots.add(timeSlot)
     }
 
     override fun triggerImmediateCheck() {

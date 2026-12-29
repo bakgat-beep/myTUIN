@@ -20,6 +20,12 @@ import kotlinx.coroutines.flow.Flow
 interface ExperimentRepository {
     fun observeExperimentsInGarden(gardenId: String): Flow<List<Experiment>>
 
+    fun observeRecentExperimentsWithStatusesInGarden(
+        gardenId: String,
+        statuses: Set<ExperimentStatus>,
+        limit: Int,
+    ): Flow<List<Experiment>>
+
     fun observeExperiment(id: String): Flow<Experiment?>
 
     suspend fun getExperiment(id: String): Experiment?

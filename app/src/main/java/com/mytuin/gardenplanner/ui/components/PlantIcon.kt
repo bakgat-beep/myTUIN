@@ -18,14 +18,25 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val COLOR_BADGE_ACTIVE_BG = Color(0xFFFCF9F2)
 private val COLOR_BADGE_PLANNED_BG = Color(0xFFEEF4E9)
+private val COLOR_BADGE_HISTORICAL_BG = Color(0xFFECEAE4)
 private val COLOR_BADGE_ACTIVE_BORDER = Color(0xFF4A6B53)
 private val COLOR_BADGE_PLANNED_BORDER = Color(0xFF839E85)
+private val COLOR_BADGE_HISTORICAL_BORDER = Color(0xFF9A958B)
+
+private val COLOR_DARK_BADGE_ACTIVE_BG = Color(0xFF2E322B)
+private val COLOR_DARK_BADGE_PLANNED_BG = Color(0xFF2B372E)
+private val COLOR_DARK_BADGE_HISTORICAL_BG = Color(0xFF33332F)
+private val COLOR_DARK_BADGE_ACTIVE_BORDER = Color(0xFF9BC09F)
+private val COLOR_DARK_BADGE_PLANNED_BORDER = Color(0xFF7B9E80)
+private val COLOR_DARK_BADGE_HISTORICAL_BORDER = Color(0xFF7C776B)
 
 private val COLOR_TOMATO_RED = Color(0xFFC85B48)
 private val COLOR_TOMATO_HIGHLIGHT = Color(0xFFEB9B89)
@@ -77,7 +88,7 @@ private val PLANT_DRAWERS: Map<PlantIconKind, DrawScope.(Offset, Float) -> Unit>
         PlantIconKind.BRASSICA to DrawScope::drawBrassica,
         PlantIconKind.FLOWER to DrawScope::drawFlower,
         PlantIconKind.GENERIC to DrawScope::drawGenericSprout,
-    )
+    ) + EXTRA_PLANT_DRAWERS
 
 /**
  * Standalone Compose botanical icon for plant lists, pills, and cards.
@@ -97,31 +108,55 @@ fun PlantIcon(
 /**
  * Draws a circular plant map pin badge plus the species graphic inside it.
  */
+@Suppress("LongParameterList")
 fun DrawScope.drawPlantMapPin(
     center: Offset,
     radius: Float,
     kind: PlantIconKind,
     isPlanned: Boolean,
+    isHistorical: Boolean = false,
+    darkTheme: Boolean = false,
 ) {
-    val bgColor = if (isPlanned) COLOR_BADGE_PLANNED_BG else COLOR_BADGE_ACTIVE_BG
-    val borderColor = if (isPlanned) COLOR_BADGE_PLANNED_BORDER else COLOR_BADGE_ACTIVE_BORDER
+    val palette = resolvePinPalette(isPlanned, isHistorical, darkTheme)
     val borderWidth = (radius * PIN_BORDER_FACTOR).coerceAtLeast(1.5f)
-    val dashOn = radius * DASH_INTERVAL_FACTOR
-    val dashOff = radius * DASH_GAP_FACTOR
+    val dashEffect = if (isPlanned && !isHistorical) cachedDashEffect(radius) else null
 
-    drawCircle(color = bgColor, radius = radius, center = center)
+    drawCircle(color = palette.bg, radius = radius, center = center)
     drawCircle(
-        color = borderColor,
+        color = palette.border,
         radius = radius,
         center = center,
-        style =
-            Stroke(
-                width = borderWidth,
-                pathEffect = if (isPlanned) PathEffect.dashPathEffect(floatArrayOf(dashOn, dashOff), 0f) else null,
-            ),
+        style = Stroke(width = borderWidth, pathEffect = dashEffect),
     )
     drawPlantGraphic(center = center, radius = radius * PIN_GLYPH_SCALE, kind = kind)
+    if (isHistorical) {
+        // Soften glyph contrast so past plantings read distinctly from active crops.
+        drawCircle(
+            color = palette.bg.copy(alpha = 0.45f),
+            radius = radius * 0.86f,
+            center = center,
+        )
+    }
 }
+
+private data class PinPalette(
+    val bg: Color,
+    val border: Color,
+)
+
+private fun resolvePinPalette(
+    isPlanned: Boolean,
+    isHistorical: Boolean,
+    darkTheme: Boolean,
+): PinPalette =
+    when {
+        isHistorical && darkTheme -> PinPalette(COLOR_DARK_BADGE_HISTORICAL_BG, COLOR_DARK_BADGE_HISTORICAL_BORDER)
+        isHistorical -> PinPalette(COLOR_BADGE_HISTORICAL_BG, COLOR_BADGE_HISTORICAL_BORDER)
+        isPlanned && darkTheme -> PinPalette(COLOR_DARK_BADGE_PLANNED_BG, COLOR_DARK_BADGE_PLANNED_BORDER)
+        isPlanned -> PinPalette(COLOR_BADGE_PLANNED_BG, COLOR_BADGE_PLANNED_BORDER)
+        darkTheme -> PinPalette(COLOR_DARK_BADGE_ACTIVE_BG, COLOR_DARK_BADGE_ACTIVE_BORDER)
+        else -> PinPalette(COLOR_BADGE_ACTIVE_BG, COLOR_BADGE_ACTIVE_BORDER)
+    }
 
 /**
  * Draws the pure botanical graphic centered at [center] within [radius].
@@ -137,38 +172,142 @@ fun DrawScope.drawPlantGraphic(
 
 private const val MIN_BITMAP_PX = 16
 private const val BITMAP_PAD_FACTOR = 0.08f
+private const val MAX_CACHED_DASH_EFFECTS = 32
+private const val MAX_CACHED_MARKER_BITMAPS = 256
+private const val BADGE_BG_COLOR_LIGHT = 0xFF2D4C35.toInt()
+private const val BADGE_BG_COLOR_DARK = 0xFFE8EFE2.toInt()
+private const val BADGE_TEXT_COLOR_LIGHT = 0xFFFAF9F5.toInt()
+private const val BADGE_TEXT_COLOR_DARK = 0xFF1F2B21.toInt()
+
+private data class MarkerBitmapKey(
+    val kind: PlantIconKind,
+    val isPlanned: Boolean,
+    val isHistorical: Boolean,
+    val sizePx: Int,
+    val darkTheme: Boolean,
+    val badgeKey: Int,
+)
+
+private fun <K, V> createLruMap(maxEntries: Int): MutableMap<K, V> =
+    object : LinkedHashMap<K, V>(maxEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > maxEntries
+    }
+
+private val markerBitmapCache: MutableMap<MarkerBitmapKey, Bitmap> = createLruMap(MAX_CACHED_MARKER_BITMAPS)
+private val dashEffectCache: MutableMap<Int, PathEffect> = createLruMap(MAX_CACHED_DASH_EFFECTS)
+private val scratchPath = ThreadLocal.withInitial { Path() }
+
+private fun borrowScratchPath(): Path = (scratchPath.get() ?: Path().also(scratchPath::set)).apply { reset() }
+
+private fun cachedDashEffect(radius: Float): PathEffect {
+    val quantizedRadiusPx = radius.roundToInt().coerceAtLeast(1)
+    synchronized(dashEffectCache) {
+        dashEffectCache[quantizedRadiusPx]?.let { return it }
+    }
+    val dashOn = quantizedRadiusPx * DASH_INTERVAL_FACTOR
+    val dashOff = quantizedRadiusPx * DASH_GAP_FACTOR
+    val created = PathEffect.dashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
+    synchronized(dashEffectCache) {
+        dashEffectCache[quantizedRadiusPx] = created
+    }
+    return created
+}
 
 /**
- * Renders a density-scaled ARGB_8888 bitmap of a plant map pin for MapLibre's SymbolLayer.
+ * Renders (and caches) a density-scaled ARGB_8888 bitmap of a plant map pin for MapLibre's SymbolLayer.
  */
 fun renderPlantMarkerBitmap(
     kind: PlantIconKind,
     isPlanned: Boolean,
     sizePx: Int,
+    isHistorical: Boolean = false,
+    darkTheme: Boolean = false,
+    quantity: Int? = null,
 ): Bitmap {
     val safeSize = sizePx.coerceAtLeast(MIN_BITMAP_PX)
+    val badgeKey = PlantIconResolver.badgeKeyFor(quantity)
+    val key =
+        MarkerBitmapKey(
+            kind = kind,
+            isPlanned = isPlanned,
+            isHistorical = isHistorical,
+            sizePx = safeSize,
+            darkTheme = darkTheme,
+            badgeKey = badgeKey,
+        )
+    synchronized(markerBitmapCache) {
+        markerBitmapCache[key]?.takeIf { !it.isRecycled }?.let { return it }
+    }
     val bitmap = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
     val composeCanvas =
         androidx.compose.ui.graphics
             .Canvas(bitmap.asImageBitmap())
     val drawScope = CanvasDrawScope()
     val size = Size(safeSize.toFloat(), safeSize.toFloat())
+    val badgeLabel = PlantIconResolver.badgeLabelFor(quantity)
     drawScope.draw(
         density = Density(1f),
         layoutDirection = LayoutDirection.Ltr,
         canvas = composeCanvas,
         size = size,
     ) {
-        val pad = safeSize * BITMAP_PAD_FACTOR
+        val pad = safeSize * (if (badgeLabel != null) 0.14f else BITMAP_PAD_FACTOR)
         val radius = safeSize * HALF - pad
         drawPlantMapPin(
             center = Offset(safeSize * HALF, safeSize * HALF),
             radius = radius,
             kind = kind,
             isPlanned = isPlanned,
+            isHistorical = isHistorical,
+            darkTheme = darkTheme,
         )
     }
+    if (badgeLabel != null) {
+        drawQuantityBadge(bitmap, badgeLabel, darkTheme)
+    }
+    synchronized(markerBitmapCache) {
+        markerBitmapCache[key] = bitmap
+    }
     return bitmap
+}
+
+private fun drawQuantityBadge(
+    bitmap: Bitmap,
+    label: String,
+    darkTheme: Boolean,
+) {
+    val w = bitmap.width.toFloat()
+    val canvas = android.graphics.Canvas(bitmap)
+    val textSize = (w * 0.25f).coerceAtLeast(10f)
+    val textPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (darkTheme) BADGE_TEXT_COLOR_DARK else BADGE_TEXT_COLOR_LIGHT
+            this.textSize = textSize
+            isFakeBoldText = true
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+    val bgPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (darkTheme) BADGE_BG_COLOR_DARK else BADGE_BG_COLOR_LIGHT
+            style = android.graphics.Paint.Style.FILL
+        }
+    val borderPaint =
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (darkTheme) BADGE_TEXT_COLOR_DARK else BADGE_TEXT_COLOR_LIGHT
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = (w * 0.03f).coerceAtLeast(1.5f)
+        }
+    val pillHeight = textSize * 1.38f
+    val pillWidth = maxOf(pillHeight, textPaint.measureText(label) + textSize * 0.65f)
+    val right = w - w * 0.02f
+    val top = w * 0.02f
+    val rect = android.graphics.RectF(right - pillWidth, top, right, top + pillHeight)
+    val corner = pillHeight * 0.5f
+    canvas.drawRoundRect(rect, corner, corner, bgPaint)
+    canvas.drawRoundRect(rect, corner, corner, borderPaint)
+    val fm = textPaint.fontMetrics
+    val textY = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
+    canvas.drawText(label, rect.centerX(), textY, textPaint)
 }
 
 private fun DrawScope.drawTomato(
@@ -184,7 +323,7 @@ private fun DrawScope.drawTomato(
         center = Offset(bodyCenter.x - bodyRadius * 0.34f, bodyCenter.y - bodyRadius * 0.28f),
     )
     val calyxPath =
-        Path().apply {
+        borrowScratchPath().apply {
             val topY = bodyCenter.y - bodyRadius * 0.85f
             moveTo(c.x, topY - r * 0.16f)
             lineTo(c.x + r * 0.16f, topY + r * 0.08f)
@@ -211,7 +350,7 @@ private fun DrawScope.drawCarrot(
     r: Float,
 ) {
     val root =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.34f, c.y - r * 0.26f)
             lineTo(c.x + r * 0.34f, c.y - r * 0.26f)
             lineTo(c.x + r * 0.04f, c.y + r * 0.88f)
@@ -325,7 +464,7 @@ private fun DrawScope.drawStrawberry(
     r: Float,
 ) {
     val berry =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.62f, c.y - r * 0.24f)
             cubicTo(
                 c.x - r * 0.72f,
@@ -355,7 +494,7 @@ private fun DrawScope.drawStrawberry(
     drawCircle(COLOR_SEED_GOLD, seedR, Offset(c.x + r * 0.14f, c.y + r * 0.50f))
 
     val crown =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.54f, c.y - r * 0.22f)
             lineTo(c.x - r * 0.22f, c.y - r * 0.58f)
             lineTo(c.x, c.y - r * 0.42f)
@@ -406,7 +545,7 @@ private fun DrawScope.drawCucumber(
     r: Float,
 ) {
     val pod =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.62f, c.y + r * 0.52f)
             quadraticTo(c.x - r * 0.10f, c.y - r * 0.42f, c.x + r * 0.60f, c.y - r * 0.56f)
         }
@@ -432,7 +571,7 @@ private fun DrawScope.drawPea(
     r: Float,
 ) {
     val pod =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.68f, c.y + r * 0.34f)
             quadraticTo(c.x, c.y + r * 0.72f, c.x + r * 0.72f, c.y - r * 0.36f)
             quadraticTo(c.x + r * 0.06f, c.y + r * 0.18f, c.x - r * 0.68f, c.y + r * 0.34f)
@@ -450,7 +589,7 @@ private fun DrawScope.drawZucchini(
     r: Float,
 ) {
     val spine =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(c.x - r * 0.54f, c.y + r * 0.56f)
             lineTo(c.x + r * 0.44f, c.y - r * 0.42f)
         }
@@ -573,7 +712,7 @@ private fun DrawScope.drawLeafOval(
     val nx = -dy / len
     val ny = dx / len
     val leafPath =
-        Path().apply {
+        borrowScratchPath().apply {
             moveTo(base.x, base.y)
             quadraticTo(midX + nx * width, midY + ny * width, tip.x, tip.y)
             quadraticTo(midX - nx * width, midY - ny * width, base.x, base.y)

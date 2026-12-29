@@ -39,7 +39,8 @@ android {
             signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -62,6 +63,8 @@ android {
     }
 
     testOptions {
+        animationsDisabled = true
+//        execution = "ANDROIDX_TEST_ORCHESTRATOR"
         unitTests {
             isIncludeAndroidResources = true
             // Android stubs such as android.util.Log throw by default
@@ -77,11 +80,6 @@ android {
 
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
-    }
-
-    testOptions {
-        animationsDisabled = true
-//        execution = "ANDROIDX_TEST_ORCHESTRATOR"
     }
 }
 
@@ -165,6 +163,7 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.maplibre.android.sdk)
+    implementation(libs.okhttp)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)

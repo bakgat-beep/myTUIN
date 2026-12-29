@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.data.database
 
+import android.util.Log
 import androidx.room.TypeConverter
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.AreaType
@@ -36,6 +37,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
 import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.MeasurementProperty
+import com.mytuin.gardenplanner.domain.vocabulary.MediaEntityType
 import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
 import com.mytuin.gardenplanner.domain.vocabulary.PlanRecurrence
 import com.mytuin.gardenplanner.domain.vocabulary.PlanTargetType
@@ -100,7 +102,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToHemisphere(id: String): Hemisphere =
         Hemisphere.fromId(id)
-            ?: error("Unknown Hemisphere id stored in database: '$id'")
+            ?: fallbackUnknown("Hemisphere", id, Hemisphere.UNKNOWN)
 
     @TypeConverter
     fun recordStatusToId(value: RecordStatus): String = value.id
@@ -116,7 +118,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPlantLifecycle(id: String): PlantLifecycle =
         PlantLifecycle.fromId(id)
-            ?: error("Unknown PlantLifecycle id stored in database: '$id'")
+            ?: fallbackUnknown("PlantLifecycle", id, PlantLifecycle.UNKNOWN)
 
     @TypeConverter
     fun plantInstanceLifecycleToId(value: PlantInstanceLifecycle): String = value.id
@@ -132,7 +134,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPlantingStockType(id: String): PlantingStockType =
         PlantingStockType.fromId(id)
-            ?: error("Unknown PlantingStockType id stored in database: '$id'")
+            ?: fallbackUnknown("PlantingStockType", id, PlantingStockType.UNKNOWN)
 
     @TypeConverter
     fun plantAliasTypeToId(value: PlantAliasType): String = value.id
@@ -212,7 +214,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPlantingMethod(id: String): PlantingMethod =
         PlantingMethod.fromId(id)
-            ?: error("Unknown PlantingMethod id stored in database: '$id'")
+            ?: fallbackUnknown("PlantingMethod", id, PlantingMethod.UNKNOWN)
 
     @TypeConverter
     fun wateringMethodToId(value: WateringMethod): String = value.id
@@ -220,7 +222,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToWateringMethod(id: String): WateringMethod =
         WateringMethod.fromId(id)
-            ?: error("Unknown WateringMethod id stored in database: '$id'")
+            ?: fallbackUnknown("WateringMethod", id, WateringMethod.UNKNOWN)
 
     @TypeConverter
     fun feedingMethodToId(value: FeedingMethod): String = value.id
@@ -228,7 +230,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToFeedingMethod(id: String): FeedingMethod =
         FeedingMethod.fromId(id)
-            ?: error("Unknown FeedingMethod id stored in database: '$id'")
+            ?: fallbackUnknown("FeedingMethod", id, FeedingMethod.UNKNOWN)
 
     @TypeConverter
     fun pruningMethodToId(value: PruningMethod): String = value.id
@@ -236,7 +238,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPruningMethod(id: String): PruningMethod =
         PruningMethod.fromId(id)
-            ?: error("Unknown PruningMethod id stored in database: '$id'")
+            ?: fallbackUnknown("PruningMethod", id, PruningMethod.UNKNOWN)
 
     @TypeConverter
     fun soilWorkMethodToId(value: SoilWorkMethod): String = value.id
@@ -244,7 +246,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSoilWorkMethod(id: String): SoilWorkMethod =
         SoilWorkMethod.fromId(id)
-            ?: error("Unknown SoilWorkMethod id stored in database: '$id'")
+            ?: fallbackUnknown("SoilWorkMethod", id, SoilWorkMethod.UNKNOWN)
 
     @TypeConverter
     fun interventionTypeToId(value: InterventionType): String = value.id
@@ -252,7 +254,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToInterventionType(id: String): InterventionType =
         InterventionType.fromId(id)
-            ?: error("Unknown InterventionType id stored in database: '$id'")
+            ?: fallbackUnknown("InterventionType", id, InterventionType.UNKNOWN)
 
     @TypeConverter
     fun dataOriginToId(value: DataOrigin): String = value.id
@@ -300,7 +302,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToHarvestLossCause(id: String): HarvestLossCause =
         HarvestLossCause.fromId(id)
-            ?: error("Unknown HarvestLossCause id stored in database: '$id'")
+            ?: fallbackUnknown("HarvestLossCause", id, HarvestLossCause.UNKNOWN)
 
     @TypeConverter
     fun harvestLossSeverityToId(value: HarvestLossSeverity): String = value.id
@@ -308,7 +310,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToHarvestLossSeverity(id: String): HarvestLossSeverity =
         HarvestLossSeverity.fromId(id)
-            ?: error("Unknown HarvestLossSeverity id stored in database: '$id'")
+            ?: fallbackUnknown("HarvestLossSeverity", id, HarvestLossSeverity.UNKNOWN)
 
     @TypeConverter
     fun problemCategoryToId(value: ProblemCategory): String = value.id
@@ -316,7 +318,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToProblemCategory(id: String): ProblemCategory =
         ProblemCategory.fromId(id)
-            ?: error("Unknown ProblemCategory id stored in database: '$id'")
+            ?: fallbackUnknown("ProblemCategory", id, ProblemCategory.UNKNOWN)
 
     @TypeConverter
     fun problemSeverityToId(value: ProblemSeverity): String = value.id
@@ -324,7 +326,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToProblemSeverity(id: String): ProblemSeverity =
         ProblemSeverity.fromId(id)
-            ?: error("Unknown ProblemSeverity id stored in database: '$id'")
+            ?: fallbackUnknown("ProblemSeverity", id, ProblemSeverity.UNKNOWN)
 
     @TypeConverter
     fun problemStatusToId(value: ProblemStatus): String = value.id
@@ -332,7 +334,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToProblemStatus(id: String): ProblemStatus =
         ProblemStatus.fromId(id)
-            ?: error("Unknown ProblemStatus id stored in database: '$id'")
+            ?: fallbackUnknown("ProblemStatus", id, ProblemStatus.UNKNOWN)
 
     @TypeConverter
     fun problemEvidenceDirectionToId(value: ProblemEvidenceDirection): String = value.id
@@ -340,7 +342,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToProblemEvidenceDirection(id: String): ProblemEvidenceDirection =
         ProblemEvidenceDirection.fromId(id)
-            ?: error("Unknown ProblemEvidenceDirection id stored in database: '$id'")
+            ?: fallbackUnknown("ProblemEvidenceDirection", id, ProblemEvidenceDirection.UNKNOWN)
 
     @TypeConverter
     fun planningStatusToId(value: PlanningStatus): String = value.id
@@ -388,7 +390,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToGeographicScope(id: String): GeographicScope =
         GeographicScope.fromId(id)
-            ?: error("Unknown GeographicScope id stored in database: '$id'")
+            ?: fallbackUnknown("GeographicScope", id, GeographicScope.UNKNOWN)
 
     @TypeConverter
     fun growthRateToId(value: GrowthRate): String = value.id
@@ -396,7 +398,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToGrowthRate(id: String): GrowthRate =
         GrowthRate.fromId(id)
-            ?: error("Unknown GrowthRate id stored in database: '$id'")
+            ?: fallbackUnknown("GrowthRate", id, GrowthRate.UNKNOWN)
 
     @TypeConverter
     fun supportRequirementToId(value: SupportRequirement): String = value.id
@@ -404,7 +406,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSupportRequirement(id: String): SupportRequirement =
         SupportRequirement.fromId(id)
-            ?: error("Unknown SupportRequirement id stored in database: '$id'")
+            ?: fallbackUnknown("SupportRequirement", id, SupportRequirement.UNKNOWN)
 
     @TypeConverter
     fun lightRequirementToId(value: LightRequirement): String = value.id
@@ -412,7 +414,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToLightRequirement(id: String): LightRequirement =
         LightRequirement.fromId(id)
-            ?: error("Unknown LightRequirement id stored in database: '$id'")
+            ?: fallbackUnknown("LightRequirement", id, LightRequirement.UNKNOWN)
 
     @TypeConverter
     fun shadeToleranceToId(value: ShadeTolerance): String = value.id
@@ -420,7 +422,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToShadeTolerance(id: String): ShadeTolerance =
         ShadeTolerance.fromId(id)
-            ?: error("Unknown ShadeTolerance id stored in database: '$id'")
+            ?: fallbackUnknown("ShadeTolerance", id, ShadeTolerance.UNKNOWN)
 
     @TypeConverter
     fun temperatureClassToId(value: TemperatureClass): String = value.id
@@ -428,7 +430,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToTemperatureClass(id: String): TemperatureClass =
         TemperatureClass.fromId(id)
-            ?: error("Unknown TemperatureClass id stored in database: '$id'")
+            ?: fallbackUnknown("TemperatureClass", id, TemperatureClass.UNKNOWN)
 
     @TypeConverter
     fun frostSensitivityToId(value: FrostSensitivity): String = value.id
@@ -436,7 +438,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToFrostSensitivity(id: String): FrostSensitivity =
         FrostSensitivity.fromId(id)
-            ?: error("Unknown FrostSensitivity id stored in database: '$id'")
+            ?: fallbackUnknown("FrostSensitivity", id, FrostSensitivity.UNKNOWN)
 
     @TypeConverter
     fun heatToleranceToId(value: HeatTolerance): String = value.id
@@ -444,7 +446,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToHeatTolerance(id: String): HeatTolerance =
         HeatTolerance.fromId(id)
-            ?: error("Unknown HeatTolerance id stored in database: '$id'")
+            ?: fallbackUnknown("HeatTolerance", id, HeatTolerance.UNKNOWN)
 
     @TypeConverter
     fun droughtToleranceToId(value: DroughtTolerance): String = value.id
@@ -452,7 +454,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToDroughtTolerance(id: String): DroughtTolerance =
         DroughtTolerance.fromId(id)
-            ?: error("Unknown DroughtTolerance id stored in database: '$id'")
+            ?: fallbackUnknown("DroughtTolerance", id, DroughtTolerance.UNKNOWN)
 
     @TypeConverter
     fun salinityToleranceToId(value: SalinityTolerance): String = value.id
@@ -460,7 +462,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSalinityTolerance(id: String): SalinityTolerance =
         SalinityTolerance.fromId(id)
-            ?: error("Unknown SalinityTolerance id stored in database: '$id'")
+            ?: fallbackUnknown("SalinityTolerance", id, SalinityTolerance.UNKNOWN)
 
     @TypeConverter
     fun waterloggingToleranceToId(value: WaterloggingTolerance): String = value.id
@@ -468,7 +470,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToWaterloggingTolerance(id: String): WaterloggingTolerance =
         WaterloggingTolerance.fromId(id)
-            ?: error("Unknown WaterloggingTolerance id stored in database: '$id'")
+            ?: fallbackUnknown("WaterloggingTolerance", id, WaterloggingTolerance.UNKNOWN)
 
     @TypeConverter
     fun maturityClassificationToId(value: MaturityClassification): String = value.id
@@ -476,7 +478,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToMaturityClassification(id: String): MaturityClassification =
         MaturityClassification.fromId(id)
-            ?: error("Unknown MaturityClassification id stored in database: '$id'")
+            ?: fallbackUnknown("MaturityClassification", id, MaturityClassification.UNKNOWN)
 
     @TypeConverter
     fun maintenanceDemandToId(value: MaintenanceDemand): String = value.id
@@ -484,7 +486,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToMaintenanceDemand(id: String): MaintenanceDemand =
         MaintenanceDemand.fromId(id)
-            ?: error("Unknown MaintenanceDemand id stored in database: '$id'")
+            ?: fallbackUnknown("MaintenanceDemand", id, MaintenanceDemand.UNKNOWN)
 
     @TypeConverter
     fun pollinationRequirementToId(value: PollinationRequirement): String = value.id
@@ -492,7 +494,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPollinationRequirement(id: String): PollinationRequirement =
         PollinationRequirement.fromId(id)
-            ?: error("Unknown PollinationRequirement id stored in database: '$id'")
+            ?: fallbackUnknown("PollinationRequirement", id, PollinationRequirement.UNKNOWN)
 
     @TypeConverter
     fun plantRoleToId(value: PlantRole): String = value.id
@@ -500,7 +502,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPlantRole(id: String): PlantRole =
         PlantRole.fromId(id)
-            ?: error("Unknown PlantRole id stored in database: '$id'")
+            ?: fallbackUnknown("PlantRole", id, PlantRole.UNKNOWN)
 
     @TypeConverter
     fun foodProductionCategoryToId(value: FoodProductionCategory): String = value.id
@@ -508,7 +510,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToFoodProductionCategory(id: String): FoodProductionCategory =
         FoodProductionCategory.fromId(id)
-            ?: error("Unknown FoodProductionCategory id stored in database: '$id'")
+            ?: fallbackUnknown("FoodProductionCategory", id, FoodProductionCategory.UNKNOWN)
 
     @TypeConverter
     fun growthHabitToId(value: GrowthHabit): String = value.id
@@ -516,7 +518,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToGrowthHabit(id: String): GrowthHabit =
         GrowthHabit.fromId(id)
-            ?: error("Unknown GrowthHabit id stored in database: '$id'")
+            ?: fallbackUnknown("GrowthHabit", id, GrowthHabit.UNKNOWN)
 
     @TypeConverter
     fun rootBehaviourToId(value: RootBehaviour): String = value.id
@@ -524,7 +526,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToRootBehaviour(id: String): RootBehaviour =
         RootBehaviour.fromId(id)
-            ?: error("Unknown RootBehaviour id stored in database: '$id'")
+            ?: fallbackUnknown("RootBehaviour", id, RootBehaviour.UNKNOWN)
 
     @TypeConverter
     fun growingMethodToId(value: GrowingMethod): String = value.id
@@ -532,7 +534,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToGrowingMethod(id: String): GrowingMethod =
         GrowingMethod.fromId(id)
-            ?: error("Unknown GrowingMethod id stored in database: '$id'")
+            ?: fallbackUnknown("GrowingMethod", id, GrowingMethod.UNKNOWN)
 
     @TypeConverter
     fun propagationMethodToId(value: PropagationMethod): String = value.id
@@ -540,7 +542,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPropagationMethod(id: String): PropagationMethod =
         PropagationMethod.fromId(id)
-            ?: error("Unknown PropagationMethod id stored in database: '$id'")
+            ?: fallbackUnknown("PropagationMethod", id, PropagationMethod.UNKNOWN)
 
     @TypeConverter
     fun plantMultiValueKindToId(value: PlantMultiValueKind): String = value.id
@@ -564,7 +566,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSeason(id: String): Season =
         Season.fromId(id)
-            ?: error("Unknown Season id stored in database: '$id'")
+            ?: fallbackUnknown("Season", id, Season.UNKNOWN)
 
     @TypeConverter
     fun waterRequirementToId(value: WaterRequirement): String = value.id
@@ -572,7 +574,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToWaterRequirement(id: String): WaterRequirement =
         WaterRequirement.fromId(id)
-            ?: error("Unknown WaterRequirement id stored in database: '$id'")
+            ?: fallbackUnknown("WaterRequirement", id, WaterRequirement.UNKNOWN)
 
     @TypeConverter
     fun soilTextureToId(value: SoilTexture): String = value.id
@@ -580,7 +582,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSoilTexture(id: String): SoilTexture =
         SoilTexture.fromId(id)
-            ?: error("Unknown SoilTexture id stored in database: '$id'")
+            ?: fallbackUnknown("SoilTexture", id, SoilTexture.UNKNOWN)
 
     @TypeConverter
     fun soilDrainageToId(value: SoilDrainage): String = value.id
@@ -588,7 +590,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSoilDrainage(id: String): SoilDrainage =
         SoilDrainage.fromId(id)
-            ?: error("Unknown SoilDrainage id stored in database: '$id'")
+            ?: fallbackUnknown("SoilDrainage", id, SoilDrainage.UNKNOWN)
 
     @TypeConverter
     fun plantNumericFactKindToId(value: PlantNumericFactKind): String = value.id
@@ -620,7 +622,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPlantRelationshipType(id: String): PlantRelationshipType =
         PlantRelationshipType.fromId(id)
-            ?: error("Unknown PlantRelationshipType id stored in database: '$id'")
+            ?: fallbackUnknown("PlantRelationshipType", id, PlantRelationshipType.UNKNOWN)
 
     @TypeConverter
     fun plantProblemRelationshipTypeToId(value: PlantProblemRelationshipType): String = value.id
@@ -636,7 +638,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToProblemResponse(id: String): ProblemResponse =
         ProblemResponse.fromId(id)
-            ?: error("Unknown ProblemResponse id stored in database: '$id'")
+            ?: fallbackUnknown("ProblemResponse", id, ProblemResponse.UNKNOWN)
 
     @TypeConverter
     fun sourceRelationshipToId(value: SourceRelationship): String = value.id
@@ -644,7 +646,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSourceRelationship(id: String): SourceRelationship =
         SourceRelationship.fromId(id)
-            ?: error("Unknown SourceRelationship id stored in database: '$id'")
+            ?: fallbackUnknown("SourceRelationship", id, SourceRelationship.UNKNOWN)
 
     @TypeConverter
     fun growthStageToId(value: GrowthStage): String = value.id
@@ -652,7 +654,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToGrowthStage(id: String): GrowthStage =
         GrowthStage.fromId(id)
-            ?: error("Unknown GrowthStage id stored in database: '$id'")
+            ?: fallbackUnknown("GrowthStage", id, GrowthStage.UNKNOWN)
 
     @TypeConverter
     fun rotationGroupTypeToId(value: RotationGroupType): String = value.id
@@ -676,7 +678,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToRecommendationFactorResult(id: String): RecommendationFactorResult =
         RecommendationFactorResult.fromId(id)
-            ?: error("Unknown RecommendationFactorResult id stored in database: '$id'")
+            ?: fallbackUnknown("RecommendationFactorResult", id, RecommendationFactorResult.UNKNOWN)
 
     @TypeConverter
     fun suitabilityDimensionToId(value: SuitabilityDimension): String = value.id
@@ -724,7 +726,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToRecommendationEvidenceRole(id: String): RecommendationEvidenceRole =
         RecommendationEvidenceRole.fromId(id)
-            ?: error("Unknown RecommendationEvidenceRole id stored in database: '$id'")
+            ?: fallbackUnknown("RecommendationEvidenceRole", id, RecommendationEvidenceRole.UNKNOWN)
 
     @TypeConverter
     fun experimentStatusToId(value: ExperimentStatus): String = value.id
@@ -772,7 +774,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToFertilityRequirement(id: String): FertilityRequirement =
         FertilityRequirement.fromId(id)
-            ?: error("Unknown FertilityRequirement id stored in database: '$id'")
+            ?: fallbackUnknown("FertilityRequirement", id, FertilityRequirement.UNKNOWN)
 
     @TypeConverter
     fun toxicityToId(value: Toxicity): String = value.id
@@ -780,7 +782,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToToxicity(id: String): Toxicity =
         Toxicity.fromId(id)
-            ?: error("Unknown Toxicity id stored in database: '$id'")
+            ?: fallbackUnknown("Toxicity", id, Toxicity.UNKNOWN)
 
     @TypeConverter
     fun toxicPartToId(value: ToxicPart): String = value.id
@@ -788,7 +790,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToToxicPart(id: String): ToxicPart =
         ToxicPart.fromId(id)
-            ?: error("Unknown ToxicPart id stored in database: '$id'")
+            ?: fallbackUnknown("ToxicPart", id, ToxicPart.UNKNOWN)
 
     @TypeConverter
     fun preservationMethodToId(value: PreservationMethod): String = value.id
@@ -796,7 +798,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToPreservationMethod(id: String): PreservationMethod =
         PreservationMethod.fromId(id)
-            ?: error("Unknown PreservationMethod id stored in database: '$id'")
+            ?: fallbackUnknown("PreservationMethod", id, PreservationMethod.UNKNOWN)
 
     @TypeConverter
     fun supportTypeToId(value: SupportType): String = value.id
@@ -804,7 +806,7 @@ class VocabularyConverters {
     @TypeConverter
     fun idToSupportType(id: String): SupportType =
         SupportType.fromId(id)
-            ?: error("Unknown SupportType id stored in database: '$id'")
+            ?: fallbackUnknown("SupportType", id, SupportType.UNKNOWN)
 
     @TypeConverter
     fun problemPriorityToId(value: ProblemPriority): String = value.id
@@ -821,4 +823,25 @@ class VocabularyConverters {
     fun idToPlanRecurrence(id: String): PlanRecurrence =
         PlanRecurrence.fromId(id)
             ?: error("Unknown PlanRecurrence id stored in database: '$id'")
+
+    @TypeConverter
+    fun mediaEntityTypeToId(value: MediaEntityType): String = value.id
+
+    @TypeConverter
+    fun idToMediaEntityType(id: String): MediaEntityType =
+        MediaEntityType.fromId(id)
+            ?: error("Unknown MediaEntityType id stored in database: '$id'")
+
+    private fun <T> fallbackUnknown(
+        typeName: String,
+        id: String,
+        fallback: T,
+    ): T {
+        Log.w(TAG, "Unknown $typeName id stored in database: '$id'; falling back to $fallback")
+        return fallback
+    }
+
+    private companion object {
+        const val TAG = "VocabularyConverters"
+    }
 }

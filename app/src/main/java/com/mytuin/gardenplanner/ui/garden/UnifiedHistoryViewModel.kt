@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.domain.display.UnitSystem
@@ -38,6 +39,8 @@ import com.mytuin.gardenplanner.domain.usecases.recommendation.RecommendationSna
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,8 +48,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
@@ -74,21 +80,32 @@ class UnifiedHistoryViewModel
     ) : ViewModel() {
         private val filterState = MutableStateFlow(FilterParams())
         private val inspectedRecommendationId = MutableStateFlow<String?>(null)
+        private val retryTrigger = MutableStateFlow(0)
+        internal var computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 
         val uiState: StateFlow<UnifiedHistoryUiState> =
-            observeActiveGarden()
-                .flatMapLatest { garden ->
-                    if (garden == null) {
-                        flowOf(UnifiedHistoryUiState.NoGarden)
-                    } else {
-                        observeGardenHistory(garden)
-                    }
-                }.catch { emit(UnifiedHistoryUiState.Error) }
-                .stateIn(
+            retryTrigger
+                .flatMapLatest {
+                    observeActiveGarden()
+                        .flatMapLatest { garden ->
+                            if (garden == null) {
+                                flowOf(UnifiedHistoryUiState.NoGarden)
+                            } else {
+                                observeGardenHistory(garden)
+                            }
+                        }.catch { e ->
+                            Log.w("UnifiedHistoryVM", "Failed to observe garden history", e)
+                            emit(UnifiedHistoryUiState.Error)
+                        }
+                }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                     initialValue = UnifiedHistoryUiState.Loading,
                 )
+
+        fun retry() {
+            retryTrigger.update { it + 1 }
+        }
 
         fun selectCategory(category: UnifiedHistoryCategory) = filterState.update { it.copy(category = category) }
 
@@ -126,49 +143,52 @@ class UnifiedHistoryViewModel
                     DecisionAndExperimentBundle(decisions, recommendations, experiments, findings, sources)
                 }
 
-            return filterState.flatMapLatest { filters ->
-                val includeArchived = filters.includeArchived
-                val gardenRecordsFlow =
+            val includeArchivedFlow = filterState.map { it.includeArchived }.distinctUntilChanged()
+            val baseSnapshotFlow =
+                includeArchivedFlow.flatMapLatest { includeArchived ->
+                    val gardenRecordsFlow =
+                        combine(
+                            growingSpaceRepository.observeGrowingSpacesInGarden(garden.id, includeArchived),
+                            plantInstanceRepository.observePlantInstancesInGarden(garden.id, includeArchived),
+                            plantRepository.observePlants(),
+                            planRepository.observePlansInGarden(garden.id, includeArchived),
+                        ) { spaces, instances, plants, plans ->
+                            StructureBundle(spaces, instances, plants, plans)
+                        }
+                    val logRecordsFlow =
+                        combine(
+                            activityRepository.observeActivitiesInGarden(garden.id, includeArchived),
+                            observationRepository.observeObservationsInGarden(garden.id, includeArchived),
+                            harvestRepository.observeHarvestsInGarden(garden.id, includeArchived),
+                            harvestLossRepository.observeHarvestLossesInGarden(garden.id),
+                            measurementRepository.observeMeasurementsInGarden(garden.id),
+                        ) { activities, observations, harvests, losses, measurements ->
+                            LogBundle(activities, observations, harvests, losses, measurements)
+                        }
                     combine(
-                        growingSpaceRepository.observeGrowingSpacesInGarden(garden.id, includeArchived),
-                        plantInstanceRepository.observePlantInstancesInGarden(garden.id, includeArchived),
-                        plantRepository.observePlants(),
-                        planRepository.observePlansInGarden(garden.id, includeArchived),
-                    ) { spaces, instances, plants, plans ->
-                        StructureBundle(spaces, instances, plants, plans)
+                        gardenRecordsFlow,
+                        logRecordsFlow,
+                        decisionBundleFlow,
+                        displayPreferencesRepository.preferences,
+                        inspectedSnapshotFlow,
+                    ) { structure, logs, decisions, prefs, snapshot ->
+                        buildBaseSnapshot(garden, structure, logs, decisions, prefs.unitSystem, snapshot)
                     }
-                val logRecordsFlow =
-                    combine(
-                        activityRepository.observeActivitiesInGarden(garden.id, includeArchived),
-                        observationRepository.observeObservationsInGarden(garden.id, includeArchived),
-                        harvestRepository.observeHarvestsInGarden(garden.id, includeArchived),
-                        harvestLossRepository.observeHarvestLossesInGarden(garden.id),
-                        measurementRepository.observeMeasurementsInGarden(garden.id),
-                    ) { activities, observations, harvests, losses, measurements ->
-                        LogBundle(activities, observations, harvests, losses, measurements)
-                    }
-                combine(
-                    gardenRecordsFlow,
-                    logRecordsFlow,
-                    decisionBundleFlow,
-                    displayPreferencesRepository.preferences,
-                    inspectedSnapshotFlow,
-                ) { structure, logs, decisions, prefs, snapshot ->
-                    buildReadyState(garden, structure, logs, decisions, prefs.unitSystem, filters, snapshot)
-                }
-            }
+                }.flowOn(computeDispatcher)
+
+            return combine(baseSnapshotFlow, filterState) { base, filters ->
+                applyFiltersToSnapshot(base, filters)
+            }.flowOn(computeDispatcher)
         }
 
-        @Suppress("LongParameterList")
-        private fun buildReadyState(
+        private fun buildBaseSnapshot(
             garden: Garden,
             structure: StructureBundle,
             logs: LogBundle,
             decisions: DecisionAndExperimentBundle,
             unitSystem: UnitSystem,
-            filters: FilterParams,
             inspectedSnapshot: RecommendationSnapshot?,
-        ): UnifiedHistoryUiState.Ready {
+        ): HistoryBaseSnapshot {
             val zoneId = garden.resolvedZoneId()
             val spaceMap = structure.spaces.associateBy { it.id }
             val plantMap = structure.plants.associateBy { it.id }
@@ -185,7 +205,23 @@ class UnifiedHistoryViewModel
                         }
                     }.sortedBy { it.displayName }
 
-            val filtered = applyFilters(allItems, filters)
+            return HistoryBaseSnapshot(
+                garden = garden,
+                sortedSpaces = structure.spaces.sortedBy { it.name },
+                plantFilterOptions = plantOptions,
+                availableYears = availableYears,
+                allItems = allItems,
+                zoneId = zoneId,
+                findings = decisions.findings,
+                inspectedSnapshot = inspectedSnapshot,
+            )
+        }
+
+        private fun applyFiltersToSnapshot(
+            base: HistoryBaseSnapshot,
+            filters: FilterParams,
+        ): UnifiedHistoryUiState.Ready {
+            val filtered = applyFilters(base.allItems, filters)
             val yearGroups =
                 filtered
                     .groupBy { it.year }
@@ -199,10 +235,10 @@ class UnifiedHistoryViewModel
                     }
 
             return UnifiedHistoryUiState.Ready(
-                garden = garden,
-                spaces = structure.spaces.sortedBy { it.name },
-                plantFilterOptions = plantOptions,
-                availableYears = availableYears,
+                garden = base.garden,
+                spaces = base.sortedSpaces,
+                plantFilterOptions = base.plantFilterOptions,
+                availableYears = base.availableYears,
                 selectedCategory = filters.category,
                 selectedYear = filters.year,
                 selectedSpaceId = filters.spaceId,
@@ -211,9 +247,9 @@ class UnifiedHistoryViewModel
                 includeArchived = filters.includeArchived,
                 totalCount = filtered.size,
                 yearGroups = yearGroups,
-                zoneId = zoneId,
-                findings = decisions.findings,
-                inspectedSnapshot = inspectedSnapshot,
+                zoneId = base.zoneId,
+                findings = base.findings,
+                inspectedSnapshot = base.inspectedSnapshot,
             )
         }
 
@@ -333,6 +369,17 @@ class UnifiedHistoryViewModel
             val experiments: List<Experiment>,
             val findings: List<PersonalFinding>,
             val sources: List<Source>,
+        )
+
+        private data class HistoryBaseSnapshot(
+            val garden: Garden,
+            val sortedSpaces: List<GrowingSpace>,
+            val plantFilterOptions: List<UnifiedHistoryPlantFilterOption>,
+            val availableYears: List<Int>,
+            val allItems: List<UnifiedHistoryItem>,
+            val zoneId: ZoneId,
+            val findings: List<PersonalFinding>,
+            val inspectedSnapshot: RecommendationSnapshot?,
         )
 
         private companion object {

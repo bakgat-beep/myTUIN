@@ -8,6 +8,8 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
 import com.mytuin.gardenplanner.domain.model.garden.NewSource
 import com.mytuin.gardenplanner.domain.model.garden.Source
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
+import com.mytuin.gardenplanner.domain.model.plant.CultivarTraitOverride
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantAlias
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
@@ -16,33 +18,46 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantProblemRelationship
 import com.mytuin.gardenplanner.domain.model.plant.PlantSource
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
+import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import com.mytuin.gardenplanner.domain.repository.SourceRepository
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
+import com.mytuin.gardenplanner.domain.usecases.plant.CultivarDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.DeletePlant
 import com.mytuin.gardenplanner.domain.usecases.plant.ObservePlantInstancesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.SaveCustomPlant
-import com.mytuin.gardenplanner.domain.usecases.plant.TemporalWindowDraft
 import com.mytuin.gardenplanner.domain.usecases.source.CreateSource
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
+import com.mytuin.gardenplanner.domain.vocabulary.DroughtTolerance
+import com.mytuin.gardenplanner.domain.vocabulary.FertilityRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.FoodProductionCategory
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthRate
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.MaintenanceDemand
+import com.mytuin.gardenplanner.domain.vocabulary.MaturityClassification
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
+import com.mytuin.gardenplanner.domain.vocabulary.PlantRole
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PollinationRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PreservationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.PropagationMethod
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
+import com.mytuin.gardenplanner.domain.vocabulary.SalinityTolerance
+import com.mytuin.gardenplanner.domain.vocabulary.ShadeTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.SourceRelationship
 import com.mytuin.gardenplanner.domain.vocabulary.SourceType
 import com.mytuin.gardenplanner.domain.vocabulary.SupportRequirement
@@ -50,12 +65,15 @@ import com.mytuin.gardenplanner.domain.vocabulary.TemperatureClass
 import com.mytuin.gardenplanner.domain.vocabulary.ToxicPart
 import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -75,6 +93,8 @@ class PlantEditorViewModel
         private val saveCustomPlant: SaveCustomPlant,
         private val deletePlant: DeletePlant,
         private val createSource: CreateSource,
+        private val plantKnowledgeWriteRepository: PlantKnowledgeWriteRepository,
+        private val displayPreferencesRepository: DisplayPreferencesRepository,
     ) : ViewModel() {
         private val initialPlantId: String? =
             savedStateHandle.get<String>(Routes.PLANT_EDITOR_ARG_PLANT_ID)?.takeIf { it.isNotBlank() }
@@ -84,16 +104,26 @@ class PlantEditorViewModel
 
         init {
             observeAvailableSources()
+            observeDisplayPreferences()
             loadInitialData()
+        }
+
+        private fun observeDisplayPreferences() {
+            viewModelScope.launch {
+                displayPreferencesRepository
+                    .preferences
+                    .catch { e -> Log.w(TAG, "Failed to observe display preferences", e) }
+                    .collect { prefs ->
+                        _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                    }
+            }
         }
 
         private fun observeAvailableSources() {
             viewModelScope.launch {
                 sourceRepository.observeAllSources().collect { sources ->
                     val sorted =
-                        sources.sortedBy { src ->
-                            (src.title?.takeIf(String::isNotBlank) ?: src.authorOrOrganisation ?: src.id).lowercase()
-                        }
+                        sources.sortedBy { src -> src.displayTitle().lowercase() }
                     _uiState.update { it.copy(availableSources = sorted) }
                 }
             }
@@ -134,15 +164,46 @@ class PlantEditorViewModel
                     initialPlantId?.let { loadExistingPlant(it, catalogPlants) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to load plant editor data", e)
-                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Failed to load plant details.") }
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = safe,
+                            errorMessageLocalized = if (safe == null) PlantEditorErrorSpec(R.string.error_default_message) else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to load plant editor data", e)
-                    _uiState.update { it.copy(isLoading = false, errorMessage = e.message ?: "Failed to load plant details.") }
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = safe,
+                            errorMessageLocalized = if (safe == null) PlantEditorErrorSpec(R.string.error_default_message) else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to load plant editor data", e)
-                    _uiState.update { it.copy(isLoading = false, errorMessage = "Failed to load plant details.") }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = null,
+                            errorMessageLocalized = PlantEditorErrorSpec(R.string.error_default_message),
+                        )
+                    }
                 }
             }
+        }
+
+        fun retryLoad() {
+            _uiState.update {
+                it.copy(
+                    isLoading = initialPlantId != null,
+                    errorMessage = null,
+                    errorMessageLocalized = null,
+                )
+            }
+            loadInitialData()
         }
 
         private suspend fun loadExistingPlant(
@@ -154,7 +215,7 @@ class PlantEditorViewModel
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "Plant not found.",
+                        errorMessage = null,
                         errorMessageLocalized = PlantEditorErrorSpec(R.string.plant_editor_error_not_found),
                     )
                 }
@@ -168,6 +229,9 @@ class PlantEditorViewModel
             val relationships = plantRepository.observeRelationshipsForPlant(plantId).first()
             val problemLinks = plantRepository.observeProblemRelationshipsForPlant(plantId).first()
             val sources = plantRepository.observeSourcesForPlant(plantId).first()
+            val cultivars = plantRepository.observeCultivarsForPlant(plantId).first().filter { it.isCatalogVisible() }
+            val overridesById =
+                plantKnowledgeWriteRepository.observeCultivarOverridesForPlant(plantId).first().associateBy { it.cultivarId }
             val plantsById = catalogPlants.associateBy { it.id }
 
             val resolvedRelationships =
@@ -185,6 +249,7 @@ class PlantEditorViewModel
                 }
             val resolvedProblems = resolveEditableProblems(problemLinks)
             val resolvedSources = resolveEditableSources(sources)
+            val editableCultivars = mapEditableCultivars(cultivars, overridesById)
 
             _uiState.update {
                 mapLoadedState(
@@ -198,14 +263,50 @@ class PlantEditorViewModel
                     relationships = resolvedRelationships,
                     problemLinks = resolvedProblems,
                     sources = resolvedSources,
+                    cultivars = editableCultivars,
                 )
             }
         }
 
-        private suspend fun resolveSourceDisplayTitle(sourceId: String): String? =
-            sourceRepository.getSource(sourceId)?.let { src ->
-                src.title?.takeIf { it.isNotBlank() } ?: src.authorOrOrganisation?.takeIf { it.isNotBlank() } ?: src.id
+        private fun mapEditableCultivars(
+            cultivars: List<Cultivar>,
+            overridesById: Map<String, CultivarTraitOverride>,
+        ): List<EditableCultivarItem> =
+            cultivars.map { cv ->
+                val override = overridesById[cv.id]
+                EditableCultivarItem(
+                    localId = cv.id,
+                    existingCultivarId = cv.id,
+                    draft =
+                        CultivarDraft(
+                            cultivarId = cv.id,
+                            plantId = cv.plantId,
+                            name = cv.name,
+                            description = cv.description,
+                            notes = cv.notes,
+                            iconKey = cv.iconKey,
+                            daysToMaturityMin = override?.daysToMaturityMin,
+                            daysToMaturityMax = override?.daysToMaturityMax,
+                            daysToMaturityTypical = override?.daysToMaturityTypical,
+                            spacingCm = override?.spacingCm,
+                            matureHeightCm = override?.matureHeightCm,
+                            matureWidthCm = override?.matureWidthCm,
+                            frostSensitivity = override?.frostSensitivity,
+                            lightRequirement = override?.lightRequirement,
+                            growthHabit = override?.growthHabit,
+                            containerSuitable = override?.containerSuitable,
+                            diseaseResistanceNotes = override?.diseaseResistanceNotes,
+                        ),
+                    dataOrigin = cv.dataOrigin,
+                    isDirty = false,
+                )
             }
+
+        private suspend fun resolveSourceDisplayTitle(sourceId: String): String? =
+            sourceRepository.getSource(sourceId)?.displayTitle()
+
+        private fun Source.displayTitle(): String =
+            title?.takeIf(String::isNotBlank) ?: authorOrOrganisation?.takeIf(String::isNotBlank) ?: id
 
         private suspend fun resolveEditableProblems(problemLinks: List<PlantProblemRelationship>): List<EditableProblemItem> =
             problemLinks.mapNotNull { link ->
@@ -251,6 +352,7 @@ class PlantEditorViewModel
             relationships: List<EditableRelationshipItem>,
             problemLinks: List<EditableProblemItem>,
             sources: List<EditableSourceItem>,
+            cultivars: List<EditableCultivarItem>,
         ): PlantEditorUiState {
             val loadedCore =
                 base.copy(
@@ -261,9 +363,12 @@ class PlantEditorViewModel
                     plantId = plant.id,
                     canonicalName = plant.canonicalName,
                     scientificName = plant.scientificName.orEmpty(),
+                    genus = plant.genus.orEmpty(),
+                    species = plant.species.orEmpty(),
                     family = plant.family.orEmpty(),
                     aliasesText = aliases.joinToString(", ") { a -> a.alias },
                     description = plant.description.orEmpty(),
+                    iconKey = plant.iconKey,
                     lightRequirement = plant.lightRequirement,
                     lifecycle = plant.lifecycle,
                     temperatureClass = plant.temperatureClass,
@@ -271,9 +376,21 @@ class PlantEditorViewModel
                     containerSuitable = plant.containerSuitable,
                     growthRate = plant.growthRate,
                     supportRequirement = plant.supportRequirement,
+                    maturity = plant.maturity,
+                    maintenanceDemand = plant.maintenanceDemand,
+                    pollinationRequirement = plant.pollinationRequirement,
+                    fertilityRequirement = plant.fertilityRequirement,
+                    shadeTolerance = plant.shadeTolerance,
+                    heatTolerance = plant.heatTolerance,
+                    droughtTolerance = plant.droughtTolerance,
+                    salinityTolerance = plant.salinityTolerance,
+                    waterloggingTolerance = plant.waterloggingTolerance,
                     toxicity = plant.toxicity,
                     selectedToxicParts = multiValues.filterIsInstance<PlantMultiValue.Toxic>().map { t -> t.part }.toSet(),
                     selectedHabits = multiValues.filterIsInstance<PlantMultiValue.Habit>().map { h -> h.habit }.toSet(),
+                    selectedRoles = multiValues.filterIsInstance<PlantMultiValue.Role>().map { it.role }.toSet(),
+                    selectedFoodCategories =
+                        multiValues.filterIsInstance<PlantMultiValue.FoodProduction>().map { it.category }.toSet(),
                     selectedPropagationMethods = multiValues.filterIsInstance<PlantMultiValue.Propagation>().map { p -> p.method }.toSet(),
                     selectedPreservationMethods =
                         multiValues.filterIsInstance<PlantMultiValue.Preservation>().map { p -> p.method }.toSet(),
@@ -283,6 +400,8 @@ class PlantEditorViewModel
                     relationships = relationships,
                     problemLinks = problemLinks,
                     sourceAttributions = sources,
+                    cultivars = cultivars,
+                    removedCultivarIds = emptySet(),
                     hasUnsavedChanges = false,
                 )
             return withLoadedMetricsAndPreserved(loadedCore, multiValues, numericFacts, temporalFacts, notes)
@@ -300,6 +419,7 @@ class PlantEditorViewModel
             val minTemp = numericFacts[PlantNumericFactKind.MINIMUM_TEMPERATURE]
             val maxTemp = numericFacts[PlantNumericFactKind.MAXIMUM_TEMPERATURE]
             val sow = temporalFacts[PlantTemporalFactKind.SOWING_PERIOD]
+            val transplant = temporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD]
             val harvest = temporalFacts[PlantTemporalFactKind.HARVEST_PERIOD]
             val updated =
                 state.copy(
@@ -315,13 +435,10 @@ class PlantEditorViewModel
                     temperatureMaxC = formatRawNumber(maxTemp?.maxValue ?: maxTemp?.typicalValue),
                     sowingStartMonth = sow?.startMonth?.toString().orEmpty(),
                     sowingEndMonth = sow?.endMonth?.toString().orEmpty(),
+                    transplantStartMonth = transplant?.startMonth?.toString().orEmpty(),
+                    transplantEndMonth = transplant?.endMonth?.toString().orEmpty(),
                     harvestStartMonth = harvest?.startMonth?.toString().orEmpty(),
                     harvestEndMonth = harvest?.endMonth?.toString().orEmpty(),
-                    preservedRoles = multiValues.filterIsInstance<PlantMultiValue.Role>().map { it.role },
-                    preservedFoodProductionCategories =
-                        multiValues.filterIsInstance<PlantMultiValue.FoodProduction>().map { it.category },
-                    preservedTransplantingWindow =
-                        buildPreservedTransplantWindow(temporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD]),
                     preservedNumericFacts = numericFacts,
                     preservedTemporalFacts = temporalFacts,
                     preservedMultiValues = multiValues,
@@ -329,20 +446,6 @@ class PlantEditorViewModel
                 )
             return withInitialMetricSnapshots(updated)
         }
-
-        private fun buildPreservedTransplantWindow(transplant: PlantTemporalFact?): TemporalWindowDraft? =
-            transplant?.let {
-                TemporalWindowDraft(
-                    startMonth = it.startMonth,
-                    endMonth = it.endMonth,
-                    startDay = it.startDay,
-                    endDay = it.endDay,
-                    season = it.season,
-                    hemisphere = it.hemisphere,
-                    geographicScope = it.geographicScope,
-                    notes = it.notes,
-                )
-            }
 
         private fun withInitialMetricSnapshots(state: PlantEditorUiState): PlantEditorUiState =
             state.copy(
@@ -356,6 +459,8 @@ class PlantEditorViewModel
                 initialTempMaxText = state.temperatureMaxC,
                 initialSowStartText = state.sowingStartMonth,
                 initialSowEndText = state.sowingEndMonth,
+                initialTransplantStartText = state.transplantStartMonth,
+                initialTransplantEndText = state.transplantEndMonth,
                 initialHarvestStartText = state.harvestStartMonth,
                 initialHarvestEndText = state.harvestEndMonth,
                 initialPrimaryWaterRequirement = state.waterRequirement,
@@ -378,6 +483,10 @@ class PlantEditorViewModel
 
         fun setBuiltInSaveMode(mode: BuiltInSaveMode) {
             updateTextFields { it.copy(builtInSaveMode = mode) }
+        }
+
+        fun setIconKey(iconKey: String?) {
+            updateTextFields { it.copy(iconKey = iconKey) }
         }
 
         fun toggleLight(value: LightRequirement) {
@@ -413,7 +522,18 @@ class PlantEditorViewModel
         }
 
         fun toggleToxicity(value: Toxicity) {
-            updateTextFields { it.copy(toxicity = if (it.toxicity == value) null else value) }
+            updateTextFields { state ->
+                val next = if (state.toxicity == value) null else value
+                state.copy(
+                    toxicity = next,
+                    selectedToxicParts =
+                        if (next == null || next == Toxicity.NON_TOXIC) {
+                            emptySet()
+                        } else {
+                            state.selectedToxicParts
+                        },
+                )
+            }
         }
 
         fun toggleToxicPart(part: ToxicPart) {
@@ -456,6 +576,110 @@ class PlantEditorViewModel
 
         fun toggleRotationGroup(groupId: String) {
             updateTextFields { it.copy(selectedRotationGroupId = if (it.selectedRotationGroupId == groupId) null else groupId) }
+        }
+
+        fun toggleMaturity(value: MaturityClassification) {
+            updateTextFields { it.copy(maturity = if (it.maturity == value) null else value) }
+        }
+
+        fun toggleMaintenanceDemand(value: MaintenanceDemand) {
+            updateTextFields { it.copy(maintenanceDemand = if (it.maintenanceDemand == value) null else value) }
+        }
+
+        fun togglePollination(value: PollinationRequirement) {
+            updateTextFields { it.copy(pollinationRequirement = if (it.pollinationRequirement == value) null else value) }
+        }
+
+        fun toggleFertility(value: FertilityRequirement) {
+            updateTextFields { it.copy(fertilityRequirement = if (it.fertilityRequirement == value) null else value) }
+        }
+
+        fun toggleShadeTolerance(value: ShadeTolerance) {
+            updateTextFields { it.copy(shadeTolerance = if (it.shadeTolerance == value) null else value) }
+        }
+
+        fun toggleHeatTolerance(value: HeatTolerance) {
+            updateTextFields { it.copy(heatTolerance = if (it.heatTolerance == value) null else value) }
+        }
+
+        fun toggleDroughtTolerance(value: DroughtTolerance) {
+            updateTextFields { it.copy(droughtTolerance = if (it.droughtTolerance == value) null else value) }
+        }
+
+        fun toggleSalinityTolerance(value: SalinityTolerance) {
+            updateTextFields { it.copy(salinityTolerance = if (it.salinityTolerance == value) null else value) }
+        }
+
+        fun toggleWaterloggingTolerance(value: WaterloggingTolerance) {
+            updateTextFields { it.copy(waterloggingTolerance = if (it.waterloggingTolerance == value) null else value) }
+        }
+
+        fun toggleRole(role: PlantRole) {
+            updateTextFields { state ->
+                val next = if (role in state.selectedRoles) state.selectedRoles - role else state.selectedRoles + role
+                state.copy(selectedRoles = next)
+            }
+        }
+
+        fun toggleFoodCategory(category: FoodProductionCategory) {
+            updateTextFields { state ->
+                val next =
+                    if (category in state.selectedFoodCategories) {
+                        state.selectedFoodCategories - category
+                    } else {
+                        state.selectedFoodCategories + category
+                    }
+                state.copy(selectedFoodCategories = next)
+            }
+        }
+
+        fun upsertInlineCultivar(
+            localId: String?,
+            draft: CultivarDraft,
+        ) {
+            updateTextFields { state ->
+                if (localId == null) {
+                    val newItem =
+                        EditableCultivarItem(
+                            localId = "cv_draft_${UUID.randomUUID()}",
+                            existingCultivarId = null,
+                            draft = draft.copy(cultivarId = null),
+                            dataOrigin = DataOrigin.USER_CREATED,
+                            isDirty = true,
+                        )
+                    state.copy(cultivars = state.cultivars + newItem)
+                } else {
+                    state.copy(
+                        cultivars =
+                            state.cultivars.map { existing ->
+                                if (existing.localId == localId) {
+                                    existing.copy(
+                                        draft = draft.copy(cultivarId = existing.existingCultivarId),
+                                        isDirty = true,
+                                    )
+                                } else {
+                                    existing
+                                }
+                            },
+                    )
+                }
+            }
+        }
+
+        fun removeInlineCultivar(localId: String) {
+            updateTextFields { state ->
+                val target = state.cultivars.firstOrNull { it.localId == localId } ?: return@updateTextFields state
+                val nextRemoved =
+                    if (target.existingCultivarId != null) {
+                        state.removedCultivarIds + target.existingCultivarId
+                    } else {
+                        state.removedCultivarIds
+                    }
+                state.copy(
+                    cultivars = state.cultivars.filterNot { it.localId == localId },
+                    removedCultivarIds = nextRemoved,
+                )
+            }
         }
 
         fun addRelationship(
@@ -504,9 +728,7 @@ class PlantEditorViewModel
             updateTextFields { state ->
                 val resolvedTitle =
                     sourceId?.let { id ->
-                        state.availableSources.firstOrNull { it.id == id }?.let { src ->
-                            src.title?.takeIf { it.isNotBlank() } ?: src.authorOrOrganisation?.takeIf { it.isNotBlank() } ?: src.id
-                        }
+                        state.availableSources.firstOrNull { it.id == id }?.displayTitle()
                     }
                 val item =
                     EditableProblemItem(
@@ -596,13 +818,30 @@ class PlantEditorViewModel
                     onCreated(created)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to create source", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to create source.") }
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageLocalized = if (safe == null) PlantEditorErrorSpec(R.string.error_default_message) else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to create source", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to create source.") }
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageLocalized = if (safe == null) PlantEditorErrorSpec(R.string.error_default_message) else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to create source", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to create source.") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = null,
+                            errorMessageLocalized = PlantEditorErrorSpec(R.string.error_default_message),
+                        )
+                    }
                 }
             }
         }
@@ -638,21 +877,7 @@ class PlantEditorViewModel
                     },
                     onFailure = { error ->
                         Log.w(TAG, "Failed to save custom plant", error)
-                        val safeMessage =
-                            if (error is DomainError || error is IllegalArgumentException) {
-                                error.message ?: "Failed to save plant."
-                            } else {
-                                "Failed to save plant."
-                            }
-                        val localized =
-                            if (error is DomainError || error is IllegalArgumentException) {
-                                null
-                            } else {
-                                PlantEditorErrorSpec(R.string.plant_editor_error_save_failed)
-                            }
-                        _uiState.update {
-                            it.copy(isSaving = false, errorMessage = safeMessage, errorMessageLocalized = localized)
-                        }
+                        updateActionError(error, R.string.plant_editor_error_save_failed, saving = false)
                     },
                 )
             }
@@ -671,22 +896,31 @@ class PlantEditorViewModel
                     },
                     onFailure = { error ->
                         Log.w(TAG, "Failed to delete plant $targetId", error)
-                        val safeMessage =
-                            if (error is DomainError || error is IllegalArgumentException) {
-                                error.message ?: "Failed to delete plant."
-                            } else {
-                                "Failed to delete plant."
-                            }
-                        val localized =
-                            if (error is DomainError || error is IllegalArgumentException) {
-                                null
-                            } else {
-                                PlantEditorErrorSpec(R.string.plant_editor_error_delete_failed)
-                            }
-                        _uiState.update {
-                            it.copy(isDeleting = false, errorMessage = safeMessage, errorMessageLocalized = localized)
-                        }
+                        updateActionError(error, R.string.plant_editor_error_delete_failed, deleting = false)
                     },
+                )
+            }
+        }
+
+        private fun updateActionError(
+            error: Throwable,
+            fallbackResId: Int,
+            saving: Boolean? = null,
+            deleting: Boolean? = null,
+        ) {
+            val safeMessage =
+                if (error is DomainError || error is IllegalArgumentException) {
+                    error.message?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            val localized = if (safeMessage == null) PlantEditorErrorSpec(fallbackResId) else null
+            _uiState.update {
+                it.copy(
+                    isSaving = saving ?: it.isSaving,
+                    isDeleting = deleting ?: it.isDeleting,
+                    errorMessage = safeMessage,
+                    errorMessageLocalized = localized,
                 )
             }
         }

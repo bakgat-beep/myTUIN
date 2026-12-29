@@ -1,6 +1,9 @@
 package com.mytuin.gardenplanner.data.repositories
 
+import android.database.sqlite.SQLiteConstraintException
+import com.mytuin.gardenplanner.data.dao.GardenDao
 import com.mytuin.gardenplanner.data.dao.RotationGroupDao
+import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.repository.RotationGroupRepository
 import javax.inject.Inject
@@ -11,6 +14,7 @@ class RotationGroupRepositoryImpl
     @Inject
     constructor(
         private val rotationGroupDao: RotationGroupDao,
+        private val gardenDao: GardenDao,
     ) : RotationGroupRepository {
         override fun observeSystemGroups(): Flow<List<RotationGroup>> =
             rotationGroupDao
@@ -34,6 +38,21 @@ class RotationGroupRepositoryImpl
         override suspend fun getAllGroups(): List<RotationGroup> = rotationGroupDao.getAll().map { it.toDomain() }
 
         override suspend fun upsertGroup(group: RotationGroup) {
-            rotationGroupDao.upsert(group.toEntity())
+            group.gardenId?.let { gardenId ->
+                gardenDao.getById(gardenId)
+                    ?: throw ValidationError(
+                        field = "garden_id",
+                        reason = "Garden does not exist: $gardenId",
+                    )
+            }
+            try {
+                rotationGroupDao.upsert(group.toEntity())
+            } catch (e: SQLiteConstraintException) {
+                throw ValidationError(
+                    field = "rotation_group",
+                    reason = e.message ?: "constraint violation",
+                    cause = e,
+                )
+            }
         }
     }

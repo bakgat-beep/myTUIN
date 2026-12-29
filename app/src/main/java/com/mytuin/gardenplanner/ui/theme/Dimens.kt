@@ -17,9 +17,11 @@ object Spacing {
     val screenMargin = 16.dp
 }
 
-/** Corner radii — §17, §62. */
+/** Corner radii — aligned with [MyTuinShapes] pressed-paper tokens. */
 object Radius {
-    val standard = 12.dp
+    val small = 10.dp
+    val standard = 14.dp
+    val large = 18.dp
 }
 
 /** Touch target minimum — §58. */

@@ -39,6 +39,17 @@ interface SoilRecordDao {
 
     @Query(
         """
+    SELECT EXISTS(
+        SELECT 1 FROM soil_record
+        WHERE garden_id = :gardenId
+          AND status != 'archived'
+    )
+    """,
+    )
+    fun observeExistsActiveForGarden(gardenId: String): Flow<Boolean>
+
+    @Query(
+        """
         UPDATE soil_record
         SET status = :status,
             updated_at = :updatedAt
@@ -50,4 +61,14 @@ interface SoilRecordDao {
         status: RecordStatus,
         updatedAt: Long,
     ): Int
+
+    @Query(
+        """
+    SELECT DISTINCT growing_space_id FROM soil_record
+    WHERE garden_id = :gardenId
+      AND growing_space_id IS NOT NULL
+      AND status != 'archived'
+    """,
+    )
+    suspend fun getDistinctActiveGrowingSpaceIds(gardenId: String): List<String>
 }

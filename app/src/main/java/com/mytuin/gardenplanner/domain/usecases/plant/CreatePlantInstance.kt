@@ -48,6 +48,7 @@ class CreatePlantInstance
                     notes = input.notes,
                     createdAt = now,
                     updatedAt = now,
+                    iconKey = input.iconKey,
                 )
             repository.insert(plantInstance)
             return plantInstance.id

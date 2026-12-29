@@ -222,12 +222,13 @@ object MapEditorGeometryOps {
     fun containsPoint(
         geometry: Geometry,
         point: Coordinate,
+        pointToleranceMetres: Double = DEFAULT_POINT_HIT_RADIUS_METRES,
     ): Boolean =
         when (geometry) {
             is Geometry.Point ->
-                hypot(point.x - geometry.at.x, point.y - geometry.at.y) <= DEFAULT_POINT_HIT_RADIUS_METRES
+                hypot(point.x - geometry.at.x, point.y - geometry.at.y) <= pointToleranceMetres
             is Geometry.LineString ->
-                distanceToLineString(geometry.vertices, point) <= DEFAULT_POINT_HIT_RADIUS_METRES
+                distanceToLineString(geometry.vertices, point) <= pointToleranceMetres
             is Geometry.Polygon -> containsPointInPolygon(geometry.ring, point)
         }
 
@@ -266,10 +267,11 @@ object MapEditorGeometryOps {
     fun findExactGrowingSpacesForPoint(
         point: Coordinate,
         spaces: List<GrowingSpace>,
+        pointToleranceMetres: Double = DEFAULT_POINT_HIT_RADIUS_METRES,
     ): List<GrowingSpace> =
         spaces
             .mapNotNull { space -> space.geometry?.let { space to it } }
-            .filter { (_, geometry) -> containsPoint(geometry, point) }
+            .filter { (_, geometry) -> containsPoint(geometry, point, pointToleranceMetres) }
             .sortedBy { (_, geometry) -> geometryAreaOrderKey(geometry) }
             .map { (space, _) -> space }
 

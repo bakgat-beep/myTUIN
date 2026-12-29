@@ -39,10 +39,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,12 +54,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytuin.gardenplanner.R
+import com.mytuin.gardenplanner.domain.vocabulary.MediaEntityType
+import com.mytuin.gardenplanner.ui.components.PhotoAttachmentsSection
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
@@ -76,7 +84,9 @@ import com.mytuin.gardenplanner.ui.activity.QuickLogMode
 import com.mytuin.gardenplanner.ui.activity.QuickLogSavedEvent
 import com.mytuin.gardenplanner.ui.activity.QuickLogSnackbarEffect
 import com.mytuin.gardenplanner.ui.components.BedCapacityDetailCard
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.activityDetailMethodLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.activityTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
@@ -89,6 +99,7 @@ import com.mytuin.gardenplanner.ui.components.labels.preservationMethodLabelRes
 import com.mytuin.gardenplanner.ui.planner.SuitabilityStatusBadge
 import com.mytuin.gardenplanner.ui.problem.ProblemListSection
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,8 +120,16 @@ fun GrowingSpaceDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var activeQuickLogMode by remember { mutableStateOf<QuickLogMode?>(null) }
-    var editingLogRecord by remember { mutableStateOf<EditableLogRecord?>(null) }
+    var activeQuickLogMode by rememberSaveable(stateSaver = QuickLogModeSaver) { mutableStateOf<QuickLogMode?>(null) }
+    var editingLogRecordKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingLogRecord =
+        remember(editingLogRecordKey, uiState.timelineEvents) {
+            val key = editingLogRecordKey ?: return@remember null
+            uiState.timelineEvents
+                .asSequence()
+                .mapNotNull { it.editableRecord }
+                .firstOrNull { it.savedKey == key }
+        }
     val editedFeedback = stringResource(R.string.edit_log_saved_feedback)
 
     GrowingSpaceDetailOverlays(
@@ -122,17 +141,21 @@ fun GrowingSpaceDetailScreen(
         onActionErrorHandled = viewModel::onActionErrorHandled,
         onNavigateBack = onNavigateBack,
         onDismissQuickLog = { activeQuickLogMode = null },
-        onDismissEditLog = { editingLogRecord = null },
+        onDismissEditLog = { editingLogRecordKey = null },
         onLogEdited = { coroutineScope.launch { snackbarHostState.showSnackbar(editedFeedback) } },
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.testTag("growing_space_detail_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("growing_space_detail_screen"),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             GrowingSpaceDetailTopBar(
                 title = uiState.space?.name ?: stringResource(R.string.nav_garden),
                 onNavigateBack = onNavigateBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { innerPadding ->
@@ -148,11 +171,22 @@ fun GrowingSpaceDetailScreen(
             onNavigateToSoilOverview = onNavigateToSoilOverview,
             onNavigateToArea = onNavigateToArea,
             onQuickLog = { activeQuickLogMode = it },
-            onEditLogRecord = { editingLogRecord = it },
+            onEditLogRecord = { editingLogRecordKey = it.savedKey },
             onSelectTimelineFilter = viewModel::selectTimelineFilter,
             onShowMoreTimeline = viewModel::showMoreTimelineEvents,
             onFeedbackMessage = { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } },
             onProblemClick = onProblemClick,
+            photosSection =
+                uiState.space?.let { space ->
+                    {
+                        PhotoAttachmentsSection(
+                            gardenId = space.gardenId,
+                            entityType = MediaEntityType.GROWING_SPACE,
+                            entityId = space.id,
+                        )
+                    }
+                },
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -190,8 +224,11 @@ private fun GrowingSpaceDetailOverlays(
                 GrowingSpaceDetailUiState.ActionError.ARCHIVE_FAILED -> archiveErrorMsg
                 GrowingSpaceDetailUiState.ActionError.RESTORE_FAILED -> restoreErrorMsg
             }
-        snackbarHostState.showSnackbar(message)
-        onActionErrorHandled()
+        try {
+            snackbarHostState.showSnackbar(message)
+        } finally {
+            onActionErrorHandled()
+        }
     }
 
     QuickLogSnackbarEffect(
@@ -223,9 +260,22 @@ private fun GrowingSpaceDetailOverlays(
 private fun GrowingSpaceDetailTopBar(
     title: String,
     onNavigateBack: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
 ) {
     TopAppBar(
-        title = { Text(text = title) },
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = {
+            Text(
+                text = title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(
                 onClick = onNavigateBack,
@@ -260,13 +310,15 @@ fun GrowingSpaceDetailContent(
     onFeedbackMessage: (String) -> Unit = {},
     onProblemClick: (String) -> Unit = {},
     problemsSection: (@Composable () -> Unit)? = null,
+    photosSection: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     when {
         uiState.isLoading ->
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         uiState.loadError || uiState.space == null ->
-            ErrorState(message = stringResource(R.string.growing_space_detail_load_error), modifier = modifier)
+            ErrorState(message = stringResource(R.string.growing_space_detail_load_error), onRetry = onRetry, modifier = modifier)
         else ->
             LoadedGrowingSpaceDetail(
                 uiState = uiState,
@@ -287,6 +339,7 @@ fun GrowingSpaceDetailContent(
                 onFeedbackMessage = onFeedbackMessage,
                 onProblemClick = onProblemClick,
                 problemsSection = problemsSection,
+                photosSection = photosSection,
                 modifier = modifier,
             )
     }
@@ -313,6 +366,7 @@ private fun LoadedGrowingSpaceDetail(
     onFeedbackMessage: (String) -> Unit,
     onProblemClick: (String) -> Unit,
     problemsSection: (@Composable () -> Unit)?,
+    photosSection: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
@@ -343,6 +397,27 @@ private fun LoadedGrowingSpaceDetail(
                 modifier = Modifier.testTag("growing_space_area_chip"),
             )
         }
+        val lastWateredDays =
+            remember(uiState.lastWateredMillis, uiState.zoneId) {
+                uiState.lastWateredMillis?.let {
+                    val lastDate = Instant.ofEpochMilli(it).atZone(uiState.zoneId).toLocalDate()
+                    val today = Instant.now().atZone(uiState.zoneId).toLocalDate()
+                    ChronoUnit.DAYS.between(lastDate, today).coerceAtLeast(0L)
+                }
+            }
+        lastWateredDays?.let { days ->
+            Text(
+                text =
+                    if (days == 0L) {
+                        stringResource(R.string.space_last_watered_today)
+                    } else {
+                        stringResource(R.string.space_last_watered_days_ago, days)
+                    },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("space_last_watered_label"),
+            )
+        }
         SpacePlannerShortcutRow(onWhatToGrowHere = onWhatToGrowHere, onRecordSoil = onRecordSoil, onQuickLog = onQuickLog)
         SpaceSummaryCardsSection(
             uiState = uiState,
@@ -353,6 +428,7 @@ private fun LoadedGrowingSpaceDetail(
             onRecordSoil = onRecordSoil,
             onNavigateToSoilOverview = onNavigateToSoilOverview,
         )
+        photosSection?.invoke()
         PlantsSection(plants = uiState.plants, onAddPlant = onAddPlant, onPlantClick = onPlantClick)
         SpaceSecondaryDetailSections(
             uiState = uiState,
@@ -402,6 +478,7 @@ private fun SpaceSecondaryDetailSections(
     if (uiState.totalTimelineEventsCount > 0 || uiState.timelineEvents.isNotEmpty()) {
         SpaceTimelineSection(
             events = uiState.timelineEvents,
+            zoneId = uiState.zoneId,
             selectedFilter = uiState.selectedTimelineFilter,
             hasMore = uiState.hasMoreTimelineEvents,
             onSelectFilter = onSelectTimelineFilter,
@@ -680,6 +757,7 @@ private fun <T> ConditionLine(
 @Composable
 private fun SpaceTimelineSection(
     events: List<SpaceTimelineEvent>,
+    zoneId: ZoneId,
     selectedFilter: SpaceTimelineFilter,
     hasMore: Boolean,
     onSelectFilter: (SpaceTimelineFilter) -> Unit,
@@ -712,7 +790,7 @@ private fun SpaceTimelineSection(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(spaceTimelineTitle(event), style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            spaceTimelineSubtitle(event),
+                            spaceTimelineSubtitle(event, zoneId),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -771,7 +849,10 @@ private fun spaceTimelineTitle(event: SpaceTimelineEvent): String =
     }
 
 @Composable
-private fun spaceTimelineSubtitle(event: SpaceTimelineEvent): String {
+private fun spaceTimelineSubtitle(
+    event: SpaceTimelineEvent,
+    zoneId: ZoneId,
+): String {
     val kind = event.kind
     val extras =
         if (kind is SpaceTimelineEventKind.HarvestEvent) {
@@ -782,7 +863,8 @@ private fun spaceTimelineSubtitle(event: SpaceTimelineEvent): String {
         } else {
             emptyList()
         }
-    return (extras + event.subtitle).filter { it.isNotBlank() }.joinToString(" · ")
+    val dateText = DateFormatters.rememberMediumDate(event.timestampMillis, zoneId)
+    return (extras + dateText + event.subtitle).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 @StringRes
@@ -841,16 +923,16 @@ private fun GrowingSpacePlantCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text(text = item.plantName, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = item.plantName.ifBlank { stringResource(R.string.map_shape_kind_plant) },
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 if (item.cultivarName != null) {
                     Text(text = item.cultivarName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
             item.instance.quantity?.let { qty ->
-                SuggestionChip(
-                    onClick = {},
-                    label = { Text(stringResource(R.string.plant_instance_quantity_format, qty)) },
-                )
+                StatusPill(text = stringResource(R.string.plant_instance_quantity_format, qty))
             }
         }
     }

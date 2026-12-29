@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -29,9 +30,12 @@ fun GardenScreen(
     onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit = {},
     onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit = {},
     onNavigateToAreaDetail: (areaId: String) -> Unit = {},
+    onNavigateToGardenDetail: (gardenId: String) -> Unit = {},
     onSelectionContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit = { _, _ -> },
     createdSpaceIdToMove: String? = null,
     onCreatedSpaceIdHandled: () -> Unit = {},
+    focusAreaId: String? = null,
+    onFocusAreaIdHandled: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: GardenMapViewModel = hiltViewModel(),
     editViewModel: GardenMapEditViewModel = hiltViewModel(),
@@ -43,26 +47,36 @@ fun GardenScreen(
     val gardens by viewModel.gardens.collectAsStateWithLifecycle()
     val unplacedSpaces by viewModel.unplacedSpaces.collectAsStateWithLifecycle()
     val unplacedAreas by viewModel.unplacedAreas.collectAsStateWithLifecycle()
-    var pendingPlaceSpace by remember { mutableStateOf<GrowingSpace?>(null) }
-    var pendingPlaceArea by remember { mutableStateOf<Area?>(null) }
-
-    LaunchedEffect(createdSpaceIdToMove) {
-        if (createdSpaceIdToMove != null) {
-            editViewModel.focusCreatedSpaceInMoveMode(createdSpaceIdToMove)
-            onCreatedSpaceIdHandled()
+    val mapBasemap by viewModel.mapBasemap.collectAsStateWithLifecycle()
+    val unitSystem by viewModel.unitSystem.collectAsStateWithLifecycle()
+    val transientErrorRes by viewModel.transientErrorRes.collectAsStateWithLifecycle()
+    var pendingPlaceSpaceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPlaceAreaId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingPlaceSpace =
+        remember(pendingPlaceSpaceId, unplacedSpaces) {
+            pendingPlaceSpaceId?.let { id -> unplacedSpaces.firstOrNull { it.id == id } }
         }
-    }
-
-    LaunchedEffect(editState.selectedShapeId, uiState) {
-        val selectedId = editState.selectedShapeId
-        val ready = uiState as? GardenMapUiState.Ready
-        val shape = if (selectedId != null && ready != null) ready.shapes.firstOrNull { it.id == selectedId } else null
-        when (val kind = shape?.kind) {
-            is MapShapeKind.GrowingSpace -> onSelectionContextChanged(shape.id, null)
-            is MapShapeKind.Plant -> onSelectionContextChanged(kind.growingSpaceId, shape.id)
-            else -> onSelectionContextChanged(null, null)
+    val pendingPlaceArea =
+        remember(pendingPlaceAreaId, unplacedAreas) {
+            pendingPlaceAreaId?.let { id -> unplacedAreas.firstOrNull { it.id == id } }
         }
-    }
+
+    GardenScreenEffects(
+        activeGardenId = activeGardenId,
+        focusAreaId = focusAreaId,
+        onFocusAreaIdHandled = onFocusAreaIdHandled,
+        createdSpaceIdToMove = createdSpaceIdToMove,
+        onCreatedSpaceIdHandled = onCreatedSpaceIdHandled,
+        selectedShapeId = editState.selectedShapeId,
+        uiState = uiState,
+        viewModel = viewModel,
+        editViewModel = editViewModel,
+        onClearPendingPlacement = {
+            pendingPlaceSpaceId = null
+            pendingPlaceAreaId = null
+        },
+        onSelectionContextChanged = onSelectionContextChanged,
+    )
 
     val filterCallbacks = rememberFilterCallbacks(viewModel)
     val callbacks =
@@ -71,9 +85,9 @@ fun GardenScreen(
             editViewModel = editViewModel,
             filterCallbacks = filterCallbacks,
             pendingPlaceSpace = pendingPlaceSpace,
-            onRequestPlaceSpace = { space -> pendingPlaceSpace = space },
+            onRequestPlaceSpace = { space -> pendingPlaceSpaceId = space?.id },
             pendingPlaceArea = pendingPlaceArea,
-            onRequestPlaceArea = { area -> pendingPlaceArea = area },
+            onRequestPlaceArea = { area -> pendingPlaceAreaId = area?.id },
             onNavigateToHistory = onNavigateToHistory,
             onNavigateToCreateGarden = onNavigateToCreateGarden,
             onNavigateToGrowingSpaces = onNavigateToGrowingSpaces,
@@ -83,6 +97,7 @@ fun GardenScreen(
             onNavigateToPlantInstanceDetail = onNavigateToPlantInstanceDetail,
             onNavigateToSpatialObjectDetail = onNavigateToSpatialObjectDetail,
             onNavigateToAreaDetail = onNavigateToAreaDetail,
+            onNavigateToGardenDetail = onNavigateToGardenDetail,
         )
 
     GardenMapScreen(
@@ -94,6 +109,9 @@ fun GardenScreen(
         gardens = gardens,
         unplacedSpaces = unplacedSpaces,
         unplacedAreas = unplacedAreas,
+        mapBasemap = mapBasemap,
+        unitSystem = unitSystem,
+        transientErrorRes = transientErrorRes,
         modifier = modifier,
     )
 }
@@ -141,6 +159,7 @@ private fun rememberScreenCallbacks(
     onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit,
     onNavigateToAreaDetail: (areaId: String) -> Unit,
+    onNavigateToGardenDetail: (gardenId: String) -> Unit,
 ): GardenMapScreenCallbacks {
     val defaultGardenName = stringResource(R.string.garden_default_name)
     return remember(
@@ -156,6 +175,7 @@ private fun rememberScreenCallbacks(
         onNavigateToPlantInstanceDetail,
         onNavigateToSpatialObjectDetail,
         onNavigateToAreaDetail,
+        onNavigateToGardenDetail,
         pendingPlaceSpace,
         pendingPlaceArea,
         defaultGardenName,
@@ -177,6 +197,7 @@ private fun rememberScreenCallbacks(
             onNavigateToPlantInstanceDetail = onNavigateToPlantInstanceDetail,
             onNavigateToSpatialObjectDetail = onNavigateToSpatialObjectDetail,
             onNavigateToAreaDetail = onNavigateToAreaDetail,
+            onNavigateToGardenDetail = onNavigateToGardenDetail,
             defaultGardenName = defaultGardenName,
         )
     }
@@ -200,13 +221,14 @@ private fun createGardenMapScreenCallbacks(
     onNavigateToPlantInstanceDetail: (plantInstanceId: String) -> Unit,
     onNavigateToSpatialObjectDetail: (spatialObjectId: String) -> Unit,
     onNavigateToAreaDetail: (areaId: String) -> Unit,
+    onNavigateToGardenDetail: (gardenId: String) -> Unit,
     defaultGardenName: String,
 ): GardenMapScreenCallbacks =
     GardenMapScreenCallbacks(
         onSelectShape = editViewModel::selectShape,
         onClearSelection = editViewModel::clearSelection,
-        onSaveGeometry = { shape, geometry, spaces ->
-            editViewModel.saveGeometry(shape, geometry, spaces)
+        onSaveGeometry = { shape, geometry, spaces, objects ->
+            editViewModel.saveGeometry(shape, geometry, spaces, spatialObjects = objects)
         },
         onArchiveSelected = editViewModel::archiveSelected,
         onUndoSelected = editViewModel::undoLastEdit,
@@ -236,13 +258,18 @@ private fun createGardenMapScreenCallbacks(
         onDismissArchiveUndo = editViewModel::dismissArchiveUndo,
         onUndoDetachedPlant = editViewModel::undoDetachedPlant,
         onDismissDetachedPlant = editViewModel::dismissDetachedPlantNotice,
+        onDismissPlantsOutsideSpaceNotice = editViewModel::dismissPlantsOutsideSpaceNotice,
         onConfirmPlantMoveSpace = editViewModel::confirmPlantMoveSpace,
         onDismissPlantMoveSpaceChoice = editViewModel::dismissPlantMoveSpaceChoice,
         onSelectGarden = viewModel::switchGarden,
-        onSaveTransform = { shape, geometry, spaces ->
-            editViewModel.saveGeometry(shape, geometry, spaces, preserveDimensions = true)
+        onSaveTransform = { shape, geometry, spaces, objects ->
+            editViewModel.saveGeometry(shape, geometry, spaces, preserveDimensions = true, spatialObjects = objects)
         },
         onConsumePendingMoveMode = editViewModel::consumePendingMoveMode,
+        onSelectBasemap = viewModel::setMapBasemap,
+        onNavigateToGardenDetail = onNavigateToGardenDetail,
+        onRetry = viewModel::retry,
+        onTransientErrorHandled = viewModel::clearTransientError,
         filterCallbacks = filterCallbacks,
     )
 
@@ -291,3 +318,54 @@ private fun createAreaOnMapHandler(
             defaultGardenName = defaultGardenName,
         )
     }
+
+@Suppress("LongParameterList")
+@Composable
+private fun GardenScreenEffects(
+    activeGardenId: String?,
+    focusAreaId: String?,
+    onFocusAreaIdHandled: () -> Unit,
+    createdSpaceIdToMove: String?,
+    onCreatedSpaceIdHandled: () -> Unit,
+    selectedShapeId: String?,
+    uiState: GardenMapUiState,
+    viewModel: GardenMapViewModel,
+    editViewModel: GardenMapEditViewModel,
+    onClearPendingPlacement: () -> Unit,
+    onSelectionContextChanged: (spaceId: String?, plantInstanceId: String?) -> Unit,
+) {
+    LaunchedEffect(activeGardenId) {
+        onClearPendingPlacement()
+        editViewModel.onGardenChanged(activeGardenId)
+    }
+    LaunchedEffect(focusAreaId) {
+        if (focusAreaId != null) {
+            editViewModel.clearSelection()
+            viewModel.selectAreaFilter(focusAreaId)
+            onFocusAreaIdHandled()
+        }
+    }
+    LaunchedEffect(createdSpaceIdToMove) {
+        if (createdSpaceIdToMove != null) {
+            editViewModel.focusCreatedSpaceInMoveMode(createdSpaceIdToMove)
+            onCreatedSpaceIdHandled()
+        }
+    }
+    val selectedShape =
+        remember(selectedShapeId, uiState) {
+            val ready = uiState as? GardenMapUiState.Ready
+            if (selectedShapeId != null && ready != null) ready.shapes.firstOrNull { it.id == selectedShapeId } else null
+        }
+    val selectedKind = selectedShape?.kind
+    val selectedContextPlantSpaceId = (selectedKind as? MapShapeKind.Plant)?.growingSpaceId
+    LaunchedEffect(selectedShapeId, selectedKind?.javaClass) {
+        editViewModel.refreshUndoAvailability(selectedShapeId, selectedKind)
+    }
+    LaunchedEffect(selectedShapeId, selectedKind?.javaClass, selectedContextPlantSpaceId) {
+        when (selectedKind) {
+            is MapShapeKind.GrowingSpace -> onSelectionContextChanged(selectedShapeId, null)
+            is MapShapeKind.Plant -> onSelectionContextChanged(selectedContextPlantSpaceId, selectedShapeId)
+            else -> onSelectionContextChanged(null, null)
+        }
+    }
+}

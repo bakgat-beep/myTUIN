@@ -24,6 +24,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +87,7 @@ fun ProblemListSection(
     plantInstanceId: String?,
     emptyText: String,
     onFeedbackMessage: (String) -> Unit = {},
+    onFeedbackWithUndo: ((message: String, undoLabel: String, onUndo: () -> Unit) -> Unit)? = null,
     onProblemClick: (problemId: String) -> Unit = {},
     areaId: String? = null,
     viewModel: GardenProblemsViewModel = hiltViewModel(),
@@ -98,12 +101,19 @@ fun ProblemListSection(
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showReportDialog by remember { mutableStateOf(false) }
+    var showReportDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingArchiveId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingArchiveName by rememberSaveable { mutableStateOf<String?>(null) }
+    var undoArchiveId by rememberSaveable { mutableStateOf<String?>(null) }
     val resolvedMsg = stringResource(R.string.problems_resolved_message)
     val archivedMsg = stringResource(R.string.problems_archived_message)
+    val restoredMsg = stringResource(R.string.problem_detail_restored_feedback)
+    val undoLabel = stringResource(R.string.action_undo)
 
-    LaunchedEffect(uiState.errorMessage, showReportDialog) {
-        val message = uiState.errorMessage
+    val resolvedError = uiState.errorMessageRes?.let { stringResource(it) } ?: uiState.errorMessage
+
+    LaunchedEffect(resolvedError, showReportDialog) {
+        val message = resolvedError
         if (!showReportDialog && message != null) {
             onFeedbackMessage(message)
             viewModel.clearError()
@@ -114,6 +124,39 @@ fun ProblemListSection(
         viewModel.clearError()
         showReportDialog = true
     })
+    undoArchiveId?.let { archivedId ->
+        if (onFeedbackWithUndo == null) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.xs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = archivedMsg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            undoArchiveId = null
+                            viewModel.restore(archivedId) { onFeedbackMessage(restoredMsg) }
+                        },
+                    ) {
+                        Text(undoLabel)
+                    }
+                    TextButton(onClick = { undoArchiveId = null }) {
+                        Text(stringResource(R.string.action_dismiss))
+                    }
+                }
+            }
+        }
+    }
     ProblemListBody(
         problems = uiState.problems,
         emptyText = emptyText,
@@ -123,12 +166,52 @@ fun ProblemListSection(
                 if (nextStatus == ProblemStatus.RESOLVED) onFeedbackMessage(resolvedMsg)
             }
         },
-        onArchive = { id ->
-            viewModel.archive(id) {
-                onFeedbackMessage(archivedMsg)
-            }
+        onArchive = { problem ->
+            pendingArchiveId = problem.id
+            pendingArchiveName = problem.name
         },
     )
+
+    pendingArchiveId?.let { archiveId ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingArchiveId = null
+                pendingArchiveName = null
+            },
+            title = { Text(stringResource(R.string.problem_archive_confirm_title)) },
+            text = { Text(stringResource(R.string.problem_archive_confirm_body, pendingArchiveName.orEmpty())) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingArchiveId = null
+                        pendingArchiveName = null
+                        viewModel.archive(archiveId) {
+                            if (onFeedbackWithUndo != null) {
+                                onFeedbackWithUndo(archivedMsg, undoLabel) {
+                                    viewModel.restore(archiveId) { onFeedbackMessage(restoredMsg) }
+                                }
+                            } else {
+                                undoArchiveId = archiveId
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("problem_list_archive_confirm_button"),
+                ) {
+                    Text(stringResource(R.string.problems_archive_action))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingArchiveId = null
+                        pendingArchiveName = null
+                    },
+                ) {
+                    Text(stringResource(R.string.form_action_cancel))
+                }
+            },
+        )
+    }
 
     if (showReportDialog) {
         ProblemReportDialogHost(
@@ -137,7 +220,7 @@ fun ProblemListSection(
             plantInstanceId = plantInstanceId,
             areaId = areaId,
             isSaving = uiState.isSaving,
-            errorMessage = uiState.errorMessage,
+            errorMessage = resolvedError,
             viewModel = viewModel,
             onDismiss = {
                 viewModel.clearError()
@@ -212,7 +295,7 @@ private fun ProblemListBody(
     emptyText: String,
     onProblemClick: (String) -> Unit,
     onUpdateStatus: (String, ProblemStatus) -> Unit,
-    onArchive: (String) -> Unit,
+    onArchive: (Problem) -> Unit,
 ) {
     if (problems.isEmpty()) {
         Text(
@@ -227,7 +310,7 @@ private fun ProblemListBody(
                     problem = problem,
                     onClick = { onProblemClick(problem.id) },
                     onUpdateStatus = { nextStatus -> onUpdateStatus(problem.id, nextStatus) },
-                    onArchive = { onArchive(problem.id) },
+                    onArchive = { onArchive(problem) },
                 )
             }
         }
@@ -290,11 +373,14 @@ private fun ProblemItemCard(
                     text = stringResource(problemStatusLabelRes(problem.status)),
                 )
             }
+            val catLabel = stringResource(problemCategoryLabelRes(problem.problemType))
+            val sevLabel = problem.severity?.let { stringResource(problemSeverityLabelRes(it)) }
             val meta =
-                listOfNotNull(
-                    stringResource(problemCategoryLabelRes(problem.problemType)),
-                    problem.severity?.let { stringResource(problemSeverityLabelRes(it)) },
-                ).joinToString(" · ")
+                if (sevLabel != null) {
+                    stringResource(R.string.common_dot_pair_format, catLabel, sevLabel)
+                } else {
+                    catLabel
+                }
             Text(text = meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             problem.notes?.let { notes ->
                 Text(text = notes, style = MaterialTheme.typography.bodySmall)
@@ -343,7 +429,21 @@ private fun ReportProblemDialog(
     onDismiss: () -> Unit,
     onSave: (ReportProblemDraft) -> Unit,
 ) {
-    var draft by remember { mutableStateOf(ReportProblemDraft()) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var categoryName by rememberSaveable { mutableStateOf(ProblemCategory.PEST.name) }
+    var severityName by rememberSaveable { mutableStateOf(ProblemSeverity.MODERATE.name) }
+    var statusName by rememberSaveable { mutableStateOf(ProblemStatus.SUSPECTED.name) }
+    var notes by rememberSaveable { mutableStateOf("") }
+    val draft =
+        remember(name, categoryName, severityName, statusName, notes) {
+            ReportProblemDraft(
+                name = name,
+                category = runCatching { ProblemCategory.valueOf(categoryName) }.getOrDefault(ProblemCategory.PEST),
+                severity = runCatching { ProblemSeverity.valueOf(severityName) }.getOrDefault(ProblemSeverity.MODERATE),
+                status = runCatching { ProblemStatus.valueOf(statusName) }.getOrDefault(ProblemStatus.SUSPECTED),
+                notes = notes,
+            )
+        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -351,7 +451,13 @@ private fun ReportProblemDialog(
         text = {
             ReportProblemBody(
                 draft = draft,
-                onDraftChange = { draft = it },
+                onDraftChange = { updated ->
+                    name = updated.name
+                    categoryName = updated.category.name
+                    severityName = updated.severity.name
+                    statusName = updated.status.name
+                    notes = updated.notes
+                },
                 errorMessage = errorMessage,
             )
         },

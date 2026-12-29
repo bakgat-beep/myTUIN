@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +53,7 @@ fun SourceCitationPickerRow(
     testTagPrefix: String = "citation_source",
     modifier: Modifier = Modifier,
 ) {
-    var showPicker by remember { mutableStateOf(false) }
+    var showPicker by rememberSaveable(testTagPrefix) { mutableStateOf(false) }
     val selectedSource =
         remember(availableSources, selectedSourceId) {
             selectedSourceId?.let { id -> availableSources.firstOrNull { it.id == id } }
@@ -159,6 +160,7 @@ fun SourceCitationBadge(
     Surface(
         modifier =
             modifier
+                .defaultMinSize(minHeight = 48.dp)
                 .clickable(onClick = onClick)
                 .testTag(testTag),
         shape = MaterialTheme.shapes.small,

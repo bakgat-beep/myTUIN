@@ -125,9 +125,12 @@ class CreatePlantInstanceViewModel
 
         private fun observeUnitPreferences() {
             viewModelScope.launch {
-                displayPreferencesRepository.preferences.collect { prefs ->
-                    _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
-                }
+                displayPreferencesRepository.preferences
+                    .catch { e ->
+                        Log.w(TAG, "Failed to observe display preferences", e)
+                    }.collect { prefs ->
+                        _uiState.update { it.copy(unitSystem = prefs.unitSystem) }
+                    }
             }
         }
 
@@ -158,25 +161,34 @@ class CreatePlantInstanceViewModel
             }
         }
 
-        @Suppress("UNCHECKED_CAST")
-        private fun buildBaseContextFlow() =
-            combine(
-                observeGardens().map { list -> list.filter { it.status == RecordStatus.ACTIVE } },
-                observeActiveGarden(),
-                observePlants().map { list -> list.filter { it.isCatalogVisible() } },
-                plantRepository.observeAllNumericFacts(),
-                plantRepository.observeAllCultivars(),
-                plantKnowledgeWriteRepository.observeAllCultivarOverrides(),
-            ) { array ->
+        private fun buildBaseContextFlow(): kotlinx.coroutines.flow.Flow<BaseContextBundle> {
+            val gardensAndPlantsFlow =
+                combine(
+                    observeGardens().map { list -> list.filter { it.status == RecordStatus.ACTIVE } },
+                    observeActiveGarden(),
+                    observePlants().map { list -> list.filter { it.isCatalogVisible() } },
+                ) { gardens, activeGarden, plants ->
+                    Triple(gardens, activeGarden, plants)
+                }
+            val knowledgeFlow =
+                combine(
+                    plantRepository.observeAllNumericFacts(),
+                    plantRepository.observeAllCultivars(),
+                    plantKnowledgeWriteRepository.observeAllCultivarOverrides(),
+                ) { numericFacts, allCultivars, overrides ->
+                    Triple(numericFacts, allCultivars, overrides)
+                }
+            return combine(gardensAndPlantsFlow, knowledgeFlow) { (gardens, activeGarden, plants), (facts, cultivars, overrides) ->
                 BaseContextBundle(
-                    gardens = array[IDX_GARDENS] as List<Garden>,
-                    activeGarden = array[IDX_ACTIVE_GARDEN] as Garden?,
-                    plants = array[IDX_PLANTS] as List<Plant>,
-                    numericFacts = array[IDX_NUMERIC_FACTS] as List<PlantNumericFact>,
-                    allCultivars = array[IDX_CULTIVARS] as List<Cultivar>,
-                    overrides = array[IDX_OVERRIDES] as List<CultivarTraitOverride>,
+                    gardens = gardens,
+                    activeGarden = activeGarden,
+                    plants = plants,
+                    numericFacts = facts,
+                    allCultivars = cultivars,
+                    overrides = overrides,
                 )
             }
+        }
 
         private fun buildTargetGardenFlow(baseFlow: kotlinx.coroutines.flow.Flow<BaseContextBundle>) =
             combine(baseFlow, userSelectedGardenId) { base, chosenGardenId ->
@@ -229,16 +241,33 @@ class CreatePlantInstanceViewModel
             activeGardenZoneId = resolvedZone
             val gardenToday = Instant.ofEpochMilli(clock.nowMillis()).atZone(resolvedZone).toLocalDate()
 
+            val currentSnapshot = _uiState.value
+            val wasInitialApplied = initialSelectionApplied
+            var nextErrorRes = currentSnapshot.errorRes
+            val resolvedPlantId =
+                resolvePlantForSnapshot(
+                    current = currentSnapshot,
+                    plants = snapshot.base.plants,
+                    initialApplied = wasInitialApplied,
+                ) { err -> nextErrorRes = err }
+            val (resolvedSpaceId, resolvedCoordX, resolvedCoordY) =
+                resolveSpaceForSnapshot(
+                    current = currentSnapshot,
+                    spaces = snapshot.growingSpaces,
+                    hasResolvedGarden = snapshot.resolvedGarden != null,
+                    initialApplied = wasInitialApplied,
+                ) { err -> if (nextErrorRes == null) nextErrorRes = err }
+            val shouldFinalizeInitial =
+                !wasInitialApplied &&
+                    (initialGrowingSpaceId == null || snapshot.resolvedGarden != null)
+            if (shouldFinalizeInitial) {
+                initialSelectionApplied = true
+            }
+            if (!wasInitialApplied && resolvedPlantId != null && userSelectedPlantId.value == null) {
+                userSelectedPlantId.value = resolvedPlantId
+            }
+
             _uiState.update { current ->
-                var nextErrorRes = current.errorRes
-                val resolvedPlantId =
-                    resolvePlantForSnapshot(current, snapshot.base.plants) { err ->
-                        nextErrorRes = err
-                    }
-                val (resolvedSpaceId, resolvedCoordX, resolvedCoordY) =
-                    resolveSpaceForSnapshot(current, snapshot.growingSpaces) { err ->
-                        if (nextErrorRes == null) nextErrorRes = err
-                    }
                 val resolvedCultivarId =
                     resolveCultivarForSnapshot(
                         current = current,
@@ -246,8 +275,6 @@ class CreatePlantInstanceViewModel
                         loadedCultivarsPlantId = snapshot.loadedCultivarsPlantId,
                         cultivars = snapshot.selectedPlantCultivars,
                     )
-                initialSelectionApplied = true
-
                 withComputedCapacity(
                     current.copy(
                         isLoading = false,
@@ -272,17 +299,15 @@ class CreatePlantInstanceViewModel
         private fun resolvePlantForSnapshot(
             current: CreatePlantInstanceUiState,
             plants: List<Plant>,
+            initialApplied: Boolean,
             onError: (Int) -> Unit,
         ): String? {
-            if (initialSelectionApplied) {
+            if (initialApplied) {
                 return current.selectedPlantId?.takeIf { id -> plants.any { it.id == id } }
             }
             val matched = resolveEffectiveInitialPlantId(plants)
             if (initialPlantId != null && matched == null) {
                 onError(R.string.create_plant_error_invalid_plant)
-            }
-            if (matched != null && userSelectedPlantId.value == null) {
-                userSelectedPlantId.value = matched
             }
             return matched
         }
@@ -290,23 +315,27 @@ class CreatePlantInstanceViewModel
         private fun resolveSpaceForSnapshot(
             current: CreatePlantInstanceUiState,
             spaces: List<GrowingSpace>,
+            hasResolvedGarden: Boolean,
+            initialApplied: Boolean,
             onError: (Int) -> Unit,
         ): Triple<String?, Double?, Double?> {
-            if (!initialSelectionApplied) {
+            if (!initialApplied) {
                 val requestedSpace = initialGrowingSpaceId
+                if (requestedSpace != null && !hasResolvedGarden) {
+                    return Triple(null, initialCoordX, initialCoordY)
+                }
                 val matchedSpace = requestedSpace?.let { id -> spaces.firstOrNull { it.id == id } }
                 return if (requestedSpace != null && matchedSpace == null) {
                     onError(R.string.create_plant_error_invalid_space)
                     Triple(null, null, null)
                 } else {
-                    val x = if (matchedSpace != null) initialCoordX else null
-                    val y = if (matchedSpace != null) initialCoordY else null
-                    Triple(matchedSpace?.id, x, y)
+                    Triple(matchedSpace?.id, initialCoordX, initialCoordY)
                 }
             }
-            val stillValid = current.selectedGrowingSpaceId?.let { id -> spaces.any { it.id == id } } == true
+            val selectedId = current.selectedGrowingSpaceId
+            val stillValid = selectedId == null || spaces.any { it.id == selectedId }
             return Triple(
-                current.selectedGrowingSpaceId.takeIf { stillValid },
+                selectedId.takeIf { stillValid },
                 current.coordX.takeIf { stillValid },
                 current.coordY.takeIf { stillValid },
             )
@@ -488,6 +517,10 @@ class CreatePlantInstanceViewModel
             _uiState.update { it.copy(notes = notes) }
         }
 
+        fun onIconKeyChanged(iconKey: String?) {
+            _uiState.update { it.copy(iconKey = iconKey) }
+        }
+
         fun savePlantInstance() {
             val state = _uiState.value
             if (state.isSaving) return
@@ -508,25 +541,29 @@ class CreatePlantInstanceViewModel
                 try {
                     transactionRunner.runInTransaction {
                         createPlantInstance(buildNewPlantInstance(gardenId, plantId, parsedQty.value, state))
-                        markLinkedPlanProgress(plantId, state)
+                        if (state.isPlanted) {
+                            markLinkedPlanProgress(plantId, state)
+                        }
                     }
                     _uiState.update { it.copy(isSaving = false, saveSuccess = true) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to save plant instance", e)
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            errorRes = if (e.message.isNullOrBlank()) R.string.create_plant_error_save_failed else null,
+                            errorMessage = safe,
+                            errorRes = if (safe == null) R.string.create_plant_error_save_failed else null,
                         )
                     }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to save plant instance", e)
+                    val safe = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            errorMessage = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            errorRes = if (e.message.isNullOrBlank()) R.string.create_plant_error_save_failed else null,
+                            errorMessage = safe,
+                            errorRes = if (safe == null) R.string.create_plant_error_save_failed else null,
                         )
                     }
                 } catch (e: IllegalStateException) {
@@ -546,13 +583,21 @@ class CreatePlantInstanceViewModel
                 completePlanOccurrence(planId, emptyList(), zoneId = activeGardenZoneId)
                 return
             }
+            val plantTargets = targets.filter { it.targetType == PlanTargetType.PLANT }
+            val cultivarTargets = targets.filter { it.targetType == PlanTargetType.CULTIVAR }
+            val hasCropTargets = plantTargets.isNotEmpty() || cultivarTargets.isNotEmpty()
+            val matchesPlanCrop =
+                !hasCropTargets ||
+                    plantTargets.any { it.targetId == plantId } ||
+                    cultivarTargets.any { it.targetId == state.selectedCultivarId }
             val matched =
                 targets.filter { target ->
                     target.completedAt == null &&
                         when (target.targetType) {
                             PlanTargetType.PLANT -> target.targetId == plantId
                             PlanTargetType.CULTIVAR -> target.targetId == state.selectedCultivarId
-                            PlanTargetType.GROWING_SPACE -> target.targetId == state.selectedGrowingSpaceId
+                            PlanTargetType.GROWING_SPACE ->
+                                matchesPlanCrop && target.targetId == state.selectedGrowingSpaceId
                             else -> false
                         }
                 }
@@ -610,16 +655,11 @@ class CreatePlantInstanceViewModel
                     },
                 geometry = pointGeometry,
                 notes = state.notes.trim().takeIf { it.isNotBlank() },
+                iconKey = state.iconKey,
             )
         }
 
         private companion object {
             const val TAG = "CreatePlantInstanceVM"
-            const val IDX_GARDENS = 0
-            const val IDX_ACTIVE_GARDEN = 1
-            const val IDX_PLANTS = 2
-            const val IDX_NUMERIC_FACTS = 3
-            const val IDX_CULTIVARS = 4
-            const val IDX_OVERRIDES = 5
         }
     }

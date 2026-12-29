@@ -4,14 +4,18 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
+import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.ui.theme.MyTuinTheme
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -184,5 +189,101 @@ class SettingsScreenTest {
             assertEquals(AppLanguage.ENGLISH.code, state.languageCode)
             assertEquals(UnitSystem.IMPERIAL, state.unitSystem)
             assertEquals(ThemeMode.DARK, state.themeMode)
+        }
+
+    @Test
+    fun settingsContent_routesRemindersRowSeparatelyAndShowsStatusBadge() {
+        var remindersClicked = false
+        var gardenPrefsClicked = false
+
+        composeTestRule.setContent {
+            MyTuinTheme {
+                SettingsContent(
+                    uiState =
+                        SettingsUiState(
+                            isLoading = false,
+                            remindersEnabled = true,
+                            reminderFrequency = ReminderFrequency.DAILY,
+                        ),
+                    onSelectLanguage = {},
+                    onSelectUnitSystem = {},
+                    onSelectThemeMode = {},
+                    onNavigateToBackup = {},
+                    onNavigateToPlantImportExport = {},
+                    onNavigateToReminders = { remindersClicked = true },
+                    onNavigateToGardenPreferences = { gardenPrefsClicked = true },
+                    onNavigateToHelp = {},
+                    onNavigateToSources = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_reminders_row"))
+        composeTestRule.onNodeWithText("On · Daily").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_reminders_row").performClick()
+
+        assertTrue(remindersClicked)
+        assertEquals(false, gardenPrefsClicked)
+    }
+
+    @Test
+    fun settingsContent_showsLoadingAndOffBadgeStates() {
+        composeTestRule.setContent {
+            MyTuinTheme {
+                SettingsContent(
+                    uiState = SettingsUiState(isLoading = true),
+                    onSelectLanguage = {},
+                    onSelectUnitSystem = {},
+                    onSelectThemeMode = {},
+                    onNavigateToBackup = {},
+                    onNavigateToPlantImportExport = {},
+                    onNavigateToGardenPreferences = {},
+                    onNavigateToHelp = {},
+                    onNavigateToSources = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsContent_showsOffBadgeWhenRemindersDisabled() {
+        composeTestRule.setContent {
+            MyTuinTheme {
+                SettingsContent(
+                    uiState = SettingsUiState(isLoading = false, remindersEnabled = false),
+                    onSelectLanguage = {},
+                    onSelectUnitSystem = {},
+                    onSelectThemeMode = {},
+                    onNavigateToBackup = {},
+                    onNavigateToPlantImportExport = {},
+                    onNavigateToGardenPreferences = {},
+                    onNavigateToHelp = {},
+                    onNavigateToSources = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").performScrollToNode(hasTestTag("settings_reminders_row"))
+        composeTestRule.onNodeWithText("Off").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsViewModel_writeFailureSetsErrorResAndClearErrorResets() =
+        runTest {
+            val baseRepo = FakeDisplayPreferencesRepository()
+            val failingRepo =
+                object : DisplayPreferencesRepository by baseRepo {
+                    override suspend fun setLanguageCode(code: String): Unit = throw IOException("disk full")
+                }
+            val viewModel = SettingsViewModel(failingRepo)
+
+            viewModel.setLanguage(AppLanguage.ENGLISH)
+            assertEquals(R.string.preferences_error_update, viewModel.uiState.value.errorMessageRes)
+
+            viewModel.clearError()
+            assertNull(viewModel.uiState.value.errorMessageRes)
         }
 }

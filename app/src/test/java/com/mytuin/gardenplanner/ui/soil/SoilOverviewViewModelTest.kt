@@ -87,7 +87,7 @@ class SoilOverviewViewModelTest {
             soilProfileEstimator = SoilProfileEstimator(),
             clock = clock,
             sourceRepository = sourceRepo,
-        )
+        ).also { it.computeDispatcher = dispatcher }
 
     private fun garden() =
         Garden(

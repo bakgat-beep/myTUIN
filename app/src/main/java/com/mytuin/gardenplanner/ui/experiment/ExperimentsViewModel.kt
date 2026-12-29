@@ -1,11 +1,15 @@
 package com.mytuin.gardenplanner.ui.experiment
 
 import android.util.Log
+import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import com.mytuin.gardenplanner.domain.model.garden.Experiment
 import com.mytuin.gardenplanner.domain.model.garden.ExperimentLink
 import com.mytuin.gardenplanner.domain.model.garden.Garden
@@ -79,6 +83,7 @@ data class ExperimentsUiState(
     val linkCandidates: List<ExperimentLinkCandidate> = emptyList(),
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
 )
 
 @Suppress("LongParameterList")
@@ -97,11 +102,42 @@ class ExperimentsViewModel
         private val createExperiment: CreateExperiment,
         private val updateExperimentStatus: UpdateExperimentStatus,
         private val clock: Clock,
+        private val savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
-        private val _uiState = MutableStateFlow(ExperimentsUiState())
+        constructor(
+            observeActiveGarden: ObserveActiveGarden,
+            displayPreferencesRepository: DisplayPreferencesRepository,
+            experimentRepository: ExperimentRepository,
+            observationRepository: ObservationRepository,
+            measurementRepository: MeasurementRepository,
+            activityRepository: ActivityRepository,
+            planRepository: PlanRepository,
+            createExperiment: CreateExperiment,
+            updateExperimentStatus: UpdateExperimentStatus,
+            clock: Clock,
+        ) : this(
+            observeActiveGarden = observeActiveGarden,
+            displayPreferencesRepository = displayPreferencesRepository,
+            experimentRepository = experimentRepository,
+            observationRepository = observationRepository,
+            measurementRepository = measurementRepository,
+            activityRepository = activityRepository,
+            planRepository = planRepository,
+            createExperiment = createExperiment,
+            updateExperimentStatus = updateExperimentStatus,
+            clock = clock,
+            savedStateHandle = SavedStateHandle(),
+        )
+
+        private val _uiState =
+            MutableStateFlow(
+                ExperimentsUiState(selectedExperimentId = savedStateHandle.get<String>(KEY_SELECTED_EXPERIMENT_ID)),
+            )
         val uiState: StateFlow<ExperimentsUiState> = _uiState.asStateFlow()
 
-        private val selectedExperimentIdFlow = MutableStateFlow<String?>(null)
+        private val selectedExperimentIdFlow =
+            MutableStateFlow<String?>(savedStateHandle.get<String>(KEY_SELECTED_EXPERIMENT_ID))
+        private val inFlightActionKeys = mutableSetOf<String>()
         private var activeGarden: Garden? = null
 
         init {
@@ -116,44 +152,34 @@ class ExperimentsViewModel
                         if (garden == null) {
                             flowOf(ExperimentsBundle(null, emptyList(), emptyList()))
                         } else {
-                            combine(
-                                experimentRepository.observeExperimentsInGarden(garden.id),
-                                observationRepository.observeObservationsInGarden(garden.id),
-                                measurementRepository.observeMeasurementsInGarden(garden.id),
-                                activityRepository.observeActivitiesInGarden(garden.id),
-                                planRepository.observePlansInGarden(garden.id),
-                                displayPreferencesRepository.preferences,
-                            ) { array ->
-                                @Suppress("UNCHECKED_CAST")
-                                val experiments = array[IDX_EXPERIMENTS] as List<Experiment>
-
-                                @Suppress("UNCHECKED_CAST")
-                                val obs = array[IDX_OBSERVATIONS] as List<com.mytuin.gardenplanner.domain.model.garden.Observation>
-
-                                @Suppress("UNCHECKED_CAST")
-                                val measurements = array[IDX_MEASUREMENTS] as List<com.mytuin.gardenplanner.domain.model.garden.Measurement>
-
-                                @Suppress("UNCHECKED_CAST")
-                                val activities = array[IDX_ACTIVITIES] as List<com.mytuin.gardenplanner.domain.model.garden.Activity>
-
-                                @Suppress("UNCHECKED_CAST")
-                                val plans = array[IDX_PLANS] as List<com.mytuin.gardenplanner.domain.model.garden.Plan>
-                                val unitSystem =
-                                    (array[IDX_DISPLAY_PREFS] as com.mytuin.gardenplanner.domain.display.DisplayPreferences).unitSystem
-                                val candidates =
+                            val linkRecordsFlow =
+                                combine(
+                                    observationRepository.observeObservationsInGarden(garden.id),
+                                    measurementRepository.observeMeasurementsInGarden(garden.id),
+                                    activityRepository.observeActivitiesInGarden(garden.id),
+                                    planRepository.observePlansInGarden(garden.id),
+                                    displayPreferencesRepository.preferences,
+                                ) { obs, measurements, activities, plans, prefs ->
                                     buildLinkCandidates(
                                         observations = obs,
                                         measurements = measurements,
                                         activities = activities,
                                         plans = plans,
-                                        unitSystem = unitSystem,
+                                        unitSystem = prefs.unitSystem,
                                     )
+                                }
+                            combine(
+                                experimentRepository.observeExperimentsInGarden(garden.id),
+                                linkRecordsFlow,
+                            ) { experiments, candidates ->
                                 ExperimentsBundle(garden, experiments, candidates)
                             }
                         }
                     }.catch { e ->
                         Log.w(TAG, "Failed to observe experiments", e)
-                        _uiState.update { it.copy(isLoading = false) }
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = null, errorMessageRes = R.string.experiments_error_load)
+                        }
                     }.collect { bundle ->
                         activeGarden = bundle.garden
                         _uiState.update {
@@ -180,6 +206,9 @@ class ExperimentsViewModel
                         }
                     }.catch { e ->
                         Log.w(TAG, "Failed to observe links", e)
+                        _uiState.update {
+                            it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_load_links)
+                        }
                     }.collect { links ->
                         _uiState.update { it.copy(selectedLinks = links) }
                     }
@@ -187,8 +216,9 @@ class ExperimentsViewModel
         }
 
         fun selectExperiment(experimentId: String?) {
+            savedStateHandle[KEY_SELECTED_EXPERIMENT_ID] = experimentId
             selectedExperimentIdFlow.value = experimentId
-            _uiState.update { it.copy(selectedExperimentId = experimentId, errorMessage = null) }
+            _uiState.update { it.copy(selectedExperimentId = experimentId, errorMessage = null, errorMessageRes = null) }
         }
 
         fun create(
@@ -200,11 +230,15 @@ class ExperimentsViewModel
             onSuccess: () -> Unit,
         ) {
             if (_uiState.value.isSaving) return
-            val gardenId = _uiState.value.gardenId ?: return
+            val gardenId = _uiState.value.gardenId
+            if (gardenId == null) {
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_no_garden) }
+                return
+            }
             val trimmedName = name.trim()
             val trimmedQuestion = question.trim()
             if (trimmedName.isEmpty() || trimmedQuestion.isEmpty()) {
-                _uiState.update { it.copy(errorMessage = "Enter a title and question") }
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_validation_error) }
                 return
             }
             val nowMillis = clock.nowMillis()
@@ -214,7 +248,7 @@ class ExperimentsViewModel
                     .atZone(activeGarden.resolvedZoneId())
                     .toLocalDate()
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
                     createExperiment(
                         NewExperiment(
@@ -230,12 +264,14 @@ class ExperimentsViewModel
                     _uiState.update { it.copy(isSaving = false) }
                     onSuccess()
                 } catch (e: DomainError) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to save experiment.") }
+                    setError(e, R.string.experiments_error_save, clearSaving = true)
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to save experiment.") }
+                    setError(e, R.string.experiments_error_save, clearSaving = true)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to create experiment", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to save experiment.") }
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = null, errorMessageRes = R.string.experiments_error_save)
+                    }
                 }
             }
         }
@@ -249,7 +285,7 @@ class ExperimentsViewModel
         ) {
             if (_uiState.value.isSaving) return
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
                     val formatted = ExperimentNotesFormat.format(setupNotes, observedResult, conclusion)
                     experimentRepository.updateNotes(
@@ -260,12 +296,14 @@ class ExperimentsViewModel
                     _uiState.update { it.copy(isSaving = false) }
                     onSuccess()
                 } catch (e: DomainError) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update notes.") }
+                    setError(e, R.string.experiments_error_update_notes, clearSaving = true)
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update notes.") }
+                    setError(e, R.string.experiments_error_update_notes, clearSaving = true)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update notes", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to update notes.") }
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = null, errorMessageRes = R.string.experiments_error_update_notes)
+                    }
                 }
             }
         }
@@ -274,6 +312,8 @@ class ExperimentsViewModel
             experimentId: String,
             candidate: ExperimentLinkCandidate,
         ) {
+            val actionKey = "add_${experimentId}_${candidate.linkedType}_${candidate.linkedId}"
+            if (!inFlightActionKeys.add(actionKey)) return
             viewModelScope.launch {
                 try {
                     experimentRepository.addLink(
@@ -286,13 +326,15 @@ class ExperimentsViewModel
                     )
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to link record", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to link record.") }
+                    setError(e, R.string.experiments_error_link)
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to link record", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to link record.") }
+                    setError(e, R.string.experiments_error_link)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to link record", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to link record.") }
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_link) }
+                } finally {
+                    inFlightActionKeys.remove(actionKey)
                 }
             }
         }
@@ -301,19 +343,50 @@ class ExperimentsViewModel
             experimentId: String,
             linkedType: ExperimentLinkType,
             linkedId: String,
+            onRemoved: (ExperimentLink) -> Unit = {},
         ) {
+            val actionKey = "remove_${experimentId}_${linkedType}_$linkedId"
+            if (!inFlightActionKeys.add(actionKey)) return
+            val existing =
+                _uiState.value.selectedLinks.firstOrNull {
+                    it.experimentId == experimentId && it.linkedType == linkedType && it.linkedId == linkedId
+                } ?: ExperimentLink(experimentId = experimentId, linkedType = linkedType, linkedId = linkedId, notes = null)
             viewModelScope.launch {
                 try {
                     experimentRepository.removeLink(experimentId, linkedType, linkedId)
+                    onRemoved(existing)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to remove link", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to remove link.") }
+                    setError(e, R.string.experiments_error_unlink)
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to remove link", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to remove link.") }
+                    setError(e, R.string.experiments_error_unlink)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to remove link", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to remove link.") }
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_unlink) }
+                } finally {
+                    inFlightActionKeys.remove(actionKey)
+                }
+            }
+        }
+
+        fun restoreLink(link: ExperimentLink) {
+            val actionKey = "restore_${link.experimentId}_${link.linkedType}_${link.linkedId}"
+            if (!inFlightActionKeys.add(actionKey)) return
+            viewModelScope.launch {
+                try {
+                    experimentRepository.addLink(link)
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to restore link", e)
+                    setError(e, R.string.experiments_error_link)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to restore link", e)
+                    setError(e, R.string.experiments_error_link)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to restore link", e)
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_link) }
+                } finally {
+                    inFlightActionKeys.remove(actionKey)
                 }
             }
         }
@@ -322,24 +395,43 @@ class ExperimentsViewModel
             experimentId: String,
             status: ExperimentStatus,
         ) {
+            val actionKey = "status_$experimentId"
+            if (!inFlightActionKeys.add(actionKey)) return
             viewModelScope.launch {
                 try {
                     updateExperimentStatus(experimentId, status)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update experiment status", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update experiment status.") }
+                    setError(e, R.string.experiments_error_status)
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update experiment status", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update experiment status.") }
+                    setError(e, R.string.experiments_error_status)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update experiment status", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to update experiment status.") }
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.experiments_error_status) }
+                } finally {
+                    inFlightActionKeys.remove(actionKey)
                 }
             }
         }
 
         fun clearError() {
-            _uiState.update { it.copy(errorMessage = null) }
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+        }
+
+        private fun setError(
+            error: Throwable,
+            @StringRes fallbackRes: Int,
+            clearSaving: Boolean = false,
+        ) {
+            val safe = safeUserErrorMessage(error)
+            _uiState.update {
+                it.copy(
+                    isSaving = if (clearSaving) false else it.isSaving,
+                    errorMessage = safe,
+                    errorMessageRes = if (safe == null) fallbackRes else null,
+                )
+            }
         }
 
         private fun buildLinkCandidates(
@@ -401,11 +493,6 @@ class ExperimentsViewModel
 
         private companion object {
             const val TAG = "ExperimentsVM"
-            const val IDX_EXPERIMENTS = 0
-            const val IDX_OBSERVATIONS = 1
-            const val IDX_MEASUREMENTS = 2
-            const val IDX_ACTIVITIES = 3
-            const val IDX_PLANS = 4
-            const val IDX_DISPLAY_PREFS = 5
+            const val KEY_SELECTED_EXPERIMENT_ID = "selected_experiment_id"
         }
     }

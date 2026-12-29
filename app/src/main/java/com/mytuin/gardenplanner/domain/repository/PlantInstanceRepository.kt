@@ -31,6 +31,9 @@ interface PlantInstanceRepository {
 
     suspend fun getPlantInstance(id: String): PlantInstance?
 
+    suspend fun getExistingIds(ids: Collection<String>): Set<String> =
+        ids.filter { getPlantInstance(it) != null }.toSet()
+
     suspend fun insert(plantInstance: PlantInstance)
 
     suspend fun updateDetails(

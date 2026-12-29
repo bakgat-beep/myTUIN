@@ -34,4 +34,6 @@ class UndoSpatialObjectGeometry
                 historyRepository.deleteById(latest.id)
                 true
             }
+
+        suspend fun hasHistory(spatialObjectId: String): Boolean = historyRepository.getHistoryForObject(spatialObjectId).isNotEmpty()
     }

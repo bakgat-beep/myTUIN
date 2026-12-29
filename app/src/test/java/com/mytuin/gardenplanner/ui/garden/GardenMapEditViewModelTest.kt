@@ -114,6 +114,8 @@ class GardenMapEditViewModelTest {
                 updateGrowingSpaceFields = UpdateGrowingSpaceFields(gsRepo, clock),
                 areaRepository = areaRepo,
                 transactionRunner = tx,
+                plantInstanceRepository = piRepo,
+                spatialObjectRepository = soRepo,
             )
         return Triple(vm, gsRepo, soRepo)
     }
@@ -882,6 +884,8 @@ class GardenMapEditViewModelTest {
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(throwingSpaceRepo, clock),
                     areaRepository = areaRepo,
                     transactionRunner = tx,
+                    plantInstanceRepository = piRepo,
+                    spatialObjectRepository = soRepo,
                 )
 
             val newGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0)
@@ -924,7 +928,14 @@ class GardenMapEditViewModelTest {
                         ),
                     geometry = initialGeom,
                 )
-            vm.saveGeometry(shape, overlapGeom, growingSpaces = listOf(bed1, bed2))
+            val trellis =
+                sampleObject().copy(
+                    id = "so_trellis",
+                    objectType = InfrastructureType.TRELLIS,
+                    geometry = Geometry.Point(Coordinate(3.0, 2.0)),
+                    name = "Trellis",
+                )
+            vm.saveGeometry(shape, overlapGeom, growingSpaces = listOf(bed1, bed2), spatialObjects = listOf(trellis))
             testScheduler.advanceUntilIdle()
             assertEquals(
                 "so_trellis",
@@ -1183,6 +1194,8 @@ class GardenMapEditViewModelTest {
                     updateGrowingSpaceFields = UpdateGrowingSpaceFields(gsRepo, clock),
                     areaRepository = areaRepo,
                     transactionRunner = tx,
+                    plantInstanceRepository = piRepo,
+                    spatialObjectRepository = throwingObjRepo,
                 )
 
             val shape = shapeFromSpatialObject(obj)
@@ -1241,4 +1254,162 @@ class GardenMapEditViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals("My Tuin", gardenRepo.snapshot().single().name)
         }
+
+    @Test
+    fun `rigid bed move translates linked plants and undo restores them`() =
+        runTest {
+            val gsRepo = FakeGrowingSpaceRepository()
+            val piRepo = FakePlantInstanceRepository()
+            val oldBedGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0)
+            val bed = sampleGrowingSpace("gs_move", oldBedGeom)
+            val gsHistory =
+                FakeGrowingSpaceHistoryRepository().apply {
+                    seed(
+                        listOf(
+                            GrowingSpaceHistory(
+                                id = "h_move_1",
+                                growingSpaceId = bed.id,
+                                geometry = oldBedGeom,
+                                lengthMetres = bed.lengthMetres,
+                                widthMetres = bed.widthMetres,
+                                heightMetres = bed.heightMetres,
+                                diameterMetres = bed.diameterMetres,
+                                areaSquareMetres = bed.areaSquareMetres,
+                                volumeCubicMetres = bed.volumeCubicMetres,
+                                validFrom = 0L,
+                                validTo = 100L,
+                                recordedAt = 100L,
+                                reason = "move",
+                            ),
+                        ),
+                    )
+                }
+            val (vm, _, _) = newViewModel(gsRepo = gsRepo, piRepo = piRepo, gsHistory = gsHistory)
+            gsRepo.insert(bed)
+            piRepo.insert(samplePlantInstance("pi_1", growingSpaceId = "gs_move", geometry = Geometry.Point(Coordinate(1.0, 1.0))))
+
+            val movedBedGeom = MapEditorGeometryOps.rectangle(5.0, 3.0, 7.0, 5.0)
+            vm.saveGeometry(shapeFromGrowingSpace(bed), movedBedGeom, preserveDimensions = true)
+            testScheduler.advanceUntilIdle()
+
+            val movedPlant = piRepo.getPlantInstance("pi_1")?.geometry as Geometry.Point
+            assertEquals(6.0, movedPlant.at.x, 1e-6)
+            assertEquals(4.0, movedPlant.at.y, 1e-6)
+
+            vm.undoLastEdit(shapeFromGrowingSpace(bed.copy(geometry = movedBedGeom)))
+            testScheduler.advanceUntilIdle()
+            val restoredPlant = piRepo.getPlantInstance("pi_1")?.geometry as Geometry.Point
+            assertEquals(1.0, restoredPlant.at.x, 1e-6)
+            assertEquals(1.0, restoredPlant.at.y, 1e-6)
+        }
+
+    @Test
+    fun `resizing bed emits plantsOutsideSpaceNotice when linked plant falls outside`() =
+        runTest {
+            val gsRepo = FakeGrowingSpaceRepository()
+            val piRepo = FakePlantInstanceRepository()
+            val (vm, _, _) = newViewModel(gsRepo = gsRepo, piRepo = piRepo)
+            val oldBedGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 4.0, 4.0)
+            val bed = sampleGrowingSpace("gs_resize", oldBedGeom)
+            gsRepo.insert(bed)
+            piRepo.insert(samplePlantInstance("pi_out", growingSpaceId = "gs_resize", geometry = Geometry.Point(Coordinate(3.5, 3.5))))
+
+            val smallerGeom = MapEditorGeometryOps.rectangle(0.0, 0.0, 1.0, 1.0)
+            vm.saveGeometry(shapeFromGrowingSpace(bed), smallerGeom, preserveDimensions = false)
+            testScheduler.advanceUntilIdle()
+
+            val notice = vm.uiState.value.plantsOutsideSpaceNotice
+            assertEquals("gs_resize", notice?.spaceId)
+            assertEquals(1, notice?.outsideCount)
+        }
+
+    @Test
+    fun `dragging plant far from spatial object clears spatialObjectId while nearby drag preserves it`() =
+        runTest {
+            val soRepo = FakeSpatialObjectRepository()
+            val piRepo = FakePlantInstanceRepository()
+            val (vm, _, _) = newViewModel(soRepo = soRepo, piRepo = piRepo)
+            val trellis = sampleSpatialObject("so_trellis", Geometry.Point(Coordinate(1.0, 1.0)))
+            soRepo.insert(trellis)
+            val plant =
+                samplePlantInstance(
+                    id = "pi_climb",
+                    growingSpaceId = null,
+                    geometry = Geometry.Point(Coordinate(1.1, 1.0)),
+                ).copy(spatialObjectId = "so_trellis")
+            piRepo.insert(plant)
+            val shape =
+                MapShape(
+                    id = "pi_climb",
+                    kind = MapShapeKind.Plant(plantName = "Pea", isPlanned = false, spatialObjectId = "so_trellis"),
+                    geometry = plant.geometry!!,
+                )
+
+            vm.saveGeometry(shape, Geometry.Point(Coordinate(1.4, 1.0)), spatialObjects = listOf(trellis))
+            testScheduler.advanceUntilIdle()
+            assertEquals("so_trellis", piRepo.getPlantInstance("pi_climb")?.spatialObjectId)
+
+            vm.saveGeometry(shape, Geometry.Point(Coordinate(5.0, 5.0)), spatialObjects = listOf(trellis))
+            testScheduler.advanceUntilIdle()
+            assertNull(piRepo.getPlantInstance("pi_climb")?.spatialObjectId)
+        }
+
+    @Test
+    fun `onGardenChanged clears selection notices and undo availability`() =
+        runTest {
+            val areaRepo = FakeAreaRepository()
+            val (vm, _, _) = newViewModel(areaRepo = areaRepo)
+            val area = sampleArea(id = "area_1", geometry = MapEditorGeometryOps.rectangle(0.0, 0.0, 2.0, 2.0))
+            areaRepo.insert(area)
+            vm.onGardenChanged("g_1")
+            vm.selectShape("area_1", MapShapeKind.Area(name = area.name, areaType = area.areaType))
+            vm.saveGeometry(shapeFromArea(area), MapEditorGeometryOps.rectangle(1.0, 0.0, 3.0, 2.0))
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.uiState.value.canUndoSelected)
+
+            vm.onGardenChanged("g_2")
+            testScheduler.advanceUntilIdle()
+            assertNull(vm.uiState.value.selectedShapeId)
+            assertFalse(vm.uiState.value.canUndoSelected)
+        }
+
+    private fun sampleGrowingSpace(
+        id: String,
+        geometry: Geometry,
+    ) = GrowingSpace(
+        id = id,
+        gardenId = "g_1",
+        name = "Bed",
+        spaceType = GrowingSpaceType.RAISED_BED,
+        status = RecordStatus.ACTIVE,
+        geometry = geometry,
+        areaId = null,
+        description = null,
+        lengthMetres = null,
+        widthMetres = null,
+        heightMetres = null,
+        diameterMetres = null,
+        areaSquareMetres = null,
+        volumeCubicMetres = null,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
+
+    private fun sampleSpatialObject(
+        id: String,
+        geometry: Geometry,
+    ) = SpatialObject(
+        id = id,
+        gardenId = "g_1",
+        objectType = InfrastructureType.TRELLIS,
+        geometry = geometry,
+        status = RecordStatus.ACTIVE,
+        name = "Trellis",
+        description = null,
+        areaId = null,
+        notes = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
 }

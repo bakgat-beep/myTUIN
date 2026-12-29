@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.database.TransactionRunner
-import com.mytuin.gardenplanner.domain.display.DisplayPreferences
 import com.mytuin.gardenplanner.domain.display.UnitConverter
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.error.DomainError
@@ -20,6 +19,7 @@ import com.mytuin.gardenplanner.domain.model.garden.Observation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceDetailsUpdate
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -32,6 +32,7 @@ import com.mytuin.gardenplanner.domain.repository.HarvestRepository
 import com.mytuin.gardenplanner.domain.repository.ObservationRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SpatialObjectRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveGrowingSpacesInGarden
 import com.mytuin.gardenplanner.domain.usecases.plant.ArchivePlantInstance
@@ -86,6 +87,7 @@ class PlantInstanceDetailViewModel
         private val displayPreferencesRepository: DisplayPreferencesRepository,
         private val transactionRunner: TransactionRunner,
         private val clock: Clock,
+        private val spatialObjectRepository: SpatialObjectRepository,
     ) : ViewModel() {
         private val instanceId: String =
             checkNotNull(savedStateHandle[Routes.PLANT_INSTANCE_DETAIL_ARG_ID]) {
@@ -100,7 +102,16 @@ class PlantInstanceDetailViewModel
             )
         val uiState: StateFlow<PlantInstanceDetailUiState> = _uiState.asStateFlow()
 
+        private var loadInstanceJob: kotlinx.coroutines.Job? = null
+        private var observeHistoryJob: kotlinx.coroutines.Job? = null
+
         init {
+            loadInstance()
+            observeHistoryFeed()
+        }
+
+        fun retry() {
+            _uiState.update { it.copy(isLoading = true, loadError = false, archivedInstance = null) }
             loadInstance()
             observeHistoryFeed()
         }
@@ -117,47 +128,62 @@ class PlantInstanceDetailViewModel
                 val plant: Plant?,
                 val allCultivars: List<Cultivar>,
                 val spaces: List<GrowingSpace>,
+                val spatialObject: SpatialObject?,
             ) : InstanceLoadResult
         }
 
         private fun loadInstance() {
-            viewModelScope.launch {
-                observePlantInstance(instanceId)
-                    .flatMapLatest { instance ->
-                        when {
-                            instance == null -> flowOf(InstanceLoadResult.Missing)
-                            instance.status == RecordStatus.ARCHIVED -> flowOf(InstanceLoadResult.Archived(instance))
-                            else ->
-                                combine(
-                                    plantRepository.observePlants().map { list -> list.firstOrNull { it.id == instance.plantId } },
-                                    plantRepository.observeCultivarsForPlant(instance.plantId),
-                                    observeGrowingSpacesInGarden(instance.gardenId),
-                                ) { plant, allCultivars, spaces ->
-                                    InstanceLoadResult.Loaded(
-                                        instance = instance,
-                                        plant = plant,
-                                        allCultivars = allCultivars,
-                                        spaces = spaces,
-                                    )
-                                }
+            loadInstanceJob?.cancel()
+            loadInstanceJob =
+                viewModelScope.launch {
+                    observePlantInstance(instanceId)
+                        .flatMapLatest { instance ->
+                            when {
+                                instance == null -> flowOf(InstanceLoadResult.Missing)
+                                instance.status == RecordStatus.ARCHIVED -> flowOf(InstanceLoadResult.Archived(instance))
+                                else ->
+                                    combine(
+                                        plantRepository.observePlants().map { list -> list.firstOrNull { it.id == instance.plantId } },
+                                        plantRepository.observeCultivarsForPlant(instance.plantId),
+                                        observeGrowingSpacesInGarden(instance.gardenId),
+                                        instance.spatialObjectId?.let { soId -> spatialObjectRepository.observeSpatialObject(soId) }
+                                            ?: flowOf(null),
+                                    ) { plant, allCultivars, spaces, spatialObject ->
+                                        InstanceLoadResult.Loaded(
+                                            instance = instance,
+                                            plant = plant,
+                                            allCultivars = allCultivars,
+                                            spaces = spaces,
+                                            spatialObject = spatialObject,
+                                        )
+                                    }
+                            }
+                        }.catch { e ->
+                            Log.w(TAG, "Failed to load plant instance $instanceId", e)
+                            _uiState.update { it.copy(isLoading = false, loadError = true) }
+                        }.collect { result ->
+                            handleInstanceLoadResult(result)
                         }
-                    }.catch { e ->
-                        Log.w(TAG, "Failed to load plant instance $instanceId", e)
-                        _uiState.update { it.copy(isLoading = false, loadError = true) }
-                    }.collect { result ->
-                        handleInstanceLoadResult(result)
-                    }
-            }
+                }
         }
 
         private fun handleInstanceLoadResult(result: InstanceLoadResult) {
             when (result) {
                 InstanceLoadResult.Missing -> {
-                    _uiState.update { it.copy(isLoading = false, loadError = true, instance = null) }
+                    _uiState.update { it.copy(isLoading = false, loadError = true, instance = null, archivedInstance = null) }
                 }
                 is InstanceLoadResult.Archived -> {
                     _uiState.update { state ->
-                        if (state.isArchived) state else state.copy(isLoading = false, loadError = true, instance = null)
+                        if (state.isArchived) {
+                            state
+                        } else {
+                            state.copy(
+                                isLoading = false,
+                                loadError = false,
+                                instance = null,
+                                archivedInstance = result.instance,
+                            )
+                        }
                     }
                 }
                 is InstanceLoadResult.Loaded -> {
@@ -174,6 +200,7 @@ class PlantInstanceDetailViewModel
                             cultivar = cultivar,
                             availableCultivars = cultivars,
                             space = space,
+                            spatialObject = result.spatialObject,
                             availableSpaces = activeSpaces,
                         )
                     }
@@ -182,8 +209,10 @@ class PlantInstanceDetailViewModel
         }
 
         private fun observeHistoryFeed() {
-            viewModelScope.launch {
-                val gardenZoneFlow =
+            observeHistoryJob?.cancel()
+            observeHistoryJob =
+                viewModelScope.launch {
+                    val gardenZoneFlow =
                     observePlantInstance(instanceId).flatMapLatest { instance ->
                         if (instance == null) {
                             flowOf(ZoneOffset.UTC)
@@ -193,40 +222,38 @@ class PlantInstanceDetailViewModel
                             }
                         }
                     }
+                val recordsFlow =
+                    combine(
+                        historyRepository.observeHistoryFor(instanceId),
+                        activityRepository.observeActivitiesForPlantInstance(instanceId),
+                        observationRepository.observeObservationsForPlantInstance(instanceId),
+                        harvestRepository.observeHarvestsForPlantInstance(instanceId),
+                        harvestLossRepository.observeHarvestLossesForPlantInstance(instanceId),
+                    ) { locationHistory, activities, observations, harvests, losses ->
+                        PlantHistoryRecords(locationHistory, activities, observations, harvests, losses)
+                    }
                 combine(
-                    historyRepository.observeHistoryFor(instanceId),
-                    activityRepository.observeActivitiesForPlantInstance(instanceId),
-                    observationRepository.observeObservationsForPlantInstance(instanceId),
-                    harvestRepository.observeHarvestsForPlantInstance(instanceId),
-                    harvestLossRepository.observeHarvestLossesForPlantInstance(instanceId),
+                    recordsFlow,
                     displayPreferencesRepository.preferences,
                     gardenZoneFlow,
-                ) { array ->
-                    @Suppress("UNCHECKED_CAST")
-                    val locationHistory = array[IDX_LOC] as List<PlantInstanceHistory>
-
-                    @Suppress("UNCHECKED_CAST")
-                    val activities = array[IDX_ACT] as List<Activity>
-
-                    @Suppress("UNCHECKED_CAST")
-                    val observations = array[IDX_OBS] as List<Observation>
-
-                    @Suppress("UNCHECKED_CAST")
-                    val harvests = array[IDX_HAR] as List<Harvest>
-
-                    @Suppress("UNCHECKED_CAST")
-                    val losses = array[IDX_LOSS] as List<HarvestLoss>
-
-                    val prefs = array[IDX_PREFS] as DisplayPreferences
-                    val zoneId = array[IDX_ZONE] as ZoneId
+                ) { records, prefs, zoneId ->
                     val defaultDate = Instant.ofEpochMilli(clock.nowMillis()).atZone(zoneId).toLocalDate()
                     Triple(
                         prefs.unitSystem,
                         defaultDate,
-                        buildHistoryItems(locationHistory, activities, observations, harvests, losses, prefs.unitSystem, zoneId),
+                        buildHistoryItems(
+                            records.locationHistory,
+                            records.activities,
+                            records.observations,
+                            records.harvests,
+                            records.losses,
+                            prefs.unitSystem,
+                            zoneId,
+                        ),
                     )
                 }.catch { e ->
                     Log.w(TAG, "Failed to observe history for $instanceId", e)
+                    _uiState.update { it.copy(loadError = it.loadError || it.instance == null) }
                 }.collect { (unitSystem, defaultDate, items) ->
                     _uiState.update { it.copy(unitSystem = unitSystem, defaultDate = defaultDate, historyItems = items) }
                 }
@@ -347,6 +374,7 @@ class PlantInstanceDetailViewModel
             stock: PlantingStockType?,
             notes: String,
             onSuccess: () -> Unit,
+            iconKey: String? = _uiState.value.instance?.iconKey,
         ) {
             if (_uiState.value.isSavingDetails) return
             val trimmedQty = quantityText.trim()
@@ -367,19 +395,34 @@ class PlantInstanceDetailViewModel
             viewModelScope.launch {
                 try {
                     val knownDate = KnownDate(date)
+                    val currentInstance = _uiState.value.instance
+                    val currentLifecycle = currentInstance?.lifecycle
+                    val isAdvancedLifecycle =
+                        currentLifecycle != null &&
+                            currentLifecycle != PlantInstanceLifecycle.PLANNED &&
+                            currentLifecycle != PlantInstanceLifecycle.PLANTED
+                    val resolvedPlannedDate = if (!isPlanted) knownDate else null
+                    val resolvedPlantedDate =
+                        when {
+                            isPlanted -> knownDate
+                            isAdvancedLifecycle -> currentInstance?.plantedDate
+                            else -> null
+                        }
+                    val knownDateUpdate =
+                        PlantInstanceDetailsUpdate(
+                            name = name.trim().takeIf { it.isNotEmpty() },
+                            quantity = parsedQty,
+                            cultivarId = cultivarId?.takeIf { it.isNotBlank() },
+                            plannedDate = resolvedPlannedDate,
+                            plantedDate = resolvedPlantedDate,
+                            plantingStock = stock,
+                            notes = notes.trim().takeIf { it.isNotEmpty() },
+                            iconKey = iconKey,
+                        )
                     transactionRunner.runInTransaction {
                         updatePlantInstanceDetails(
                             plantInstanceId = instanceId,
-                            details =
-                                PlantInstanceDetailsUpdate(
-                                    name = name.trim().takeIf { it.isNotEmpty() },
-                                    quantity = parsedQty,
-                                    cultivarId = cultivarId?.takeIf { it.isNotBlank() },
-                                    plannedDate = if (!isPlanted) knownDate else null,
-                                    plantedDate = if (isPlanted) knownDate else null,
-                                    plantingStock = stock,
-                                    notes = notes.trim().takeIf { it.isNotEmpty() },
-                                ),
+                            details = knownDateUpdate,
                         )
                         syncLifecycleForTiming(isPlanted)
                     }
@@ -400,7 +443,7 @@ class PlantInstanceDetailViewModel
 
         private fun onSaveDetailsError(e: Exception) {
             Log.w(TAG, "Failed to update plant instance details", e)
-            val msg = e.message?.takeIf { it.isNotBlank() }
+            val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
             _uiState.update {
                 it.copy(
                     isSavingDetails = false,
@@ -426,18 +469,20 @@ class PlantInstanceDetailViewModel
                     updatePlantInstanceLifecycle(instanceId, lifecycle)
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update lifecycle", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_lifecycle else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_update_lifecycle else null,
                         )
                     }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update lifecycle", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_lifecycle else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_update_lifecycle else null,
                         )
                     }
                 } catch (e: IllegalStateException) {
@@ -450,36 +495,38 @@ class PlantInstanceDetailViewModel
         fun updateLocation(
             newSpaceId: String?,
             clearCoordinates: Boolean = false,
+            clearSpatialObject: Boolean = false,
         ) {
             viewModelScope.launch {
                 try {
-                    val current = _uiState.value.instance
-                    val sameSpace = newSpaceId != null && newSpaceId == current?.growingSpaceId
-                    val preservedGeometry = if (sameSpace && !clearCoordinates) current.geometry else null
-                    val reason = if (sameSpace && clearCoordinates) "Cleared bed spot" else "User moved plant"
+                    val (location, reason) =
+                        resolveLocationUpdate(
+                            current = _uiState.value.instance,
+                            newSpaceId = newSpaceId,
+                            clearCoordinates = clearCoordinates,
+                            clearSpatialObject = clearSpatialObject,
+                        )
                     updatePlantInstanceLocation(
                         plantInstanceId = instanceId,
-                        location =
-                            NewPlantInstanceLocation(
-                                growingSpaceId = newSpaceId,
-                                geometry = preservedGeometry,
-                            ),
+                        location = location,
                         reason = reason,
                     )
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update location", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_location else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_update_location else null,
                         )
                     }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update location", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_update_location else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_update_location else null,
                         )
                     }
                 } catch (e: IllegalStateException) {
@@ -496,18 +543,20 @@ class PlantInstanceDetailViewModel
                     _uiState.update { it.copy(isArchived = true) }
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive plant instance", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_archive else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_archive else null,
                         )
                     }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to archive plant instance", e)
+                    val msg = com.mytuin.gardenplanner.ui.components.safeUserErrorMessage(e)
                     _uiState.update {
                         it.copy(
-                            actionError = e.message?.takeIf { msg -> msg.isNotBlank() },
-                            actionErrorRes = if (e.message.isNullOrBlank()) R.string.plant_instance_error_archive else null,
+                            actionError = msg,
+                            actionErrorRes = if (msg == null) R.string.plant_instance_error_archive else null,
                         )
                     }
                 } catch (e: IllegalStateException) {
@@ -517,15 +566,36 @@ class PlantInstanceDetailViewModel
             }
         }
 
+        private fun resolveLocationUpdate(
+            current: PlantInstance?,
+            newSpaceId: String?,
+            clearCoordinates: Boolean,
+            clearSpatialObject: Boolean,
+        ): Pair<NewPlantInstanceLocation, String> {
+            val sameSpace = newSpaceId != null && newSpaceId == current?.growingSpaceId
+            val stillUnplaced = newSpaceId == null && current?.growingSpaceId == null
+            val stayInContainer = sameSpace || stillUnplaced
+            val preservedGeometry = if (stayInContainer && !clearCoordinates) current?.geometry else null
+            val nextSpatialObjectId = if (stayInContainer && !clearSpatialObject) current?.spatialObjectId else null
+            val reason =
+                when {
+                    clearSpatialObject && sameSpace && !clearCoordinates -> "Unlinked structure"
+                    stayInContainer && clearCoordinates -> "Cleared bed spot"
+                    else -> "User moved plant"
+                }
+            return NewPlantInstanceLocation(newSpaceId, nextSpatialObjectId, preservedGeometry) to reason
+        }
+
+        private data class PlantHistoryRecords(
+            val locationHistory: List<PlantInstanceHistory>,
+            val activities: List<Activity>,
+            val observations: List<Observation>,
+            val harvests: List<Harvest>,
+            val losses: List<HarvestLoss>,
+        )
+
         private companion object {
             const val TAG = "PlantInstanceDetailVM"
             const val MAX_HISTORY_ITEMS = 25
-            const val IDX_LOC = 0
-            const val IDX_ACT = 1
-            const val IDX_OBS = 2
-            const val IDX_HAR = 3
-            const val IDX_LOSS = 4
-            const val IDX_PREFS = 5
-            const val IDX_ZONE = 6
         }
     }

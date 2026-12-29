@@ -717,4 +717,107 @@ class CreatePlantInstanceViewModelTest {
                     .map { it.id },
             )
         }
+
+    @Test
+    fun `saving as not planted with planId does not complete linked plan or target`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("bed_1")) }
+            val plantRepo = FakePlantRepository(initialPlants = listOf(samplePlant()))
+            val piRepo = FakePlantInstanceRepository()
+            val planRepo = FakePlanRepository()
+            val clock = FakeClock()
+            val idGen = FakeIdGenerator()
+            val planId =
+                CreatePlan(planRepo, idGen, clock)(
+                    NewPlan(
+                        gardenId = "garden_1",
+                        planType = ActivityType.PLANTING,
+                        status = PlanningStatus.PLANNED,
+                        priority = PlanningPriority.NORMAL,
+                    ),
+                )
+            AddPlanTarget(planRepo)(planId, PlanTargetType.PLANT, "plant_1", null)
+
+            val vm =
+                CreatePlantInstanceViewModel(
+                    savedStateHandle =
+                        SavedStateHandle(
+                            mapOf(
+                                Routes.CREATE_PLANT_INSTANCE_ARG_PLANT_ID to "plant_1",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_SPACE_ID to "bed_1",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_PLAN_ID to planId,
+                            ),
+                        ),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(gardenRepo),
+                    observePlants = ObservePlants(plantRepo),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    planRepository = planRepo,
+                    completePlanTarget = CompletePlanTarget(planRepo, clock),
+                    updatePlanStatus = UpdatePlanStatus(planRepo, clock),
+                    completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+
+            vm.onIsPlantedChanged(false)
+            vm.savePlantInstance()
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.saveSuccess)
+            assertEquals(PlanningStatus.PLANNED, planRepo.getPlan(planId)?.status)
+            assertNull(planRepo.targetsSnapshot().single { it.planId == planId }.completedAt)
+        }
+
+    @Test
+    fun `preserves initial coordinates when passed without a matching placed growing space`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("bed_unplaced")) }
+            val plantRepo = FakePlantRepository(initialPlants = listOf(samplePlant()))
+            val piRepo = FakePlantInstanceRepository()
+            val planRepo = FakePlanRepository()
+            val clock = FakeClock()
+            val idGen = FakeIdGenerator()
+            val vm =
+                CreatePlantInstanceViewModel(
+                    savedStateHandle =
+                        SavedStateHandle(
+                            mapOf(
+                                Routes.CREATE_PLANT_INSTANCE_ARG_PLANT_ID to "plant_1",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_COORD_X to "3.25",
+                                Routes.CREATE_PLANT_INSTANCE_ARG_COORD_Y to "4.5",
+                            ),
+                        ),
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    observeGardens = ObserveGardens(gardenRepo),
+                    observePlants = ObservePlants(plantRepo),
+                    observeCultivarsForPlant = ObserveCultivarsForPlant(plantRepo),
+                    observeGrowingSpacesInGarden = ObserveGrowingSpacesInGarden(spaceRepo),
+                    observePlantInstancesInGarden = ObservePlantInstancesInGarden(piRepo),
+                    createPlantInstance = CreatePlantInstance(piRepo, idGen, clock),
+                    plantRepository = plantRepo,
+                    plantKnowledgeWriteRepository = FakePlantKnowledgeWriteRepository(plantRepo),
+                    displayPreferencesRepository = FakeDisplayPreferencesRepository(),
+                    planRepository = planRepo,
+                    completePlanTarget = CompletePlanTarget(planRepo, clock),
+                    updatePlanStatus = UpdatePlanStatus(planRepo, clock),
+                    completePlanOccurrence = CompletePlanOccurrence(planRepo, FakeTransactionRunner(), idGen, clock),
+                    transactionRunner = FakeTransactionRunner(),
+                    clock = clock,
+                )
+            testScheduler.advanceUntilIdle()
+
+            assertNull(vm.uiState.value.selectedGrowingSpaceId)
+            assertEquals(3.25, vm.uiState.value.coordX!!, 1e-6)
+            assertEquals(4.5, vm.uiState.value.coordY!!, 1e-6)
+        }
 }

@@ -88,6 +88,12 @@ class EditSpatialObjectViewModel
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to save spatial object", e)
                     _uiState.update { it.copy(isSaving = false, saveError = true) }
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to save spatial object", e)
+                    _uiState.update { it.copy(isSaving = false, saveError = true) }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to save spatial object", e)
+                    _uiState.update { it.copy(isSaving = false, saveError = true) }
                 }
             }
         }

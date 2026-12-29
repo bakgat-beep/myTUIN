@@ -82,19 +82,17 @@ internal object MapShapeBuilder {
     fun tagInstancesFor(
         activeInstances: List<PlantInstance>,
         filters: MapFilterState,
-    ): List<PlantInstance> =
-        if (filters.showHistoricalPlants) {
-            activeInstances
-        } else {
-            activeInstances.filter { it.lifecycle !in PAST_LIFECYCLES }
-        }
+    ): List<PlantInstance> = activeInstances.filter { isLifecycleEnabled(it.lifecycle, filters) }
 
     fun buildFilterTagMaps(
         spaces: List<GrowingSpace>,
         activeInstances: List<PlantInstance>,
         plantMap: Map<String, Plant>,
         seasonMatchByPlantId: Map<String, MapSeasonMatch>,
+        spatialObjects: List<SpatialObject> = emptyList(),
     ): Pair<Map<String, List<SpacePlantFilterTag>>, Map<String, List<SpacePlantFilterTag>>> {
+        val spacesById = spaces.associateBy { it.id }
+        val objectsById = spatialObjects.associateBy { it.id }
         val tagsBySpaceId =
             activeInstances
                 .filter { it.growingSpaceId != null }
@@ -103,10 +101,14 @@ internal object MapShapeBuilder {
                     list.map { MapFilterMetadataBuilder.tagForInstance(it, plantMap, seasonMatchByPlantId) }
                 }
         val tagsByAreaId =
-            spaces
-                .filter { it.areaId != null }
-                .groupBy { it.areaId.orEmpty() }
-                .mapValues { (_, areaSpaces) -> areaSpaces.flatMap { tagsBySpaceId[it.id].orEmpty() } }
+            activeInstances
+                .mapNotNull { instance ->
+                    val areaId =
+                        instance.growingSpaceId?.let { spacesById[it]?.areaId }
+                            ?: instance.spatialObjectId?.let { objectsById[it]?.areaId }
+                            ?: return@mapNotNull null
+                    areaId to MapFilterMetadataBuilder.tagForInstance(instance, plantMap, seasonMatchByPlantId)
+                }.groupBy({ it.first }, { it.second })
         return tagsBySpaceId to tagsByAreaId
     }
 
@@ -179,12 +181,12 @@ internal object MapShapeBuilder {
                 spaces = base.spaces,
                 activeInstances = activeInstances,
                 plantMap = plantMap,
-                activeOverlay = effectiveFilters.activeOverlay,
+                filters = effectiveFilters,
                 overlayContext = overlayContext,
                 tagsBySpaceId = tagsBySpaceId,
                 soilProfileEstimator = soilProfileEstimator,
             ) +
-            buildPlantShapes(base.spaces, activeInstances, plantMap, cultivarMap, seasonMatchByPlantId, effectiveFilters)
+            buildPlantShapes(base.spaces, base.objects, activeInstances, plantMap, cultivarMap, seasonMatchByPlantId)
     }
 
     fun originOf(garden: Garden): Wgs84 {
@@ -233,28 +235,30 @@ internal object MapShapeBuilder {
         spaces: List<GrowingSpace>,
         activeInstances: List<PlantInstance>,
         plantMap: Map<String, Plant>,
-        activeOverlay: MapThematicOverlay,
+        filters: MapFilterState,
         overlayContext: MapOverlayContext,
         tagsBySpaceId: Map<String, List<SpacePlantFilterTag>>,
         soilProfileEstimator: SoilProfileEstimator,
     ): List<MapShape> {
-        val currentInstances = activeInstances.filter { it.lifecycle !in PAST_LIFECYCLES }
-        val instancesBySpaceId = currentInstances.groupBy { it.growingSpaceId }
+        val visibleInstances = activeInstances.filter { isLifecycleEnabled(it.lifecycle, filters) }
+        val instancesBySpaceId = visibleInstances.groupBy { it.growingSpaceId }
         val overlayVisuals =
             MapThematicOverlayEvaluator.evaluateSpaces(
-                overlay = activeOverlay,
+                overlay = filters.activeOverlay,
                 spaces = spaces,
                 context = overlayContext,
                 soilEstimator = soilProfileEstimator,
             )
         return spaces.mapNotNull { space ->
             val geometry = space.geometry ?: return@mapNotNull null
+            val spaceInstances = instancesBySpaceId[space.id].orEmpty()
             val crops =
-                instancesBySpaceId[space.id].orEmpty().map { instance ->
-                    val name = instance.name ?: plantMap[instance.plantId]?.canonicalName ?: "Plant"
+                spaceInstances.map { instance ->
+                    val name = instance.name ?: plantMap[instance.plantId]?.canonicalName.orEmpty()
                     val qty = instance.quantity?.let { " ($it)" } ?: ""
                     "$name$qty"
                 }
+            val totalPlantCount = spaceInstances.sumOf { (it.quantity ?: 1).coerceAtLeast(1) }
             val visual = overlayVisuals[space.id]
             MapShape(
                 id = space.id,
@@ -269,6 +273,7 @@ internal object MapShapeBuilder {
                         overlayBadgeArgs = visual?.badgeArgs.orEmpty(),
                         areaId = space.areaId,
                         containedPlantTags = tagsBySpaceId[space.id].orEmpty(),
+                        totalPlantCount = totalPlantCount,
                     ),
                 geometry = geometry,
             )
@@ -278,27 +283,43 @@ internal object MapShapeBuilder {
     @Suppress("LongParameterList")
     private fun buildPlantShapes(
         spaces: List<GrowingSpace>,
+        spatialObjects: List<SpatialObject>,
         activeInstances: List<PlantInstance>,
         plantMap: Map<String, Plant>,
         cultivarMap: Map<String, Cultivar>,
         seasonMatchByPlantId: Map<String, MapSeasonMatch>,
-        filters: MapFilterState,
     ): List<MapShape> {
         val spacesById = spaces.associateBy { it.id }
-        val unpositionedBySpace =
+        val objectsById = spatialObjects.associateBy { it.id }
+        val slotPeersBySpace =
             activeInstances
-                .filter { instance ->
-                    isLifecycleEnabled(instance.lifecycle, filters) &&
-                        instance.geometry == null &&
-                        instance.growingSpaceId != null
-                }.groupBy { it.growingSpaceId.orEmpty() }
+                .filter { it.growingSpaceId != null }
+                .groupBy { it.growingSpaceId.orEmpty() }
+                .mapValues { (_, list) -> list.sortedWith(compareBy({ it.createdAt }, { it.id })) }
 
         return activeInstances.mapNotNull { instance ->
             val geom =
-                instance.geometry ?: computeDistributedPlacement(instance, spaces, unpositionedBySpace)
+                instance.geometry ?: computeDistributedPlacement(instance, spaces, slotPeersBySpace)
                     ?: return@mapNotNull null
             val plant = plantMap[instance.plantId]
             val cultivar = instance.cultivarId?.let { cultivarMap[it] }
+            val areaId =
+                instance.growingSpaceId?.let { spacesById[it]?.areaId }
+                    ?: instance.spatialObjectId?.let { objectsById[it]?.areaId }
+            val spaceGeom = instance.growingSpaceId?.let { spacesById[it]?.geometry }
+            val qty = instance.quantity ?: 1
+            val spreadPoints =
+                if (qty > 1) {
+                    val anchor = MapEditorGeometryOps.centroidOf(geom)
+                    val targetGeom = if (instance.geometry != null) geom else (spaceGeom ?: geom)
+                    MapBedLayoutHelper.distributeUnits(
+                        geometry = targetGeom,
+                        quantity = qty,
+                        centerOverride = anchor,
+                    )
+                } else {
+                    emptyList()
+                }
             MapShape(
                 id = instance.id,
                 kind =
@@ -308,20 +329,25 @@ internal object MapShapeBuilder {
                         isHistorical = instance.lifecycle in PAST_LIFECYCLES,
                         growingSpaceId = instance.growingSpaceId,
                         spatialObjectId = instance.spatialObjectId,
-                        areaId = instance.growingSpaceId?.let { spacesById[it]?.areaId },
+                        areaId = areaId,
                         plantId = instance.plantId,
                         canonicalPlantName = plant?.canonicalName,
                         plantFamily = plant?.family,
                         cultivarId = instance.cultivarId,
                         cultivarName = cultivar?.name,
                         seasonMatch = seasonMatchByPlantId[instance.plantId] ?: MapSeasonMatch.NONE,
+                        quantity = instance.quantity,
+                        plantIconKey = plant?.iconKey,
+                        cultivarIconKey = cultivar?.iconKey,
+                        instanceIconKey = instance.iconKey,
+                        spreadPoints = spreadPoints,
                     ),
                 geometry = geom,
             )
         }
     }
 
-    private fun isLifecycleEnabled(
+    internal fun isLifecycleEnabled(
         lifecycle: PlantInstanceLifecycle?,
         filters: MapFilterState,
     ): Boolean =
@@ -335,7 +361,7 @@ internal object MapShapeBuilder {
         instance: PlantInstance,
         plant: Plant?,
     ): String {
-        val baseName = instance.name ?: plant?.canonicalName ?: "Plant"
+        val baseName = instance.name ?: plant?.canonicalName.orEmpty()
         val qtySuffix = instance.quantity?.takeIf { it > 1 }?.let { " ($it)" } ?: ""
         return "$baseName$qtySuffix"
     }
@@ -343,13 +369,13 @@ internal object MapShapeBuilder {
     private fun computeDistributedPlacement(
         instance: PlantInstance,
         spaces: List<GrowingSpace>,
-        unpositionedBySpace: Map<String, List<PlantInstance>>,
+        slotPeersBySpace: Map<String, List<PlantInstance>>,
     ): Geometry? {
         val spaceId = instance.growingSpaceId ?: return null
         val spaceGeom = spaces.firstOrNull { it.id == spaceId }?.geometry ?: return null
-        val peers = unpositionedBySpace[spaceId].orEmpty()
+        val peers = slotPeersBySpace[spaceId].orEmpty()
         val index = peers.indexOfFirst { it.id == instance.id }.coerceAtLeast(0)
         val total = peers.size.coerceAtLeast(1)
-        return MapEditorGeometryOps.distributedPointInGeometry(spaceGeom, index, total)?.let { Geometry.Point(it) }
+        return MapBedLayoutHelper.orientedSlotPoint(spaceGeom, index, total)?.let { Geometry.Point(it) }
     }
 }

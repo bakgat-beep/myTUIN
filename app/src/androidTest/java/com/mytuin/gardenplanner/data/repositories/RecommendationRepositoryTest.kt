@@ -55,6 +55,7 @@ class RecommendationRepositoryTest {
                     recommendationFactorDao = db.recommendationFactorDao(),
                     recommendationEvidenceDao = db.recommendationEvidenceDao(),
                     gardenDao = db.gardenDao(),
+                    db = db,
                 )
 
             db.gardenDao().insert(sampleGarden())

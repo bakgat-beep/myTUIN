@@ -355,4 +355,78 @@ class GardenHistoryTimelineTest {
         assertTrue(timeline.shapesAt(t1).isEmpty())
         assertTrue(timeline.shapesAt(now).isEmpty())
     }
+
+    @Test
+    fun `pre-history timestamp does not leak current space or planting geometry`() {
+        val movedSpaceGeom = polygonX(10.0)
+        val space =
+            spaceSnapshot(
+                id = "gs_1",
+                createdAt = t0,
+                currentGeometry = movedSpaceGeom,
+                history = listOf(spaceHistoryRow(id = "gs_1", geometry = polygonX(0.0), validFrom = tMid, validTo = t1)),
+            )
+        val planting =
+            PlantingHistorySnapshot(
+                id = "pi_1",
+                plantName = "Tomato",
+                cultivarName = null,
+                activeFromMillis = t0,
+                activeUntilMillis = null,
+                isPlanned = true,
+                currentSpaceId = "gs_1",
+                currentSpaceName = "Bed",
+                currentGeometry = Geometry.Point(Coordinate(10.5, 0.5)),
+                locationHistory =
+                    listOf(
+                        com.mytuin.gardenplanner.domain.model.garden.PlantInstanceHistory(
+                            id = "pih_1",
+                            plantInstanceId = "pi_1",
+                            growingSpaceId = "gs_1",
+                            spatialObjectId = null,
+                            geometry = Geometry.Point(Coordinate(0.5, 0.5)),
+                            validFrom = tMid,
+                            validTo = t1,
+                            recordedAt = t1,
+                            reason = null,
+                        ),
+                    ),
+                lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANNED,
+                dateSummary = null,
+                createdAt = t0,
+            )
+        val timeline = GardenHistoryTimeline.build(now, listOf(space), emptyList(), listOf(planting))!!
+        // Before earliest history row: neither bed nor planting leaks present-day geometry
+        assertTrue(timeline.shapesAt(t0 + 100L).isEmpty())
+        // At historical time inside row: pin should not show today's PLANNED badge
+        val pastPin = timeline.shapesAt(tMid).single { it.id == "hist_plant_pi_1" }.kind as MapShapeKind.Plant
+        assertFalse(pastPin.isPlanned)
+        assertFalse(pastPin.isHistorical)
+        // At now: reflects today's PLANNED state
+        val nowPin = timeline.shapesAt(now).single { it.id == "hist_plant_pi_1" }.kind as MapShapeKind.Plant
+        assertTrue(nowPin.isPlanned)
+    }
+
+    @Test
+    fun `backdated planting without history does not appear at its current location before createdAt`() {
+        val planting =
+            PlantingHistorySnapshot(
+                id = "pi_back",
+                plantName = "Carrot",
+                cultivarName = null,
+                activeFromMillis = t0,
+                activeUntilMillis = null,
+                isPlanned = false,
+                currentSpaceId = null,
+                currentSpaceName = null,
+                currentGeometry = Geometry.Point(Coordinate(1.0, 1.0)),
+                locationHistory = emptyList(),
+                lifecycle = com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle.PLANTED,
+                dateSummary = null,
+                createdAt = t1,
+            )
+        val timeline = GardenHistoryTimeline.build(now, emptyList(), emptyList(), listOf(planting))!!
+        assertTrue(timeline.shapesAt(tMid).isEmpty())
+        assertEquals(1, timeline.shapesAt(now).size)
+    }
 }

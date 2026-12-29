@@ -34,7 +34,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
         ),
     ],
     indices = [
-        Index(value = ["plant_id"]),
+        Index(value = ["plant_id", "name"], unique = true),
     ],
 )
 data class CultivarEntity(
@@ -49,4 +49,5 @@ data class CultivarEntity(
     val notes: String? = null,
     val data_origin: DataOrigin? = null,
     val pack_id: String? = null,
+    val icon_key: String? = null,
 )

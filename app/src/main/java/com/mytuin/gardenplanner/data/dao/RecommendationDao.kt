@@ -14,6 +14,9 @@ interface RecommendationDao {
     @Query("SELECT * FROM recommendation WHERE id = :id")
     suspend fun getById(id: String): RecommendationEntity?
 
+    @Query("SELECT * FROM recommendation WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<RecommendationEntity>
+
     @Query("SELECT * FROM recommendation WHERE id = :id")
     fun observeById(id: String): Flow<RecommendationEntity?>
 

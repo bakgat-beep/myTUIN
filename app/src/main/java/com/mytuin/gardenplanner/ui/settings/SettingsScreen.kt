@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,21 +41,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,16 +73,15 @@ import com.mytuin.gardenplanner.domain.display.AppLanguage
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
-import com.mytuin.gardenplanner.platform.locale.AppLocaleController
-import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
+import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
+import com.mytuin.gardenplanner.ui.theme.Radius
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import com.mytuin.gardenplanner.ui.theme.TouchTarget
-import com.mytuin.gardenplanner.ui.theme.paperGrainBackground
 
 private val SETTINGS_MAX_CONTENT_WIDTH = 720.dp
 private val ICON_BADGE_SIZE = 40.dp
-private val ICON_BADGE_CORNER = 12.dp
+private val ICON_BADGE_CORNER = Radius.small
 private val ICON_GLYPH_SIZE = 22.dp
 
 @Suppress("LongParameterList")
@@ -88,26 +95,40 @@ fun SettingsScreen(
     onNavigateToHelp: () -> Unit,
     onNavigateToSources: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToReminders: () -> Unit = onNavigateToGardenPreferences,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val colorScheme = MaterialTheme.colorScheme
 
+    LaunchedEffect(uiState.errorMessageRes, uiState.loadFailed) {
+        if (uiState.loadFailed) return@LaunchedEffect
+        val errorRes = uiState.errorMessageRes ?: return@LaunchedEffect
+        try {
+            snackbarHostState.showSnackbar(context.getString(errorRes))
+        } finally {
+            viewModel.clearError()
+        }
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier =
             modifier
-                .paperGrainBackground(
-                    baseColor = colorScheme.background,
-                    highlightColor = colorScheme.surfaceContainerLowest,
-                    warmTintColor = colorScheme.secondaryContainer,
-                    grainColor = colorScheme.outline,
-                ).testTag("settings_screen"),
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .testTag("settings_screen"),
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text(stringResource(R.string.settings_screen_title)) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,
@@ -127,17 +148,16 @@ fun SettingsScreen(
     ) { innerPadding ->
         SettingsContent(
             uiState = uiState,
-            onSelectLanguage = { language ->
-                viewModel.setLanguage(language)
-                AppLocaleController.applyLocale(context, language.code, recreateOnLegacyChange = true)
-            },
+            onSelectLanguage = viewModel::setLanguage,
             onSelectUnitSystem = viewModel::setUnitSystem,
             onSelectThemeMode = viewModel::setThemeMode,
             onNavigateToBackup = onNavigateToBackup,
             onNavigateToPlantImportExport = onNavigateToPlantImportExport,
+            onNavigateToReminders = onNavigateToReminders,
             onNavigateToGardenPreferences = onNavigateToGardenPreferences,
             onNavigateToHelp = onNavigateToHelp,
             onNavigateToSources = onNavigateToSources,
+            onRetry = viewModel::retryLoad,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -156,11 +176,21 @@ fun SettingsContent(
     onNavigateToHelp: () -> Unit,
     onNavigateToSources: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToReminders: () -> Unit = onNavigateToGardenPreferences,
+    onRetry: (() -> Unit)? = null,
 ) {
     if (uiState.isLoading) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
+        return
+    }
+    if (uiState.loadFailed) {
+        ErrorState(
+            message = stringResource(R.string.settings_error_load),
+            onRetry = onRetry,
+            modifier = modifier.testTag("settings_load_error"),
+        )
         return
     }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -173,7 +203,6 @@ fun SettingsContent(
             contentPadding = PaddingValues(Spacing.screenMargin),
             verticalArrangement = Arrangement.spacedBy(Spacing.l),
         ) {
-            item(key = "intro_banner") { SettingsOfflineBanner() }
             item(key = "display_section") {
                 DisplaySettingsSection(
                     selectedLanguage = AppLanguage.fromCode(uiState.languageCode),
@@ -188,6 +217,7 @@ fun SettingsContent(
                 GardenAndRemindersSection(
                     remindersEnabled = uiState.remindersEnabled,
                     reminderFrequency = uiState.reminderFrequency,
+                    onOpenReminders = onNavigateToReminders,
                     onOpenGardenPreferences = onNavigateToGardenPreferences,
                 )
             }
@@ -203,6 +233,7 @@ fun SettingsContent(
                     onOpenSources = onNavigateToSources,
                 )
             }
+            item(key = "offline_note") { SettingsOfflineCaption() }
             item(key = "diagnostics_footer") {
                 DiagnosticsFooter(
                     appVersion = BuildConfig.VERSION_NAME,
@@ -215,30 +246,23 @@ fun SettingsContent(
 }
 
 @Composable
-private fun SettingsOfflineBanner() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = PaperCardDefaults.botanicalWashColors(),
-        border = PaperCardDefaults.hairlineBorder(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-        elevation = PaperCardDefaults.cardElevation(),
+private fun SettingsOfflineCaption() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(Spacing.m),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.CloudOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(ICON_GLYPH_SIZE),
-            )
-            Text(
-                text = stringResource(R.string.settings_offline_banner),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-        }
+        Icon(
+            imageVector = Icons.Filled.CloudOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource(R.string.settings_offline_banner),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -251,46 +275,41 @@ private fun DisplaySettingsSection(
     onSelectUnitSystem: (UnitSystem) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        SettingsSectionHeader(R.string.settings_section_display)
-        Card(
-            modifier = Modifier.fillMaxWidth().testTag("settings_display_card"),
-            colors = PaperCardDefaults.sheetColors(),
-            border = PaperCardDefaults.hairlineBorder(),
-            elevation = PaperCardDefaults.cardElevation(),
-        ) {
-            Column(modifier = Modifier.padding(Spacing.l), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                SettingsChipGroup(
-                    icon = Icons.Filled.Language,
-                    labelRes = R.string.preferences_language_label,
-                    options = AppLanguage.entries,
-                    selected = selectedLanguage,
-                    optionLabel = { settingsLanguageLabel(it) },
-                    optionTag = { "settings_lang_${it.name.lowercase()}" },
-                    onSelect = onSelectLanguage,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsChipGroup(
-                    icon = Icons.Filled.Straighten,
-                    labelRes = R.string.preferences_units_label,
-                    hintRes = R.string.settings_units_hint,
-                    options = UnitSystem.entries,
-                    selected = unitSystem,
-                    optionLabel = { settingsUnitLabel(it) },
-                    optionTag = { "settings_unit_${it.id}" },
-                    onSelect = onSelectUnitSystem,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsChipGroup(
-                    icon = Icons.Filled.Palette,
-                    labelRes = R.string.preferences_theme_label,
-                    options = ThemeMode.entries,
-                    selected = themeMode,
-                    optionLabel = { settingsThemeLabel(it) },
-                    optionTag = { "settings_theme_${it.id}" },
-                    onSelect = onSelectThemeMode,
-                )
-            }
+    SettingsSectionCard(
+        titleRes = R.string.settings_section_display,
+        cardModifier = Modifier.testTag("settings_display_card"),
+    ) {
+        Column(modifier = Modifier.padding(Spacing.l), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+            SettingsChipGroup(
+                icon = Icons.Filled.Language,
+                labelRes = R.string.preferences_language_label,
+                options = AppLanguage.entries,
+                selected = selectedLanguage,
+                optionLabel = { settingsLanguageLabel(it) },
+                optionTag = { "settings_lang_${it.name.lowercase()}" },
+                onSelect = onSelectLanguage,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsChipGroup(
+                icon = Icons.Filled.Straighten,
+                labelRes = R.string.preferences_units_label,
+                hintRes = R.string.settings_units_hint,
+                options = UnitSystem.entries,
+                selected = unitSystem,
+                optionLabel = { settingsUnitLabel(it) },
+                optionTag = { "settings_unit_${it.id}" },
+                onSelect = onSelectUnitSystem,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsChipGroup(
+                icon = Icons.Filled.Palette,
+                labelRes = R.string.preferences_theme_label,
+                options = ThemeMode.entries,
+                selected = themeMode,
+                optionLabel = { settingsThemeLabel(it) },
+                optionTag = { "settings_theme_${it.id}" },
+                onSelect = onSelectThemeMode,
+            )
         }
     }
 }
@@ -317,6 +336,7 @@ private fun <T> SettingsChipGroup(
         )
     }
     FlowRow(
+        modifier = Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
@@ -328,6 +348,7 @@ private fun <T> SettingsChipGroup(
                 modifier =
                     Modifier
                         .sizeIn(minHeight = TouchTarget.minimum)
+                        .semantics { role = Role.RadioButton }
                         .testTag(optionTag(option)),
             )
         }
@@ -338,6 +359,7 @@ private fun <T> SettingsChipGroup(
 private fun GardenAndRemindersSection(
     remindersEnabled: Boolean,
     reminderFrequency: ReminderFrequency,
+    onOpenReminders: () -> Unit,
     onOpenGardenPreferences: () -> Unit,
 ) {
     val badgeText =
@@ -349,35 +371,27 @@ private fun GardenAndRemindersSection(
         } else {
             stringResource(R.string.settings_reminders_badge_off)
         }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        SettingsSectionHeader(R.string.settings_section_garden)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = PaperCardDefaults.sheetColors(),
-            border = PaperCardDefaults.hairlineBorder(),
-            elevation = PaperCardDefaults.cardElevation(),
-        ) {
-            Column {
-                SettingsNavigationRow(
-                    icon = Icons.Filled.Notifications,
-                    titleRes = R.string.settings_reminders_row_title,
-                    subtitleRes = R.string.settings_reminders_row_subtitle,
-                    trailingBadge = badgeText,
-                    testTag = "settings_reminders_row",
-                    onClick = onOpenGardenPreferences,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = Spacing.l),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                SettingsNavigationRow(
-                    icon = Icons.Filled.Tune,
-                    titleRes = R.string.preferences_screen_title,
-                    subtitleRes = R.string.settings_garden_prefs_row_subtitle,
-                    testTag = "settings_garden_preferences_row",
-                    onClick = onOpenGardenPreferences,
-                )
-            }
+    SettingsSectionCard(titleRes = R.string.settings_section_garden) {
+        Column {
+            SettingsNavigationRow(
+                icon = Icons.Filled.Notifications,
+                titleRes = R.string.settings_reminders_row_title,
+                subtitleRes = R.string.settings_reminders_row_subtitle,
+                trailingBadge = badgeText,
+                testTag = "settings_reminders_row",
+                onClick = onOpenReminders,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = Spacing.l),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            SettingsNavigationRow(
+                icon = Icons.Filled.Tune,
+                titleRes = R.string.preferences_screen_title,
+                subtitleRes = R.string.settings_garden_prefs_row_subtitle,
+                testTag = "settings_garden_preferences_row",
+                onClick = onOpenGardenPreferences,
+            )
         }
     }
 }
@@ -387,34 +401,26 @@ private fun BackupAndDataSection(
     onOpenBackup: () -> Unit,
     onOpenPlantImportExport: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        SettingsSectionHeader(R.string.settings_section_data)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = PaperCardDefaults.sheetColors(),
-            border = PaperCardDefaults.hairlineBorder(),
-            elevation = PaperCardDefaults.cardElevation(),
-        ) {
-            Column {
-                SettingsNavigationRow(
-                    icon = Icons.Filled.Download,
-                    titleRes = R.string.import_export_title,
-                    subtitleRes = R.string.settings_backup_row_subtitle,
-                    testTag = "settings_backup_row",
-                    onClick = onOpenBackup,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = Spacing.l),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                SettingsNavigationRow(
-                    icon = Icons.Filled.Eco,
-                    titleRes = R.string.settings_plant_transfer_row_title,
-                    subtitleRes = R.string.settings_plant_transfer_row_subtitle,
-                    testTag = "settings_plant_transfer_row",
-                    onClick = onOpenPlantImportExport,
-                )
-            }
+    SettingsSectionCard(titleRes = R.string.settings_section_data) {
+        Column {
+            SettingsNavigationRow(
+                icon = Icons.Filled.Download,
+                titleRes = R.string.import_export_title,
+                subtitleRes = R.string.settings_backup_row_subtitle,
+                testTag = "settings_backup_row",
+                onClick = onOpenBackup,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = Spacing.l),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            SettingsNavigationRow(
+                icon = Icons.Filled.Eco,
+                titleRes = R.string.settings_plant_transfer_row_title,
+                subtitleRes = R.string.settings_plant_transfer_row_subtitle,
+                testTag = "settings_plant_transfer_row",
+                onClick = onOpenPlantImportExport,
+            )
         }
     }
 }
@@ -424,48 +430,52 @@ private fun HelpAndAboutSection(
     onOpenHelp: () -> Unit,
     onOpenSources: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        SettingsSectionHeader(R.string.settings_section_help)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = PaperCardDefaults.sheetColors(),
-            border = PaperCardDefaults.hairlineBorder(),
-            elevation = PaperCardDefaults.cardElevation(),
-        ) {
-            Column {
-                SettingsNavigationRow(
-                    icon = Icons.AutoMirrored.Filled.HelpOutline,
-                    titleRes = R.string.settings_help_row_title,
-                    subtitleRes = R.string.settings_help_row_subtitle,
-                    testTag = "settings_help_row",
-                    onClick = onOpenHelp,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = Spacing.l),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                SettingsNavigationRow(
-                    icon = Icons.AutoMirrored.Filled.MenuBook,
-                    titleRes = R.string.sources_screen_title,
-                    subtitleRes = R.string.settings_sources_row_subtitle,
-                    testTag = "settings_sources_row",
-                    onClick = onOpenSources,
-                )
-            }
+    SettingsSectionCard(titleRes = R.string.settings_section_help) {
+        Column {
+            SettingsNavigationRow(
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                titleRes = R.string.settings_help_row_title,
+                subtitleRes = R.string.settings_help_row_subtitle,
+                testTag = "settings_help_row",
+                onClick = onOpenHelp,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = Spacing.l),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            SettingsNavigationRow(
+                icon = Icons.AutoMirrored.Filled.MenuBook,
+                titleRes = R.string.sources_screen_title,
+                subtitleRes = R.string.settings_sources_row_subtitle,
+                testTag = "settings_sources_row",
+                onClick = onOpenSources,
+            )
         }
     }
 }
 
 @Composable
-private fun SettingsSectionHeader(
+private fun SettingsSectionCard(
     @StringRes titleRes: Int,
+    cardModifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
 ) {
-    Text(
-        text = stringResource(titleRes),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = Spacing.xs),
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Text(
+            text = stringResource(titleRes),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = Spacing.xs),
+        )
+        Card(
+            modifier = cardModifier.fillMaxWidth(),
+            colors = PaperCardDefaults.sheetColors(),
+            border = PaperCardDefaults.hairlineBorder(),
+            elevation = PaperCardDefaults.cardElevation(),
+        ) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -583,7 +593,7 @@ private fun settingsThemeLabel(mode: ThemeMode): String =
     }
 
 @StringRes
-private fun reminderFrequencyLabelRes(frequency: ReminderFrequency): Int =
+internal fun reminderFrequencyLabelRes(frequency: ReminderFrequency): Int =
     when (frequency) {
         ReminderFrequency.DAILY -> R.string.preferences_reminders_freq_daily
         ReminderFrequency.EVERY_THREE_DAYS -> R.string.preferences_reminders_freq_every_three_days

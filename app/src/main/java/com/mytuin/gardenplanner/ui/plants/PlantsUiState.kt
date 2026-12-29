@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.plants
 
+import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -77,12 +78,18 @@ data class UserPlantSummaryItem(
     val cultivarName: String?,
     val spaceName: String?,
     val canonicalPlantName: String? = null,
+    val parentPlantFamily: String? = null,
+    val parentPlantIconKey: String? = null,
+    val cultivarIconKey: String? = null,
 )
 
 data class PlantsUiState(
     val selectedTab: PlantsTab = PlantsTab.MY_PLANTS,
     val isLoading: Boolean = true,
     val hasError: Boolean = false,
+    val myPlantsError: Boolean = false,
+    val rotationGroupsError: Boolean = false,
+    val suitabilityError: Boolean = false,
     val searchQuery: String = "",
     val selectedCategory: PlantCategory = PlantCategory.ALL,
     val filters: PlantFilterState = PlantFilterState(),
@@ -100,4 +107,5 @@ data class PlantsUiState(
     val isSavingCultivar: Boolean = false,
     val cultivarSaveError: String? = null,
     val cultivarSaveErrorRes: Int? = null,
+    val unitSystem: UnitSystem = UnitSystem.DEFAULT,
 )

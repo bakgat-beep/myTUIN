@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -24,10 +26,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,6 +41,7 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.ErrorState
+import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,49 +54,19 @@ fun SpatialObjectsListScreen(
     viewModel: SpatialObjectsListViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val ready = uiState as? SpatialObjectsListUiState.Ready
     Scaffold(
-        modifier = modifier,
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.spatial_objects_list_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back_action),
-                        )
-                    }
-                },
-                actions = {
-                    val ready = uiState as? SpatialObjectsListUiState.Ready
-                    if (ready != null) {
-                        IconButton(onClick = viewModel::toggleShowArchived) {
-                            Icon(
-                                imageVector =
-                                    if (ready.showArchived) {
-                                        Icons.Filled.VisibilityOff
-                                    } else {
-                                        Icons.Filled.Visibility
-                                    },
-                                contentDescription =
-                                    stringResource(
-                                        if (ready.showArchived) {
-                                            R.string.spatial_objects_list_hide_archived
-                                        } else {
-                                            R.string.spatial_objects_list_show_archived
-                                        },
-                                    ),
-                            )
-                        }
-                        IconButton(onClick = onCreateObject) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription =
-                                    stringResource(R.string.spatial_objects_list_create_action),
-                            )
-                        }
-                    }
-                },
+            SpatialObjectsListTopBar(
+                scrollBehavior = scrollBehavior,
+                showActions = ready != null,
+                showArchived = ready?.showArchived == true,
+                onNavigateBack = onNavigateBack,
+                onToggleShowArchived = viewModel::toggleShowArchived,
+                onCreateObject = onCreateObject,
             )
         },
     ) { innerPadding ->
@@ -97,9 +74,63 @@ fun SpatialObjectsListScreen(
             uiState = uiState,
             onCreateObject = onCreateObject,
             onObjectClick = onObjectClick,
+            onRetry = viewModel::retry,
             modifier = Modifier.padding(innerPadding),
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList")
+@Composable
+private fun SpatialObjectsListTopBar(
+    scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior,
+    showActions: Boolean,
+    showArchived: Boolean,
+    onNavigateBack: () -> Unit,
+    onToggleShowArchived: () -> Unit,
+    onCreateObject: () -> Unit,
+) {
+    TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+        title = { Text(stringResource(R.string.spatial_objects_list_title)) },
+        navigationIcon = {
+            IconButton(onClick = onNavigateBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back_action),
+                )
+            }
+        },
+        actions = {
+            if (showActions) {
+                IconButton(onClick = onToggleShowArchived) {
+                    Icon(
+                        imageVector = if (showArchived) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription =
+                            stringResource(
+                                if (showArchived) {
+                                    R.string.spatial_objects_list_hide_archived
+                                } else {
+                                    R.string.spatial_objects_list_show_archived
+                                },
+                            ),
+                    )
+                }
+                IconButton(onClick = onCreateObject) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.spatial_objects_list_create_action),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -108,6 +139,7 @@ fun SpatialObjectsListContent(
     onCreateObject: () -> Unit,
     onObjectClick: (spatialObjectId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     when (uiState) {
         SpatialObjectsListUiState.Loading ->
@@ -141,6 +173,7 @@ fun SpatialObjectsListContent(
         SpatialObjectsListUiState.Error ->
             ErrorState(
                 message = stringResource(R.string.spatial_objects_list_error),
+                onRetry = onRetry,
                 modifier = modifier,
             )
     }
@@ -167,30 +200,38 @@ private fun SpatialObjectRow(
 ) {
     val typeLabel = stringResource(infrastructureTypeLabelRes(obj.objectType))
     val displayName = spatialObjectDisplayName(obj.name, typeLabel)
-    Column(
+    Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m)
+                .testTag("spatial_object_row_${obj.id}"),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = displayName,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (obj.name != null) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
             Text(
-                text = typeLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = displayName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
+            if (obj.name != null) {
+                Text(
+                    text = typeLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusPill(text = stringResource(statusLabelRes(obj.status)))
         }
-        Text(
-            text = stringResource(statusLabelRes(obj.status)),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

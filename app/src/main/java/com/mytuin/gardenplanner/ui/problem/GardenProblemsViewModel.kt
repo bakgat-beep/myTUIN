@@ -1,14 +1,18 @@
 package com.mytuin.gardenplanner.ui.problem
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import com.mytuin.gardenplanner.domain.model.garden.NewProblem
 import com.mytuin.gardenplanner.domain.model.garden.Problem
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
 import com.mytuin.gardenplanner.domain.usecases.problem.ArchiveProblem
 import com.mytuin.gardenplanner.domain.usecases.problem.CreateProblem
+import com.mytuin.gardenplanner.domain.usecases.problem.RestoreProblem
 import com.mytuin.gardenplanner.domain.usecases.problem.UpdateProblemStatus
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemCategory
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
@@ -59,6 +63,7 @@ data class GardenProblemsUiState(
     val problems: List<Problem> = emptyList(),
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -70,8 +75,10 @@ class GardenProblemsViewModel
         private val createProblem: CreateProblem,
         private val updateProblemStatus: UpdateProblemStatus,
         private val archiveProblem: ArchiveProblem,
+        private val restoreProblem: RestoreProblem,
     ) : ViewModel() {
         private val targetScope = MutableStateFlow<ProblemTargetScope>(ProblemTargetScope.None)
+        private val inFlightActionIds = mutableSetOf<String>()
         private val _uiState = MutableStateFlow(GardenProblemsUiState())
         val uiState: StateFlow<GardenProblemsUiState> = _uiState.asStateFlow()
 
@@ -94,6 +101,7 @@ class GardenProblemsViewModel
                         }
                     }.catch { e ->
                         Log.w(TAG, "Failed to observe scoped problems", e)
+                        _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.problems_error_load) }
                     }.collect { problems ->
                         _uiState.update { it.copy(problems = problems) }
                     }
@@ -129,11 +137,11 @@ class GardenProblemsViewModel
             if (_uiState.value.isSaving) return
             val trimmedName = request.name.trim()
             if (trimmedName.isEmpty()) {
-                _uiState.update { it.copy(errorMessage = "Enter an issue title") }
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.problems_name_error) }
                 return
             }
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
                     createProblem(
                         NewProblem(
@@ -151,12 +159,14 @@ class GardenProblemsViewModel
                     _uiState.update { it.copy(isSaving = false) }
                     onSuccess()
                 } catch (e: DomainError) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to record issue.") }
+                    setError(e, R.string.problems_error_save, clearSaving = true)
                 } catch (e: IllegalArgumentException) {
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to record issue.") }
+                    setError(e, R.string.problems_error_save, clearSaving = true)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to record issue", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to record issue.") }
+                    _uiState.update {
+                        it.copy(isSaving = false, errorMessage = null, errorMessageRes = R.string.problems_error_save)
+                    }
                 }
             }
         }
@@ -166,19 +176,23 @@ class GardenProblemsViewModel
             status: ProblemStatus,
             onSuccess: () -> Unit = {},
         ) {
+            val actionKey = "status_$problemId"
+            if (!inFlightActionIds.add(actionKey)) return
             viewModelScope.launch {
                 try {
                     updateProblemStatus(problemId, status)
                     onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update problem status", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update issue.") }
+                    setError(e, R.string.problems_error_update)
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update problem status", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to update issue.") }
+                    setError(e, R.string.problems_error_update)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update problem status", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to update issue.") }
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.problems_error_update) }
+                } finally {
+                    inFlightActionIds.remove(actionKey)
                 }
             }
         }
@@ -187,25 +201,69 @@ class GardenProblemsViewModel
             problemId: String,
             onSuccess: () -> Unit = {},
         ) {
+            val actionKey = "archive_$problemId"
+            if (!inFlightActionIds.add(actionKey)) return
             viewModelScope.launch {
                 try {
                     archiveProblem(problemId)
                     onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to archive problem", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to archive issue.") }
+                    setError(e, R.string.problems_error_archive)
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to archive problem", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Failed to archive issue.") }
+                    setError(e, R.string.problems_error_archive)
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to archive problem", e)
-                    _uiState.update { it.copy(errorMessage = "Failed to archive issue.") }
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.problems_error_archive) }
+                } finally {
+                    inFlightActionIds.remove(actionKey)
+                }
+            }
+        }
+
+        fun restore(
+            problemId: String,
+            onSuccess: () -> Unit = {},
+        ) {
+            val actionKey = "restore_$problemId"
+            if (!inFlightActionIds.add(actionKey)) return
+            viewModelScope.launch {
+                try {
+                    restoreProblem(problemId)
+                    onSuccess()
+                } catch (e: DomainError) {
+                    Log.w(TAG, "Failed to restore problem", e)
+                    setError(e, R.string.problems_error_update)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Failed to restore problem", e)
+                    setError(e, R.string.problems_error_update)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Failed to restore problem", e)
+                    _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.problems_error_update) }
+                } finally {
+                    inFlightActionIds.remove(actionKey)
                 }
             }
         }
 
         fun clearError() {
-            _uiState.update { it.copy(errorMessage = null) }
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+        }
+
+        private fun setError(
+            error: Throwable,
+            @StringRes fallbackRes: Int,
+            clearSaving: Boolean = false,
+        ) {
+            val safe = safeUserErrorMessage(error)
+            _uiState.update {
+                it.copy(
+                    isSaving = if (clearSaving) false else it.isSaving,
+                    errorMessage = safe,
+                    errorMessageRes = if (safe == null) fallbackRes else null,
+                )
+            }
         }
 
         private companion object {

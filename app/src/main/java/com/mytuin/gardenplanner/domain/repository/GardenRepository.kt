@@ -51,4 +51,17 @@ interface GardenRepository {
         id: String,
         restoredAt: Long,
     )
+
+    suspend fun updateFrostProfile(
+        id: String,
+        lastSpringFrostMonth: Int?,
+        lastSpringFrostDay: Int?,
+        firstAutumnFrostMonth: Int?,
+        firstAutumnFrostDay: Int?,
+        hardinessZone: String?,
+        userConfirmed: Boolean,
+        updatedAt: Long,
+    ) {
+        // Default no-op preserves existing test fakes; implemented by GardenRepositoryImpl.
+    }
 }

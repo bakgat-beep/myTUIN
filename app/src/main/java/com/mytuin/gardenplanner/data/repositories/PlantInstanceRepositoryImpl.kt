@@ -77,10 +77,19 @@ class PlantInstanceRepositoryImpl
 
         override suspend fun getPlantInstance(id: String): PlantInstance? = plantInstanceDao.getById(id)?.toDomain()
 
+        override suspend fun getExistingIds(ids: Collection<String>): Set<String> {
+            if (ids.isEmpty()) return emptySet()
+            val result = HashSet<String>()
+            ids.distinct().chunked(500).forEach { chunk ->
+                result.addAll(plantInstanceDao.getExistingIds(chunk))
+            }
+            return result
+        }
+
         override suspend fun insert(plantInstance: PlantInstance) {
             requireGardenExists(plantInstance.gardenId)
             requirePlantExists(plantInstance.plantId)
-            plantInstance.cultivarId?.let { requireCultivarExists(it) }
+            plantInstance.cultivarId?.let { requireCultivarForPlant(it, plantInstance.plantId) }
             plantInstance.growingSpaceId?.let { requireGrowingSpaceInGarden(it, plantInstance.gardenId) }
             plantInstance.spatialObjectId?.let { requireSpatialObjectInGarden(it, plantInstance.gardenId) }
             try {
@@ -99,7 +108,12 @@ class PlantInstanceRepositoryImpl
             details: PlantInstanceDetailsUpdate,
             updatedAt: Long,
         ) {
-            details.cultivarId?.let { requireCultivarExists(it) }
+            details.cultivarId?.let { cultivarId ->
+                val current =
+                    plantInstanceDao.getById(id)
+                        ?: throw NotFoundError("PlantInstance", id)
+                requireCultivarForPlant(cultivarId, current.plant_id)
+            }
             if (details.quantity != null && details.quantity <= 0) {
                 throw ValidationError(field = "quantity", reason = "Quantity must be positive")
             }
@@ -131,6 +145,7 @@ class PlantInstanceRepositoryImpl
                             ?.let { (it / NANOS_PER_MILLI).toInt() },
                     plantingStock = details.plantingStock,
                     notes = details.notes,
+                    iconKey = details.iconKey,
                     updatedAt = updatedAt,
                 )
             if (rows == 0) {
@@ -227,12 +242,22 @@ class PlantInstanceRepositoryImpl
                 )
         }
 
-        private suspend fun requireCultivarExists(cultivarId: String) {
-            cultivarDao.getById(cultivarId)
-                ?: throw ValidationError(
+        private suspend fun requireCultivarForPlant(
+            cultivarId: String,
+            plantId: String,
+        ) {
+            val cultivar =
+                cultivarDao.getById(cultivarId)
+                    ?: throw ValidationError(
+                        field = "cultivar_id",
+                        reason = "Cultivar does not exist: $cultivarId",
+                    )
+            if (cultivar.plant_id != plantId) {
+                throw ValidationError(
                     field = "cultivar_id",
-                    reason = "Cultivar does not exist: $cultivarId",
+                    reason = "Cultivar $cultivarId belongs to a different plant",
                 )
+            }
         }
 
         private suspend fun requireGrowingSpaceInGarden(

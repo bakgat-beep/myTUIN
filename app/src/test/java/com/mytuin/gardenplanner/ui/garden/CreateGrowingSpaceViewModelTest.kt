@@ -181,7 +181,9 @@ class CreateGrowingSpaceViewModelTest {
                 )
 
             advanceUntilIdle()
-            vm.save(sampleFormData())
+            assertEquals(0, localGardenRepo.snapshot().size)
+
+            vm.save(sampleFormData(), defaultGardenName = "My Garden")
             advanceUntilIdle()
 
             assertEquals("space_auto_1", vm.uiState.value.savedSpaceId)

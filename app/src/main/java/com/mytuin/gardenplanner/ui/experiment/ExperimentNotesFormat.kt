@@ -10,12 +10,17 @@ object ExperimentNotesFormat {
     private const val OBSERVED_HEADER = "Observed result:"
     private const val CONCLUSION_HEADER = "Garden conclusion:"
 
+    private val OBSERVED_REGEX = Regex("(?m)^${Regex.escape(OBSERVED_HEADER)}")
+    private val CONCLUSION_REGEX = Regex("(?m)^${Regex.escape(CONCLUSION_HEADER)}")
+
     fun parse(raw: String?): ParsedExperimentNotes {
         if (raw.isNullOrBlank()) {
             return ParsedExperimentNotes("", "", "")
         }
-        val obsIdx = raw.indexOf(OBSERVED_HEADER)
-        val concIdx = raw.indexOf(CONCLUSION_HEADER)
+        val obsMatch = OBSERVED_REGEX.find(raw)
+        val concMatch = CONCLUSION_REGEX.find(raw)
+        val obsIdx = obsMatch?.range?.first ?: -1
+        val concIdx = concMatch?.range?.first ?: -1
         if (obsIdx == -1 && concIdx == -1) {
             return ParsedExperimentNotes(setupNotes = raw.trim(), observedResult = "", conclusion = "")
         }

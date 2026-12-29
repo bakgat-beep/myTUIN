@@ -157,6 +157,9 @@ class GardenMapViewModelTest {
         recommendationRepo: com.mytuin.gardenplanner.domain.repository.RecommendationRepository =
             com.mytuin.gardenplanner.testdoubles
                 .FakeRecommendationRepository(),
+        displayPreferencesRepo: com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository =
+            com.mytuin.gardenplanner.testdoubles
+                .FakeDisplayPreferencesRepository(),
     ): GardenMapViewModel =
         GardenMapViewModel(
             observeActiveGarden = ObserveActiveGarden(gardenRepo, activeGardenRepo),
@@ -230,13 +233,16 @@ class GardenMapViewModelTest {
                     clock =
                         com.mytuin.gardenplanner.testdoubles
                             .FakeClock(1_000_000L),
+                    computeDispatcher = dispatcher,
                 ),
             soilProfileEstimator =
                 com.mytuin.gardenplanner.domain.recommendations
                     .SoilProfileEstimator(),
+            displayPreferencesRepository = displayPreferencesRepo,
             clock =
                 com.mytuin.gardenplanner.testdoubles
                     .FakeClock(1_000_000L),
+            computeDispatcher = dispatcher,
         )
 
     @Test
@@ -1273,6 +1279,77 @@ class GardenMapViewModelTest {
             val ready = vm.uiState.value as GardenMapUiState.Ready
             val spaceKind = ready.shapes.first { it.id == "space_1" }.kind as MapShapeKind.GrowingSpace
             assertEquals("1 exp", spaceKind.overlayBadge)
+            job.cancel()
+        }
+
+    @Test
+    fun `switchGarden resets lifecycle toggles overlays and layer visibility`() =
+        runTest {
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val vm = createViewModel(gardenRepo = gardenRepo)
+            vm.setShowAreas(false)
+            vm.setShowPlants(false)
+            vm.setShowPlannedPlants(false)
+            vm.setShowHistoricalPlants(true)
+            vm.setThematicOverlay(MapThematicOverlay.SOIL)
+            vm.switchGarden("garden_2")
+            testScheduler.advanceUntilIdle()
+            assertEquals(MapFilterState(), vm.filterState.value)
+        }
+
+    @Test
+    fun `setMapBasemap persists selection and updates StateFlow`() =
+        runTest {
+            val prefsRepo =
+                com.mytuin.gardenplanner.testdoubles
+                    .FakeDisplayPreferencesRepository()
+            val vm = createViewModel(displayPreferencesRepo = prefsRepo)
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.mapBasemap.collect {} }
+            testScheduler.advanceUntilIdle()
+            assertEquals(com.mytuin.gardenplanner.domain.display.MapBasemap.DEFAULT, vm.mapBasemap.value)
+
+            vm.setMapBasemap(com.mytuin.gardenplanner.domain.display.MapBasemap.STREET)
+            testScheduler.advanceUntilIdle()
+            assertEquals(com.mytuin.gardenplanner.domain.display.MapBasemap.STREET, vm.mapBasemap.value)
+
+            vm.setMapBasemap(com.mytuin.gardenplanner.domain.display.MapBasemap.NONE)
+            testScheduler.advanceUntilIdle()
+            assertEquals(com.mytuin.gardenplanner.domain.display.MapBasemap.NONE, vm.mapBasemap.value)
+            job.cancel()
+        }
+
+    @Test
+    fun `ready state exposes hasValidCoordinates from active garden`() =
+        runTest {
+            val gardenRepo =
+                FakeGardenRepository().apply {
+                    insert(sampleGarden())
+                }
+            val spaceRepo = FakeGrowingSpaceRepository().apply { insert(sampleSpace("s1")) }
+            val vm = createViewModel(gardenRepo = gardenRepo, spaceRepo = spaceRepo)
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val withCoords = vm.uiState.value as GardenMapUiState.Ready
+            assertTrue(withCoords.hasValidCoordinates)
+
+            gardenRepo.updateLocation(
+                id = "garden_1",
+                location =
+                    com.mytuin.gardenplanner.domain.model.garden.NewGardenLocation(
+                        countryCode = "NZ",
+                        region = null,
+                        locality = null,
+                        latitude = null,
+                        longitude = null,
+                        timezone = null,
+                        hemisphere = Hemisphere.SOUTHERN,
+                    ),
+                updatedAt = 2L,
+            )
+            testScheduler.advanceUntilIdle()
+            val withoutCoords = vm.uiState.value as GardenMapUiState.Ready
+            assertEquals(false, withoutCoords.hasValidCoordinates)
             job.cancel()
         }
 }

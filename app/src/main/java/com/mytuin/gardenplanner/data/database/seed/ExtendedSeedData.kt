@@ -59,9 +59,9 @@ object ExtendedSeedData {
     ): String =
         """
         INSERT INTO cultivar (
-            id, plant_id, name, description, notes, status, created_at, updated_at
+            id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
         ) VALUES (
-            '$id', '$plantId', '$name', '$description', '$notes', 'active', 0, 0
+            '$id', '$plantId', '$name', '$description', '$notes', 'built_in', 'active', 0, 0
         )
         """.trimIndent()
 

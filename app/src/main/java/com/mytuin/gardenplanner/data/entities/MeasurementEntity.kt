@@ -63,6 +63,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
     indices = [
         Index(value = ["garden_id"]),
         Index(value = ["measured_at_epoch_day"]),
+        Index(value = ["garden_id", "measured_at_epoch_day"]),
         Index(value = ["property"]),
         Index(value = ["area_id"]),
         Index(value = ["growing_space_id"]),

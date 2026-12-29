@@ -61,6 +61,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
         Index(value = ["garden_id"]),
         Index(value = ["activity_id"]),
         Index(value = ["date_epoch_day"]),
+        Index(value = ["garden_id", "date_epoch_day"]),
         Index(value = ["plant_instance_id"]),
         Index(value = ["growing_space_id"]),
     ],

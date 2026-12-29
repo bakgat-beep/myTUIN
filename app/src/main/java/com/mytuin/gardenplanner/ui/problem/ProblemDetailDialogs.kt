@@ -16,9 +16,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -32,6 +34,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ProblemEvidenceDirection
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemPriority
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemStatus
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.labels.confidenceLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.observationTypeLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemCategoryLabelRes
@@ -40,12 +43,8 @@ import com.mytuin.gardenplanner.ui.components.labels.problemPriorityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemSeverityLabelRes
 import com.mytuin.gardenplanner.ui.components.labels.problemStatusLabelRes
 import com.mytuin.gardenplanner.ui.theme.Spacing
-import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-
-private val OBS_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
 private val EDIT_PROBLEM_CATEGORIES =
     listOf(
@@ -56,6 +55,8 @@ private val EDIT_PROBLEM_CATEGORIES =
         ProblemCategory.SOIL_PROBLEM,
         ProblemCategory.WEATHER_DAMAGE,
         ProblemCategory.WEED,
+        ProblemCategory.GROWTH_PROBLEM,
+        ProblemCategory.ANIMAL_DAMAGE,
         ProblemCategory.ENVIRONMENTAL_STRESS,
         ProblemCategory.PHYSICAL_DAMAGE,
         ProblemCategory.OTHER,
@@ -70,20 +71,6 @@ private val EDIT_PROBLEM_STATUSES =
         ProblemStatus.RESOLVED,
         ProblemStatus.RECURRING,
     )
-
-private class EditProblemDraft(
-    problem: Problem,
-) {
-    var name by mutableStateOf(problem.name)
-    var category by mutableStateOf(problem.problemType)
-    var status by mutableStateOf(problem.status)
-    var severity by mutableStateOf(problem.severity)
-    var priority by mutableStateOf(problem.priority)
-    var confidence by mutableStateOf(problem.confidence)
-    var description by mutableStateOf(problem.description.orEmpty())
-    var notes by mutableStateOf(problem.notes.orEmpty())
-    var correctionReason by mutableStateOf("")
-}
 
 @Composable
 internal fun EditProblemDialog(
@@ -101,28 +88,80 @@ internal fun EditProblemDialog(
         correctionReason: String?,
     ) -> Unit,
     isSaving: Boolean = false,
+    errorMessage: String? = null,
 ) {
-    val draft = remember(problem.id) { EditProblemDraft(problem) }
+    var name by rememberSaveable(problem.id) { mutableStateOf(problem.name) }
+    var categoryName by rememberSaveable(problem.id) { mutableStateOf(problem.problemType.name) }
+    var statusName by rememberSaveable(problem.id) { mutableStateOf(problem.status.name) }
+    var severityName by rememberSaveable(problem.id) { mutableStateOf(problem.severity?.name) }
+    var priorityName by rememberSaveable(problem.id) { mutableStateOf(problem.priority?.name) }
+    var confidenceName by rememberSaveable(problem.id) { mutableStateOf(problem.confidence?.name) }
+    var description by rememberSaveable(problem.id) { mutableStateOf(problem.description.orEmpty()) }
+    var notes by rememberSaveable(problem.id) { mutableStateOf(problem.notes.orEmpty()) }
+    var correctionReason by rememberSaveable(problem.id) { mutableStateOf("") }
+    var isDirty by rememberSaveable(problem.id) { mutableStateOf(false) }
+
+    LaunchedEffect(problem, isDirty) {
+        if (!isDirty) {
+            name = problem.name
+            categoryName = problem.problemType.name
+            statusName = problem.status.name
+            severityName = problem.severity?.name
+            priorityName = problem.priority?.name
+            confidenceName = problem.confidence?.name
+            description = problem.description.orEmpty()
+            notes = problem.notes.orEmpty()
+        }
+    }
+
+    val category = runCatching { ProblemCategory.valueOf(categoryName) }.getOrDefault(problem.problemType)
+    val status = runCatching { ProblemStatus.valueOf(statusName) }.getOrDefault(problem.status)
+    val severity = severityName?.let { runCatching { ProblemSeverity.valueOf(it) }.getOrNull() }
+    val priority = priorityName?.let { runCatching { ProblemPriority.valueOf(it) }.getOrNull() }
+    val confidence = confidenceName?.let { runCatching { Confidence.valueOf(it) }.getOrNull() }
+
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.problem_detail_edit_title)) },
-        text = { EditProblemBody(draft = draft) },
+        text = {
+            EditProblemBody(
+                name = name,
+                onNameChange = { name = it; isDirty = true },
+                category = category,
+                onCategoryChange = { categoryName = it.name; isDirty = true },
+                status = status,
+                onStatusChange = { statusName = it.name; isDirty = true },
+                severity = severity,
+                onSeverityChange = { severityName = it?.name; isDirty = true },
+                priority = priority,
+                onPriorityChange = { priorityName = it?.name; isDirty = true },
+                confidence = confidence,
+                onConfidenceChange = { confidenceName = it?.name; isDirty = true },
+                description = description,
+                onDescriptionChange = { description = it; isDirty = true },
+                notes = notes,
+                onNotesChange = { notes = it; isDirty = true },
+                correctionReason = correctionReason,
+                onCorrectionReasonChange = { correctionReason = it; isDirty = true },
+                errorMessage = errorMessage,
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = {
                     onSave(
-                        draft.name,
-                        draft.category,
-                        draft.status,
-                        draft.severity,
-                        draft.priority,
-                        draft.confidence,
-                        draft.description,
-                        draft.notes,
-                        draft.correctionReason,
+                        name,
+                        category,
+                        status,
+                        severity,
+                        priority,
+                        confidence,
+                        description,
+                        notes,
+                        correctionReason,
                     )
                 },
-                enabled = !isSaving && draft.name.isNotBlank(),
+                enabled = !isSaving && name.isNotBlank(),
                 modifier = Modifier.testTag("edit_problem_save_button"),
             ) {
                 Text(stringResource(R.string.form_action_save))
@@ -136,47 +175,88 @@ internal fun EditProblemDialog(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
-private fun EditProblemBody(draft: EditProblemDraft) {
+private fun EditProblemBody(
+    name: String,
+    onNameChange: (String) -> Unit,
+    category: ProblemCategory,
+    onCategoryChange: (ProblemCategory) -> Unit,
+    status: ProblemStatus,
+    onStatusChange: (ProblemStatus) -> Unit,
+    severity: ProblemSeverity?,
+    onSeverityChange: (ProblemSeverity?) -> Unit,
+    priority: ProblemPriority?,
+    onPriorityChange: (ProblemPriority?) -> Unit,
+    confidence: Confidence?,
+    onConfidenceChange: (Confidence?) -> Unit,
+    description: String,
+    onDescriptionChange: (String) -> Unit,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    correctionReason: String,
+    onCorrectionReasonChange: (String) -> Unit,
+    errorMessage: String?,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         OutlinedTextField(
-            value = draft.name,
-            onValueChange = { draft.name = it },
+            value = name,
+            onValueChange = onNameChange,
             label = { Text(stringResource(R.string.problems_name_label)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("edit_problem_name_input"),
         )
-        EditProblemCategoryAndStatus(draft = draft)
-        EditProblemAssessmentChips(draft = draft)
+        EditProblemCategoryAndStatus(
+            category = category,
+            onCategoryChange = onCategoryChange,
+            status = status,
+            onStatusChange = onStatusChange,
+        )
+        EditProblemAssessmentChips(
+            severity = severity,
+            onSeverityChange = onSeverityChange,
+            priority = priority,
+            onPriorityChange = onPriorityChange,
+            confidence = confidence,
+            onConfidenceChange = onConfidenceChange,
+        )
         OutlinedTextField(
-            value = draft.description,
-            onValueChange = { draft.description = it },
+            value = description,
+            onValueChange = onDescriptionChange,
             label = { Text(stringResource(R.string.problem_detail_description_label)) },
             minLines = 2,
             modifier = Modifier.fillMaxWidth().testTag("edit_problem_desc_input"),
         )
         OutlinedTextField(
-            value = draft.notes,
-            onValueChange = { draft.notes = it },
+            value = notes,
+            onValueChange = onNotesChange,
             label = { Text(stringResource(R.string.problems_notes_label)) },
             minLines = 2,
             modifier = Modifier.fillMaxWidth().testTag("edit_problem_notes_input"),
         )
         OutlinedTextField(
-            value = draft.correctionReason,
-            onValueChange = { draft.correctionReason = it },
+            value = correctionReason,
+            onValueChange = onCorrectionReasonChange,
             label = { Text(stringResource(R.string.edit_log_correction_reason_label)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("edit_problem_reason_input"),
         )
+        errorMessage?.let { err ->
+            Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
-private fun EditProblemCategoryAndStatus(draft: EditProblemDraft) {
+private fun EditProblemCategoryAndStatus(
+    category: ProblemCategory,
+    onCategoryChange: (ProblemCategory) -> Unit,
+    status: ProblemStatus,
+    onStatusChange: (ProblemStatus) -> Unit,
+) {
     Text(stringResource(R.string.problems_category_label), style = MaterialTheme.typography.labelMedium)
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -184,8 +264,8 @@ private fun EditProblemCategoryAndStatus(draft: EditProblemDraft) {
     ) {
         EDIT_PROBLEM_CATEGORIES.forEach { cat ->
             FilterChip(
-                selected = draft.category == cat,
-                onClick = { draft.category = cat },
+                selected = category == cat,
+                onClick = { onCategoryChange(cat) },
                 label = { Text(stringResource(problemCategoryLabelRes(cat))) },
             )
         }
@@ -197,8 +277,8 @@ private fun EditProblemCategoryAndStatus(draft: EditProblemDraft) {
     ) {
         EDIT_PROBLEM_STATUSES.forEach { st ->
             FilterChip(
-                selected = draft.status == st,
-                onClick = { draft.status = st },
+                selected = status == st,
+                onClick = { onStatusChange(st) },
                 label = { Text(stringResource(problemStatusLabelRes(st))) },
             )
         }
@@ -206,7 +286,14 @@ private fun EditProblemCategoryAndStatus(draft: EditProblemDraft) {
 }
 
 @Composable
-private fun EditProblemAssessmentChips(draft: EditProblemDraft) {
+private fun EditProblemAssessmentChips(
+    severity: ProblemSeverity?,
+    onSeverityChange: (ProblemSeverity?) -> Unit,
+    priority: ProblemPriority?,
+    onPriorityChange: (ProblemPriority?) -> Unit,
+    confidence: Confidence?,
+    onConfidenceChange: (Confidence?) -> Unit,
+) {
     Text(stringResource(R.string.problems_severity_label), style = MaterialTheme.typography.labelMedium)
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -214,8 +301,8 @@ private fun EditProblemAssessmentChips(draft: EditProblemDraft) {
     ) {
         listOf(ProblemSeverity.MINOR, ProblemSeverity.MODERATE, ProblemSeverity.MAJOR, ProblemSeverity.CRITICAL).forEach { sev ->
             FilterChip(
-                selected = draft.severity == sev,
-                onClick = { draft.severity = sev },
+                selected = severity == sev,
+                onClick = { onSeverityChange(sev) },
                 label = { Text(stringResource(problemSeverityLabelRes(sev))) },
             )
         }
@@ -227,8 +314,8 @@ private fun EditProblemAssessmentChips(draft: EditProblemDraft) {
     ) {
         ProblemPriority.entries.forEach { prio ->
             FilterChip(
-                selected = draft.priority == prio,
-                onClick = { draft.priority = prio },
+                selected = priority == prio,
+                onClick = { onPriorityChange(prio) },
                 label = { Text(stringResource(problemPriorityLabelRes(prio))) },
             )
         }
@@ -240,8 +327,8 @@ private fun EditProblemAssessmentChips(draft: EditProblemDraft) {
     ) {
         Confidence.entries.forEach { conf ->
             FilterChip(
-                selected = draft.confidence == conf,
-                onClick = { draft.confidence = conf },
+                selected = confidence == conf,
+                onClick = { onConfidenceChange(conf) },
                 label = { Text(stringResource(confidenceLabelRes(conf))) },
             )
         }
@@ -257,10 +344,20 @@ internal fun LinkObservationDialog(
     onLink: (observationId: String, direction: ProblemEvidenceDirection?, notes: String?) -> Unit,
     gardenZoneId: ZoneId = ZoneOffset.UTC,
     isSaving: Boolean = false,
+    errorMessage: String? = null,
 ) {
-    var selectedObsId by remember(availableObservations) { mutableStateOf(availableObservations.firstOrNull()?.id) }
-    var selectedDirection by remember { mutableStateOf(ProblemEvidenceDirection.SUPPORTS) }
-    var notes by remember { mutableStateOf("") }
+    var selectedObsId by rememberSaveable { mutableStateOf(availableObservations.firstOrNull()?.id) }
+    var selectedDirectionName by rememberSaveable { mutableStateOf(ProblemEvidenceDirection.SUPPORTS.name) }
+    var notes by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(availableObservations) {
+        if (selectedObsId == null || availableObservations.none { it.id == selectedObsId }) {
+            selectedObsId = availableObservations.firstOrNull()?.id
+        }
+    }
+    val selectedDirection =
+        runCatching { ProblemEvidenceDirection.valueOf(selectedDirectionName) }
+            .getOrDefault(ProblemEvidenceDirection.SUPPORTS)
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -272,9 +369,10 @@ internal fun LinkObservationDialog(
                 selectedObsId = selectedObsId,
                 onSelectObs = { selectedObsId = it },
                 selectedDirection = selectedDirection,
-                onSelectDirection = { selectedDirection = it },
+                onSelectDirection = { selectedDirectionName = it.name },
                 notes = notes,
                 onNotesChange = { notes = it },
+                errorMessage = errorMessage,
             )
         },
         confirmButton = {
@@ -306,6 +404,7 @@ private fun LinkObservationBody(
     onSelectDirection: (ProblemEvidenceDirection) -> Unit,
     notes: String,
     onNotesChange: (String) -> Unit,
+    errorMessage: String?,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -313,6 +412,9 @@ private fun LinkObservationBody(
     ) {
         if (availableObservations.isEmpty()) {
             Text(text = stringResource(R.string.problem_detail_no_unlinked_obs), style = MaterialTheme.typography.bodyMedium)
+            errorMessage?.let { err ->
+                Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             return
         }
         Text(stringResource(R.string.problem_detail_pick_observation), style = MaterialTheme.typography.labelMedium)
@@ -320,19 +422,24 @@ private fun LinkObservationBody(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
+            val locale = DateFormatters.currentLocale()
             availableObservations.forEach { obs ->
-                val obsDate = Instant.ofEpochMilli(obs.observedAt).atZone(gardenZoneId).toLocalDate()
-                val dateStr = obsDate.format(OBS_DATE_FORMATTER)
+                val dateStr =
+                    remember(obs.observedAt, gardenZoneId, locale) {
+                        DateFormatters.formatMediumDate(obs.observedAt, gardenZoneId, locale)
+                    }
                 val typeStr = stringResource(observationTypeLabelRes(obs.observationType))
-                val snippet =
-                    obs.notes
-                        ?.take(OBS_SNIPPET_LIMIT)
-                        ?.let { ": $it" }
-                        .orEmpty()
+                val snippet = obs.notes?.take(OBS_SNIPPET_LIMIT)?.takeIf { it.isNotBlank() }
+                val labelText =
+                    if (snippet != null) {
+                        stringResource(R.string.problem_obs_chip_with_notes_format, typeStr, dateStr, snippet)
+                    } else {
+                        stringResource(R.string.common_dot_pair_format, typeStr, dateStr)
+                    }
                 FilterChip(
                     selected = selectedObsId == obs.id,
                     onClick = { onSelectObs(obs.id) },
-                    label = { Text("$typeStr · $dateStr$snippet") },
+                    label = { Text(labelText) },
                 )
             }
         }
@@ -358,5 +465,8 @@ private fun LinkObservationBody(
             label = { Text(stringResource(R.string.problems_notes_label)) },
             modifier = Modifier.fillMaxWidth(),
         )
+        errorMessage?.let { err ->
+            Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

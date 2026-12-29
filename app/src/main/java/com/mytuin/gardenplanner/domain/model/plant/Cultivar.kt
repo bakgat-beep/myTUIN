@@ -23,6 +23,7 @@ data class Cultivar(
     val updatedAt: Long,
     val dataOrigin: DataOrigin = DataOrigin.BUILT_IN,
     val packId: String? = null,
+    val iconKey: String? = null,
 )
 
 fun Cultivar.isCatalogVisible(): Boolean = status != RecordStatus.ARCHIVED

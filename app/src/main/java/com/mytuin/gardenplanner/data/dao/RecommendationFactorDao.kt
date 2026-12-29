@@ -11,6 +11,12 @@ interface RecommendationFactorDao {
     @Insert
     suspend fun insert(factor: RecommendationFactorEntity)
 
-    @Query("SELECT * FROM recommendation_factor WHERE recommendation_id = :recommendationId")
+    @Insert
+    suspend fun insertAll(factors: List<RecommendationFactorEntity>)
+
+    @Query(
+        "SELECT * FROM recommendation_factor WHERE recommendation_id = :recommendationId " +
+            "ORDER BY dimension ASC, id ASC",
+    )
     fun observeForRecommendation(recommendationId: String): Flow<List<RecommendationFactorEntity>>
 }

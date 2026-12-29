@@ -96,7 +96,7 @@ class AreaDetailViewModelTest {
             updateArea = UpdateArea(areaRepo, clock),
             archiveArea = ArchiveArea(areaRepo, clock),
             restoreArea = RestoreArea(areaRepo, clock),
-        )
+        ).also { it.computeDispatcher = testDispatcher }
     }
 
     @Test

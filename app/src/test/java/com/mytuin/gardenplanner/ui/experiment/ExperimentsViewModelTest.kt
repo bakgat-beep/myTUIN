@@ -96,7 +96,7 @@ class ExperimentsViewModelTest {
             advanceUntilIdle()
 
             assertFalse(succeeded)
-            assertNotNull(viewModel.uiState.value.errorMessage)
+            assertEquals(com.mytuin.gardenplanner.R.string.experiments_validation_error, viewModel.uiState.value.errorMessageRes)
             assertTrue(expRepo.experimentsSnapshot().isEmpty())
         }
 
@@ -129,6 +129,7 @@ class ExperimentsViewModelTest {
 
             assertTrue(activeSaved)
             assertNull(viewModel.uiState.value.errorMessage)
+            assertNull(viewModel.uiState.value.errorMessageRes)
             val saved = expRepo.experimentsSnapshot().associateBy { it.name }
             val active = saved.getValue("Straw mulch")
             assertEquals(ExperimentStatus.ACTIVE, active.status)

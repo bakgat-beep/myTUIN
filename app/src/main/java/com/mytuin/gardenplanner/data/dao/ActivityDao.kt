@@ -123,4 +123,15 @@ interface ActivityDao {
         id: String,
         status: RecordStatus,
     ): Int
+
+    @Query(
+        """
+        SELECT (
+            EXISTS(SELECT 1 FROM observation WHERE activity_id = :activityId)
+            OR EXISTS(SELECT 1 FROM harvest WHERE activity_id = :activityId)
+            OR EXISTS(SELECT 1 FROM harvest_loss WHERE activity_id = :activityId)
+        )
+        """,
+    )
+    suspend fun hasLinkedRecords(activityId: String): Boolean
 }

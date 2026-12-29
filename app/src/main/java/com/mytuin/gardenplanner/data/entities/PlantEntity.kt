@@ -67,4 +67,5 @@ data class PlantEntity(
     val data_origin: DataOrigin? = null,
     val pack_id: String? = null,
     val pack_version: String? = null,
+    val icon_key: String? = null,
 )

@@ -24,6 +24,12 @@ fun GardenEntity.toDomain(): Garden =
         status = status,
         createdAt = created_at,
         updatedAt = updated_at,
+        lastSpringFrostMonth = last_spring_frost_month,
+        lastSpringFrostDay = last_spring_frost_day,
+        firstAutumnFrostMonth = first_autumn_frost_month,
+        firstAutumnFrostDay = first_autumn_frost_day,
+        hardinessZone = hardiness_zone,
+        frostDatesUserConfirmed = frost_dates_user_confirmed,
     )
 
 fun Garden.toEntity(): GardenEntity =
@@ -41,4 +47,10 @@ fun Garden.toEntity(): GardenEntity =
         status = status,
         created_at = createdAt,
         updated_at = updatedAt,
+        last_spring_frost_month = lastSpringFrostMonth,
+        last_spring_frost_day = lastSpringFrostDay,
+        first_autumn_frost_month = firstAutumnFrostMonth,
+        first_autumn_frost_day = firstAutumnFrostDay,
+        hardiness_zone = hardinessZone,
+        frost_dates_user_confirmed = frostDatesUserConfirmed,
     )

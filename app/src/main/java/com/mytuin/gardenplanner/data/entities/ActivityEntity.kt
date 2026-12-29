@@ -81,6 +81,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.WateringMethod
     indices = [
         Index(value = ["garden_id"]),
         Index(value = ["occurred_at"]),
+        Index(value = ["garden_id", "occurred_at"]),
         Index(value = ["area_id"]),
         Index(value = ["growing_space_id"]),
         Index(value = ["spatial_object_id"]),

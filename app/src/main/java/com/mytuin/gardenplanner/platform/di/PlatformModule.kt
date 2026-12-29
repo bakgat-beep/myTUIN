@@ -7,14 +7,17 @@ import com.mytuin.gardenplanner.domain.reminders.ReminderScheduler
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.platform.files.AndroidFileAccess
 import com.mytuin.gardenplanner.platform.identifiers.UuidIdGenerator
+import com.mytuin.gardenplanner.platform.network.SharedHttpClient
 import com.mytuin.gardenplanner.platform.notifications.AndroidReminderNotifier
 import com.mytuin.gardenplanner.platform.notifications.WorkManagerReminderScheduler
 import com.mytuin.gardenplanner.platform.time.SystemClock
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import okhttp3.OkHttpClient
 
 /**
  * Binds platform-service interfaces to their implementations.
@@ -43,4 +46,10 @@ abstract class PlatformModule {
     @Binds
     @Singleton
     abstract fun bindReminderScheduler(impl: WorkManagerReminderScheduler): ReminderScheduler
+
+    companion object {
+        @Provides
+        @Singleton
+        fun provideOkHttpClient(): OkHttpClient = SharedHttpClient.weatherClient
+    }
 }

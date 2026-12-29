@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,14 +36,19 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.StatusPill
 import com.mytuin.gardenplanner.ui.components.labels.experimentStatusLabelRes
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 private val FAB_BOTTOM_CLEARANCE = 88.dp
@@ -65,25 +70,41 @@ private val FAB_BOTTOM_CLEARANCE = 88.dp
 fun ExperimentsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    initialExperimentId: String? = null,
     viewModel: ExperimentsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var handledInitialId by rememberSaveable(initialExperimentId) { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val selectedExperiment = uiState.experiments.firstOrNull { it.id == uiState.selectedExperimentId }
 
-    LaunchedEffect(uiState.errorMessage, showCreateDialog, selectedExperiment) {
-        val msg = uiState.errorMessage
-        if (msg != null && !showCreateDialog && selectedExperiment == null) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearError()
+    LaunchedEffect(initialExperimentId, handledInitialId) {
+        if (!handledInitialId && !initialExperimentId.isNullOrBlank()) {
+            handledInitialId = true
+            viewModel.selectExperiment(initialExperimentId)
         }
     }
 
+    val resolvedError = uiState.errorMessageRes?.let { stringResource(it) } ?: uiState.errorMessage
+    LaunchedEffect(resolvedError, showCreateDialog, selectedExperiment) {
+        val msg = resolvedError
+        if (msg != null && !showCreateDialog && selectedExperiment == null) {
+            try {
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                viewModel.clearError()
+            }
+        }
+    }
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.testTag("experiments_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("experiments_screen"),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = { ExperimentsTopBar(onNavigateBack = onNavigateBack) },
+        topBar = { ExperimentsTopBar(onNavigateBack = onNavigateBack, scrollBehavior = scrollBehavior) },
         floatingActionButton = {
             if (uiState.gardenId != null) {
                 FloatingActionButton(
@@ -128,8 +149,17 @@ fun ExperimentsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExperimentsTopBar(onNavigateBack: () -> Unit) {
+private fun ExperimentsTopBar(
+    onNavigateBack: () -> Unit,
+    scrollBehavior: TopAppBarScrollBehavior,
+) {
     TopAppBar(
+        scrollBehavior = scrollBehavior,
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
         title = { Text(stringResource(R.string.experiments_screen_title)) },
         navigationIcon = {
             IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("experiments_back_button")) {
@@ -152,10 +182,11 @@ private fun ExperimentsDialogsOverlay(
     onSaveNew: (name: String, question: String, hypothesis: String?, notes: String?, startNow: Boolean) -> Unit,
     viewModel: ExperimentsViewModel,
 ) {
+    val resolvedError = uiState.errorMessageRes?.let { stringResource(it) } ?: uiState.errorMessage
     if (showCreateDialog) {
         CreateExperimentDialog(
             isSaving = uiState.isSaving,
-            errorMessage = uiState.errorMessage,
+            errorMessage = resolvedError,
             onDismiss = onDismissCreate,
             onSave = onSaveNew,
         )
@@ -167,7 +198,7 @@ private fun ExperimentsDialogsOverlay(
             links = uiState.selectedLinks,
             candidates = uiState.linkCandidates,
             isSaving = uiState.isSaving,
-            errorMessage = uiState.errorMessage,
+            errorMessage = resolvedError,
             onDismiss = { viewModel.selectExperiment(null) },
             onSaveFindings = { setupNotes, observedResult, conclusion ->
                 viewModel.saveFindings(
@@ -179,7 +210,8 @@ private fun ExperimentsDialogsOverlay(
                 )
             },
             onAddLink = { candidate -> viewModel.addLink(exp.id, candidate) },
-            onRemoveLink = { type, linkedId -> viewModel.removeLink(exp.id, type, linkedId) },
+            onRemoveLink = { type, linkedId, onRemoved -> viewModel.removeLink(exp.id, type, linkedId, onRemoved) },
+            onRestoreLink = viewModel::restoreLink,
         )
     }
 }
@@ -244,7 +276,9 @@ private fun ExperimentCard(
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().testTag("experiment_card_${experiment.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Row(
@@ -260,21 +294,21 @@ private fun ExperimentCard(
             Text(text = experiment.question, style = MaterialTheme.typography.bodyMedium)
             experiment.hypothesis?.let { hyp ->
                 Text(
-                    text = "${stringResource(R.string.experiments_detail_hypothesis)}: $hyp",
+                    text = stringResource(R.string.common_label_value_format, stringResource(R.string.experiments_detail_hypothesis), hyp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             parsedNotes.observedResult.takeIf { it.isNotEmpty() }?.let { obs ->
                 Text(
-                    text = "${stringResource(R.string.experiments_detail_observed_result)}: $obs",
+                    text = stringResource(R.string.common_label_value_format, stringResource(R.string.experiments_detail_observed_result), obs),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
             parsedNotes.conclusion.takeIf { it.isNotEmpty() }?.let { conc ->
                 Text(
-                    text = "${stringResource(R.string.experiments_detail_conclusion)}: $conc",
+                    text = stringResource(R.string.common_label_value_format, stringResource(R.string.experiments_detail_conclusion), conc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -314,7 +348,7 @@ private fun ExperimentStatusActions(
                 )
                 AssistChip(
                     onClick = { onUpdateStatus(ExperimentStatus.ABANDONED) },
-                    label = { Text(stringResource(R.string.experiments_cancel_action)) },
+                    label = { Text(stringResource(R.string.experiments_abandon_action)) },
                 )
             }
             ExperimentStatus.COMPLETED, ExperimentStatus.CANCELLED, ExperimentStatus.ABANDONED -> {
@@ -334,11 +368,11 @@ private fun CreateExperimentDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, question: String, hypothesis: String?, notes: String?, startNow: Boolean) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var question by remember { mutableStateOf("") }
-    var hypothesis by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var startNow by remember { mutableStateOf(true) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var question by rememberSaveable { mutableStateOf("") }
+    var hypothesis by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var startNow by rememberSaveable { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -100,30 +100,35 @@ internal object MapPlacementHelper {
     fun inferContainingAreaId(
         geometry: Geometry,
         areaShapes: List<MapShape>,
-    ): String? {
-        if (areaShapes.isEmpty()) return null
-        val centroid = MapEditorGeometryOps.centroidOf(geometry) ?: return null
-        return areaShapes
-            .filter { it.kind is MapShapeKind.Area && it.geometry is Geometry.Polygon }
-            .filter { MapEditorGeometryOps.containsPoint(it.geometry, centroid) }
-            .minByOrNull { shape ->
-                GeometryDimensionsCalculator.polygonAreaSquareMetres((shape.geometry as Geometry.Polygon).ring)
-            }?.id
-    }
+    ): String? =
+        findSmallestContainingPolygonId(
+            geometry = geometry,
+            candidates =
+                areaShapes.mapNotNull { shape ->
+                    if (shape.kind !is MapShapeKind.Area) return@mapNotNull null
+                    (shape.geometry as? Geometry.Polygon)?.let { shape.id to it }
+                },
+        )
 
     fun inferContainingAreaIdFromAreas(
         geometry: Geometry,
         areas: List<Area>,
+    ): String? =
+        findSmallestContainingPolygonId(
+            geometry = geometry,
+            candidates = areas.mapNotNull { area -> (area.geometry as? Geometry.Polygon)?.let { area.id to it } },
+        )
+
+    private fun findSmallestContainingPolygonId(
+        geometry: Geometry,
+        candidates: List<Pair<String, Geometry.Polygon>>,
     ): String? {
-        if (areas.isEmpty()) return null
+        if (candidates.isEmpty()) return null
         val centroid = MapEditorGeometryOps.centroidOf(geometry) ?: return null
-        return areas
-            .mapNotNull { area -> (area.geometry as? Geometry.Polygon)?.let { area to it } }
+        return candidates
             .filter { (_, poly) -> MapEditorGeometryOps.containsPoint(poly, centroid) }
-            .minByOrNull { (_, poly) ->
-                GeometryDimensionsCalculator.polygonAreaSquareMetres(poly.ring)
-            }?.first
-            ?.id
+            .minByOrNull { (_, poly) -> GeometryDimensionsCalculator.polygonAreaSquareMetres(poly.ring) }
+            ?.first
     }
 
     fun resolveAutoPlaceGeometry(

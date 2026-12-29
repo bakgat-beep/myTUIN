@@ -34,6 +34,9 @@ class FakeSoilRecordRepository : SoilRecordRepository {
                 }.sortedBy { it.name ?: "" }
         }
 
+    override fun observeHasSoilRecordsInGarden(gardenId: String): Flow<Boolean> =
+        store.map { rows -> rows.any { it.gardenId == gardenId && it.status != RecordStatus.ARCHIVED } }
+
     override fun observeSoilRecord(id: String): Flow<SoilRecord?> = store.map { rows -> rows.firstOrNull { it.id == id } }
 
     override suspend fun getSoilRecord(id: String): SoilRecord? = store.value.firstOrNull { it.id == id }

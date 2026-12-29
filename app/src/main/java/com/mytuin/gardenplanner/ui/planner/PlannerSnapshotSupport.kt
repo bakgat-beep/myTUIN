@@ -1,18 +1,23 @@
 package com.mytuin.gardenplanner.ui.planner
 
+import com.mytuin.gardenplanner.domain.model.garden.Area
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Plan
 import com.mytuin.gardenplanner.domain.model.garden.PlanTarget
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.SpatialObject
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
+import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.recommendations.PersonalFinding
+import com.mytuin.gardenplanner.domain.repository.AreaRepository
 import com.mytuin.gardenplanner.domain.repository.GrowingSpaceRepository
 import com.mytuin.gardenplanner.domain.repository.PlanRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
+import com.mytuin.gardenplanner.domain.repository.SpatialObjectRepository
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
 import com.mytuin.gardenplanner.domain.usecases.garden.ObserveActiveGarden
 import com.mytuin.gardenplanner.domain.usecases.recommendation.DecisionHistoryEntry
@@ -27,7 +32,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 
 internal data class PlannerEvaluationKey(
     val gardenId: String,
@@ -46,13 +50,33 @@ internal data class PlannerForwardKey(
 
 internal data class PlannerSnapshot(
     val garden: Garden?,
-    val plants: List<Plant>,
+    val availablePlants: List<Plant>,
+    val allPlants: List<Plant>,
+    val cultivars: List<Cultivar>,
     val spaces: List<GrowingSpace>,
     val plantInstances: List<PlantInstance>,
+    val areas: List<Area>,
+    val spatialObjects: List<SpatialObject>,
     val plansWithTargets: List<Pair<Plan, List<PlanTarget>>>,
     val evaluationTriggerTick: Long = 0L,
     val findings: List<PersonalFinding> = emptyList(),
     val pastDecisions: List<DecisionHistoryEntry> = emptyList(),
+)
+
+private data class PlannerBaseCatalog(
+    val availablePlants: List<Plant>,
+    val allPlants: List<Plant>,
+    val cultivars: List<Cultivar>,
+    val garden: Garden?,
+)
+
+private data class PlannerGardenCore(
+    val spaces: List<GrowingSpace>,
+    val instances: List<PlantInstance>,
+    val areas: List<Area>,
+    val spatialObjects: List<SpatialObject>,
+    val plansWithTargets: List<Pair<Plan, List<PlanTarget>>>,
+    val triggerTick: Long,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -64,42 +88,119 @@ internal object PlannerSnapshotSupport {
         growingSpaceRepository: GrowingSpaceRepository,
         plantInstanceRepository: PlantInstanceRepository,
         planRepository: PlanRepository,
+        areaRepository: AreaRepository,
+        spatialObjectRepository: SpatialObjectRepository,
         evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
         observeGardenFindings: ObserveGardenFindings,
         observeRecommendationHistory: ObserveRecommendationHistory,
     ): Flow<PlannerSnapshot> {
-        val plantsFlow =
-            plantRepository.observePlants().map { list ->
-                list.filter { it.status == RecordStatus.ACTIVE && it.isCatalogVisible() }
+        val baseFlow =
+            combine(
+                plantRepository.observePlants(),
+                plantRepository.observeAllCultivars(),
+                observeActiveGarden(),
+            ) { allPlants, cultivars, garden ->
+                val availablePlants = allPlants.filter { it.status == RecordStatus.ACTIVE && it.isCatalogVisible() }
+                PlannerBaseCatalog(availablePlants, allPlants, cultivars, garden)
             }
-        return combine(plantsFlow, observeActiveGarden()) { plants, garden -> plants to garden }
-            .flatMapLatest { (plants, garden) ->
-                if (garden == null) {
-                    flowOf(PlannerSnapshot(null, plants, emptyList(), emptyList(), emptyList(), 0L))
-                } else {
-                    val coreFlow =
-                        combine(
-                            growingSpaceRepository.observeGrowingSpacesInGarden(garden.id),
-                            plantInstanceRepository.observePlantInstancesInGarden(garden.id),
-                            observePlansWithTargets(planRepository, garden.id),
-                            evaluateSpaceRecommendations.observeSpaceEvaluationTriggers(garden.id),
-                        ) { spaces, instances, plansWithTargets, triggerTick ->
-                            PlannerSnapshot(garden, plants, spaces, instances, plansWithTargets, triggerTick)
-                        }
-                    combine(
-                        coreFlow,
-                        observeGardenFindings.observeFindingsInGarden(garden.id),
-                        observeRecommendationHistory.observeDecisionsInGarden(garden.id),
-                    ) { core, findings, decisions ->
-                        core.copy(findings = findings, pastDecisions = decisions)
-                    }
+        return baseFlow.flatMapLatest { base ->
+            val garden = base.garden
+            if (garden == null) {
+                flowOf(emptySnapshot(base))
+            } else {
+                val coreFlow =
+                    observeGardenCore(
+                        gardenId = garden.id,
+                        growingSpaceRepository = growingSpaceRepository,
+                        plantInstanceRepository = plantInstanceRepository,
+                        areaRepository = areaRepository,
+                        spatialObjectRepository = spatialObjectRepository,
+                        planRepository = planRepository,
+                        evaluateSpaceRecommendations = evaluateSpaceRecommendations,
+                    )
+                combine(
+                    coreFlow,
+                    observeGardenFindings.observeFindingsInGarden(garden.id),
+                    observeRecommendationHistory.observeDecisionsInGarden(garden.id),
+                ) { core, findings, decisions ->
+                    PlannerSnapshot(
+                        garden = garden,
+                        availablePlants = base.availablePlants,
+                        allPlants = base.allPlants,
+                        cultivars = base.cultivars,
+                        spaces = core.spaces,
+                        plantInstances = core.instances,
+                        areas = core.areas,
+                        spatialObjects = core.spatialObjects,
+                        plansWithTargets = core.plansWithTargets,
+                        evaluationTriggerTick = core.triggerTick,
+                        findings = findings,
+                        pastDecisions = decisions,
+                    )
                 }
             }
+        }
     }
+
+    private fun emptySnapshot(base: PlannerBaseCatalog): PlannerSnapshot =
+        PlannerSnapshot(
+            garden = null,
+            availablePlants = base.availablePlants,
+            allPlants = base.allPlants,
+            cultivars = base.cultivars,
+            spaces = emptyList(),
+            plantInstances = emptyList(),
+            areas = emptyList(),
+            spatialObjects = emptyList(),
+            plansWithTargets = emptyList(),
+            evaluationTriggerTick = 0L,
+        )
+
+    @Suppress("LongParameterList")
+    private fun observeGardenCore(
+        gardenId: String,
+        growingSpaceRepository: GrowingSpaceRepository,
+        plantInstanceRepository: PlantInstanceRepository,
+        areaRepository: AreaRepository,
+        spatialObjectRepository: SpatialObjectRepository,
+        planRepository: PlanRepository,
+        evaluateSpaceRecommendations: EvaluateSpaceRecommendations,
+    ): Flow<PlannerGardenCore> {
+        val entitiesFlow =
+            combine(
+                growingSpaceRepository.observeGrowingSpacesInGarden(gardenId, includeArchived = true),
+                plantInstanceRepository.observePlantInstancesInGarden(gardenId, includeArchived = true),
+                areaRepository.observeAreasInGarden(gardenId, includeArchived = true),
+                spatialObjectRepository.observeSpatialObjectsInGarden(gardenId, includeArchived = true),
+            ) { spaces, instances, areas, spatialObjects ->
+                GardenEntities(spaces, instances, areas, spatialObjects)
+            }
+        return combine(
+            entitiesFlow,
+            observePlansWithTargets(planRepository, gardenId),
+            evaluateSpaceRecommendations.observeSpaceEvaluationTriggers(gardenId),
+        ) { entities, plansWithTargets, triggerTick ->
+            PlannerGardenCore(
+                spaces = entities.spaces,
+                instances = entities.instances,
+                areas = entities.areas,
+                spatialObjects = entities.spatialObjects,
+                plansWithTargets = plansWithTargets,
+                triggerTick = triggerTick,
+            )
+        }
+    }
+
+    private data class GardenEntities(
+        val spaces: List<GrowingSpace>,
+        val instances: List<PlantInstance>,
+        val areas: List<Area>,
+        val spatialObjects: List<SpatialObject>,
+    )
 
     fun clearedState(
         current: PlannerUiState,
-        plants: List<Plant>,
+        availablePlants: List<Plant>,
         nowMillis: Long,
     ): PlannerUiState {
         val utcToday = Instant.ofEpochMilli(nowMillis).atZone(ZoneOffset.UTC).toLocalDate()
@@ -107,15 +208,31 @@ internal object PlannerSnapshotSupport {
             isLoading = false,
             garden = null,
             gardenToday = utcToday,
-            availablePlants = plants,
+            availablePlants = availablePlants,
             growingSpaces = emptyList(),
             selectedSpaceId = null,
+            selectedTargetMonth = null,
             plans = emptyList(),
             evaluationReport = null,
+            isEvaluating = false,
             forwardSpaceForecasts = emptyList(),
+            isLoadingForwardPlan = false,
+            selectedEvaluation = null,
+            inspectedSpaceId = null,
+            inspectedTargetMonth = null,
+            inspectedRuleVersion = null,
+            inspectedKnowledgeVersion = null,
+            isEvaluatingCultivar = false,
+            pendingCultivarId = null,
+            overrideTarget = null,
+            overrideCultivar = null,
+            showCreatePlanDialog = false,
+            compareCandidateIds = emptyList(),
+            showCompareSheet = false,
             gardenFindings = emptyList(),
             pastDecisions = emptyList(),
             inspectedSnapshot = null,
+            snapshotNowMillis = nowMillis,
         )
     }
 
@@ -127,37 +244,56 @@ internal object PlannerSnapshotSupport {
         nowMillis: Long,
     ): PlannerUiState {
         val activeSpaces = snapshot.spaces.filter { it.status == RecordStatus.ACTIVE }
-        val spaceChangedGarden = current.garden?.id != garden.id
-        val chosenSpaceId =
-            resolveSelectedSpaceId(
-                currentId = if (spaceChangedGarden) null else current.selectedSpaceId,
-                initialId = initialSpaceId,
-                activeSpaces = activeSpaces,
-            )
+        val base = if (current.garden != null && current.garden.id != garden.id) resetGardenTransientState(current) else current
+        val chosenSpaceId = resolveSelectedSpaceId(base.selectedSpaceId, initialSpaceId, activeSpaces)
         val zoneId = garden.resolvedZoneId()
         val planItems =
             PlannerPlanSupport.buildPlanItems(
                 plansWithTargets = snapshot.plansWithTargets,
-                spaces = activeSpaces,
-                plants = snapshot.plants,
+                spaces = snapshot.spaces,
+                plants = snapshot.allPlants,
                 nowMillis = nowMillis,
                 zoneId = zoneId,
+                cultivars = snapshot.cultivars,
+                plantInstances = snapshot.plantInstances,
+                areas = snapshot.areas,
+                spatialObjects = snapshot.spatialObjects,
             )
-        return current.copy(
+        return base.copy(
             isLoading = false,
             garden = garden,
             currentMonth = SeasonResolver.currentMonth(nowMillis, zoneId),
             gardenToday = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate(),
-            availablePlants = snapshot.plants,
+            availablePlants = snapshot.availablePlants,
             growingSpaces = activeSpaces,
             selectedSpaceId = chosenSpaceId,
             plans = planItems,
             gardenFindings = snapshot.findings,
             pastDecisions = snapshot.pastDecisions,
-            compareCandidateIds = if (spaceChangedGarden) emptyList() else current.compareCandidateIds,
-            showCompareSheet = if (spaceChangedGarden) false else current.showCompareSheet,
+            snapshotNowMillis = nowMillis,
         )
     }
+
+    private fun resetGardenTransientState(current: PlannerUiState): PlannerUiState =
+        current.copy(
+            selectedSpaceId = null,
+            selectedTargetMonth = null,
+            evaluationReport = null,
+            forwardSpaceForecasts = emptyList(),
+            selectedEvaluation = null,
+            inspectedSpaceId = null,
+            inspectedTargetMonth = null,
+            inspectedRuleVersion = null,
+            inspectedKnowledgeVersion = null,
+            isEvaluatingCultivar = false,
+            pendingCultivarId = null,
+            overrideTarget = null,
+            overrideCultivar = null,
+            showCreatePlanDialog = false,
+            compareCandidateIds = emptyList(),
+            showCompareSheet = false,
+            inspectedSnapshot = null,
+        )
 
     private fun resolveSelectedSpaceId(
         currentId: String?,
@@ -174,15 +310,11 @@ internal object PlannerSnapshotSupport {
         planRepository: PlanRepository,
         gardenId: String,
     ): Flow<List<Pair<Plan, List<PlanTarget>>>> =
-        planRepository.observePlansInGarden(gardenId).flatMapLatest { plans ->
-            if (plans.isEmpty()) {
-                flowOf(emptyList())
-            } else {
-                combine(
-                    plans.map { plan ->
-                        planRepository.observeTargetsForPlan(plan.id).map { targets -> plan to targets }
-                    },
-                ) { pairs -> pairs.toList() }
-            }
+        combine(
+            planRepository.observePlansInGarden(gardenId),
+            planRepository.observeTargetsInGarden(gardenId),
+        ) { plans, targets ->
+            val targetsByPlanId = targets.groupBy { it.planId }
+            plans.map { plan -> plan to targetsByPlanId[plan.id].orEmpty() }
         }
 }

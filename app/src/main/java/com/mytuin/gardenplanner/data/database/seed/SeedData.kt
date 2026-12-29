@@ -7,6 +7,8 @@ package com.mytuin.gardenplanner.data.database.seed
  * and provides the idempotency check used on startup.
  */
 object SeedData {
+    const val SEED_VERSION: Int = 2
+
     private val removeLegacyExamplePlants: List<String> =
         listOf(
             """
@@ -18,6 +20,37 @@ object SeedData {
               AND NOT EXISTS (SELECT 1 FROM plant_relationship WHERE plant_id = plant.id OR related_plant_id = plant.id)
             """.trimIndent(),
         )
+
+    private val GUARDED_PLANT_ID_FIRST_REGEX =
+        Regex("""^INSERT OR IGNORE INTO (plant_multi_value|plant_numeric_fact|plant_temporal_fact|plant_note|plant_relationship|plant_source)\s*\(([^)]+)\)\s*VALUES\s*\((.*)\)\s*$""", RegexOption.DOT_MATCHES_ALL)
+
+    private val GUARDED_ALIAS_REGEX =
+        Regex("""^INSERT OR IGNORE INTO (plant_alias)\s*\(([^)]+)\)\s*VALUES\s*\((.*)\)\s*$""", RegexOption.DOT_MATCHES_ALL)
+
+    private val FIRST_STRING_LITERAL_REGEX = Regex("""^\s*'([^']+)'""")
+    private val SECOND_STRING_LITERAL_REGEX = Regex("""^\s*'[^']+'\s*,\s*'([^']+)'""")
+
+    private fun guardUneditedPlantInsert(sql: String): String {
+        val plantFirst = GUARDED_PLANT_ID_FIRST_REGEX.matchEntire(sql.trim())
+        if (plantFirst != null) {
+            val table = plantFirst.groupValues[1]
+            val columns = plantFirst.groupValues[2]
+            val values = plantFirst.groupValues[3]
+            val plantId = FIRST_STRING_LITERAL_REGEX.find(values)?.groupValues?.get(1) ?: return sql
+            return "INSERT OR IGNORE INTO $table ($columns) SELECT $values " +
+                "WHERE EXISTS (SELECT 1 FROM plant WHERE id = '$plantId' AND status = 'active' AND updated_at = 0)"
+        }
+        val aliasMatch = GUARDED_ALIAS_REGEX.matchEntire(sql.trim())
+        if (aliasMatch != null) {
+            val table = aliasMatch.groupValues[1]
+            val columns = aliasMatch.groupValues[2]
+            val values = aliasMatch.groupValues[3]
+            val plantId = SECOND_STRING_LITERAL_REGEX.find(values)?.groupValues?.get(1) ?: return sql
+            return "INSERT OR IGNORE INTO $table ($columns) SELECT $values " +
+                "WHERE EXISTS (SELECT 1 FROM plant WHERE id = '$plantId' AND status = 'active' AND updated_at = 0)"
+        }
+        return sql
+    }
 
     val insertStatements: List<String> =
         CorePlantSeedData.corePlantInserts + ExtendedSeedData.plantAndCultivarInserts +
@@ -40,6 +73,24 @@ object SeedData {
             ProvenanceAndAliasSeedData.plantSourceInserts +
             ProvenanceAndAliasSeedData.plantAliasInserts
 
+    private val ensureChildStatements: List<String> =
+        (
+            CorePlantSeedData.multiValues + ExtendedSeedData.multiValueInserts +
+                CatalogExpansionSeedData.multiValueInserts +
+                CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
+                CatalogExpansionSeedData.numericFactInserts +
+                CatalogEnrichmentSeedData.numericFactInserts +
+                CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
+                CatalogExpansionSeedData.temporalFactInserts +
+                CatalogEnrichmentSeedData.temporalFactInserts +
+                ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
+                CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
+                CatalogExpansionSeedData.relationshipInserts +
+                CatalogEnrichmentSeedData.relationshipInserts +
+                ProvenanceAndAliasSeedData.plantSourceInserts +
+                ProvenanceAndAliasSeedData.plantAliasInserts
+        ).map(::guardUneditedPlantInsert)
+
     val ensureStandardPlantsStatements: List<String> =
         (
             CorePlantSeedData.corePlantInserts + ExtendedSeedData.plantAndCultivarInserts +
@@ -49,21 +100,8 @@ object SeedData {
         } + CorePlantSeedData.traitBackfillUpdates + CorePlantSeedData.repairInvalidVocabularyIds +
             CorePlantSeedData.rotationGroups + ExtendedSeedData.rotationGroupInserts +
             CatalogExpansionSeedData.rotationGroupInserts +
-            CorePlantSeedData.multiValues + ExtendedSeedData.multiValueInserts +
-            CatalogExpansionSeedData.multiValueInserts +
-            CorePlantSeedData.numericFacts + ExtendedSeedData.numericFactInserts +
-            CatalogExpansionSeedData.numericFactInserts +
-            CatalogEnrichmentSeedData.numericFactInserts +
-            CorePlantSeedData.temporalFacts + ExtendedSeedData.temporalFactInserts +
-            CatalogExpansionSeedData.temporalFactInserts +
-            CatalogEnrichmentSeedData.temporalFactInserts +
-            ExtendedSeedData.noteInserts + CatalogExpansionSeedData.noteInserts +
-            CorePlantSeedData.relationships + ExtendedSeedData.relationshipInserts +
-            CatalogExpansionSeedData.relationshipInserts +
             ProvenanceAndAliasSeedData.sourceInserts +
-            CatalogEnrichmentSeedData.relationshipInserts +
-            ProvenanceAndAliasSeedData.plantSourceInserts +
-            ProvenanceAndAliasSeedData.plantAliasInserts +
+            ensureChildStatements +
             removeLegacyExamplePlants
 
     val needsSeedMaintenanceQuery: String =
@@ -82,12 +120,21 @@ object SeedData {
                 'source_builtin_fao_crops', 'source_builtin_rhs_veg', 'source_builtin_clemson_hgic',
                 'source_builtin_arc_sa', 'source_builtin_sanbi_plantzafrica', 'source_builtin_usda_plants'
             )) < 6
-            OR NOT EXISTS (
-                SELECT 1 FROM plant_source
-                WHERE plant_id = 'plant_kei_apple' AND source_id = 'source_builtin_sanbi_plantzafrica'
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_kei_apple' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (
+                    SELECT 1 FROM plant_source
+                    WHERE plant_id = 'plant_kei_apple' AND source_id = 'source_builtin_sanbi_plantzafrica'
+                )
             )
-            OR NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_tomato_tamatie')
-            OR NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_kei_apple_umqokolo')
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_tomato' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_tomato_tamatie')
+            )
+            OR (
+                EXISTS (SELECT 1 FROM plant WHERE id = 'plant_kei_apple' AND status = 'active' AND updated_at = 0)
+                AND NOT EXISTS (SELECT 1 FROM plant_alias WHERE id = 'plantalias_plant_kei_apple_umqokolo')
+            )
             OR EXISTS (
                 SELECT 1 FROM plant
                 WHERE id IN (

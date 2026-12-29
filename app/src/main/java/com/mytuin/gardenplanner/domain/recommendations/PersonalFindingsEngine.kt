@@ -338,8 +338,9 @@ object PersonalFindingsEngine {
     ): List<PersonalFinding> {
         val phBySpace =
             input.measurements
-                .filter { it.property == MeasurementProperty.PH && it.growingSpaceId != null }
-                .groupBy { it.growingSpaceId!! }
+                .filter { it.property == MeasurementProperty.PH }
+                .mapNotNull { measurement -> measurement.growingSpaceId?.let { spaceId -> spaceId to measurement } }
+                .groupBy(keySelector = { it.first }, valueTransform = { it.second })
         return phBySpace.mapNotNull { (spaceId, rows) ->
             buildSpaceSoilFinding(input, spaceById, spaceId, rows)
         }

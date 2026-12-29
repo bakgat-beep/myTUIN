@@ -106,6 +106,15 @@ class ProblemRepositoryImpl
             problem.areaId?.let { requireAreaInGarden(it, problem.gardenId) }
             problem.growingSpaceId?.let { requireGrowingSpaceInGarden(it, problem.gardenId) }
             problem.plantInstanceId?.let { requirePlantInstanceInGarden(it, problem.gardenId) }
+            val existing =
+                problemDao.getById(problem.id)
+                    ?: throw NotFoundError("Problem", problem.id)
+            if (existing.garden_id != problem.gardenId && problemObservationDao.countForProblem(problem.id) > 0) {
+                throw ValidationError(
+                    field = "garden_id",
+                    reason = "Cannot move problem ${problem.id} to another garden while observations are linked",
+                )
+            }
             try {
                 val rows = problemDao.update(problem.toEntity())
                 if (rows == 0) {

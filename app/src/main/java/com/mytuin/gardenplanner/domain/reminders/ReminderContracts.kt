@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.domain.reminders
 
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
+import com.mytuin.gardenplanner.domain.display.ReminderTimeSlot
 
 interface ReminderNotifier {
     fun canPostNotifications(): Boolean
@@ -17,6 +18,7 @@ interface ReminderScheduler {
     fun syncSchedule(
         enabled: Boolean,
         frequency: ReminderFrequency,
+        timeSlot: ReminderTimeSlot = ReminderTimeSlot.DEFAULT,
     )
 
     fun triggerImmediateCheck()

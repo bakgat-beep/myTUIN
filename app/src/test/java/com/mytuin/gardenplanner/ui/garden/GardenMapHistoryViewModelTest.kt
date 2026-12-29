@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.ui.garden
 
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.model.garden.Coordinate
 import com.mytuin.gardenplanner.domain.model.garden.Garden
 import com.mytuin.gardenplanner.domain.model.garden.Geometry
@@ -23,6 +24,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.testdoubles.FakeActiveGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeClock
+import com.mytuin.gardenplanner.testdoubles.FakeDisplayPreferencesRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGardenRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceHistoryRepository
 import com.mytuin.gardenplanner.testdoubles.FakeGrowingSpaceRepository
@@ -154,6 +156,7 @@ class GardenMapHistoryViewModelTest {
         spaceHistory: FakeGrowingSpaceHistoryRepository = FakeGrowingSpaceHistoryRepository(),
         objectHistory: FakeSpatialObjectHistoryRepository = FakeSpatialObjectHistoryRepository(),
         plantHistory: FakePlantInstanceHistoryRepository = FakePlantInstanceHistoryRepository(),
+        displayPreferencesRepository: FakeDisplayPreferencesRepository = FakeDisplayPreferencesRepository(),
         clock: FakeClock = FakeClock(),
     ): GardenMapHistoryViewModel =
         GardenMapHistoryViewModel(
@@ -166,6 +169,7 @@ class GardenMapHistoryViewModelTest {
             growingSpaceHistoryRepository = spaceHistory,
             spatialObjectHistoryRepository = objectHistory,
             plantInstanceHistoryRepository = plantHistory,
+            displayPreferencesRepository = displayPreferencesRepository,
             clock = clock,
         )
 
@@ -896,5 +900,43 @@ class GardenMapHistoryViewModelTest {
             assertEquals(null, entry.growingSpaceName)
             assertTrue(entry.lifecycleIsCurrent)
             assertTrue(pastState.plantingsAtTime.none { it.id == "pi_other" })
+        }
+
+    @Test
+    fun `propagates mapBasemap preference and coordinate availability to Ready state`() =
+        runTest {
+            val clock = FakeClock()
+            val now = clock.nowMillis()
+            val space = sampleSpace(createdAt = now - 10_000L)
+            val gardenRepo = FakeGardenRepository().apply { insert(sampleGarden()) }
+            val spaceHistory =
+                FakeGrowingSpaceHistoryRepository().apply {
+                    seed(
+                        listOf(
+                            sampleHistoryRow(
+                                spaceId = space.id,
+                                geometry = oldGeometry(),
+                                validFrom = space.createdAt,
+                                validTo = now - 5_000L,
+                            ),
+                        ),
+                    )
+                }
+            val displayPrefs = FakeDisplayPreferencesRepository()
+            displayPrefs.setMapBasemap(MapBasemap.SATELLITE)
+            val vm =
+                newViewModel(
+                    gardenRepo = gardenRepo,
+                    spaceRepo = FakeGrowingSpaceRepository().apply { insert(space) },
+                    spaceHistory = spaceHistory,
+                    displayPreferencesRepository = displayPrefs,
+                    clock = clock,
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.uiState.value as GardenMapHistoryUiState.Ready
+            assertEquals(MapBasemap.SATELLITE, state.mapBasemap)
+            assertTrue(state.hasValidCoordinates)
         }
 }

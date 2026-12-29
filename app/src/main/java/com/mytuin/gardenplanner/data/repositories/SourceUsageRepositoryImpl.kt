@@ -128,47 +128,61 @@ class SourceUsageRepositoryImpl
         private suspend fun loadRecommendationCitations(
             sourceId: String,
             names: UsageNameCache,
-        ): List<SourceRecommendationCitation> =
-            recommendationEvidenceDao
-                .getBySourceRef(
+        ): List<SourceRecommendationCitation> {
+            val evidenceRows =
+                recommendationEvidenceDao.getBySourceRef(
                     sourceType = RecommendationEvidenceSourceType.SOURCE,
                     sourceId = sourceId,
-                ).mapNotNull { evidence ->
-                    val rec = recommendationDao.getById(evidence.recommendation_id) ?: return@mapNotNull null
-                    val subjectLabel =
-                        when (rec.subject_type) {
-                            RecommendationSubjectType.PLANT -> names.plant(rec.subject_id)
-                            RecommendationSubjectType.GROWING_SPACE -> names.space(rec.subject_id)
-                            else -> null
-                        }
-                    SourceRecommendationCitation(
-                        recommendationId = rec.id,
-                        gardenId = rec.garden_id,
-                        subjectType = rec.subject_type,
-                        subjectId = rec.subject_id,
-                        subjectLabel = subjectLabel,
-                        overallResult = rec.overall_result,
-                        role = evidence.role,
-                    )
-                }
+                )
+            if (evidenceRows.isEmpty()) return emptyList()
+            val recommendationIds = evidenceRows.map { it.recommendation_id }.distinct()
+            val recommendationsById =
+                recommendationIds
+                    .chunked(SQLITE_MAX_BIND_PARAMS)
+                    .flatMap { chunk -> recommendationDao.getByIds(chunk) }
+                    .associateBy { it.id }
+            return evidenceRows.mapNotNull { evidence ->
+                val rec = recommendationsById[evidence.recommendation_id] ?: return@mapNotNull null
+                val subjectLabel =
+                    when (rec.subject_type) {
+                        RecommendationSubjectType.PLANT -> names.plant(rec.subject_id)
+                        RecommendationSubjectType.GROWING_SPACE -> names.space(rec.subject_id)
+                        else -> null
+                    }
+                SourceRecommendationCitation(
+                    recommendationId = rec.id,
+                    gardenId = rec.garden_id,
+                    subjectType = rec.subject_type,
+                    subjectId = rec.subject_id,
+                    subjectLabel = subjectLabel,
+                    overallResult = rec.overall_result,
+                    role = evidence.role,
+                )
+            }
+        }
 
         private suspend fun loadExperimentCitations(
             measurementRows: List<com.mytuin.gardenplanner.data.entities.MeasurementEntity>,
             recommendationCitations: List<SourceRecommendationCitation>,
         ): List<SourceExperimentCitation> {
             val experimentIds = linkedSetOf<String>()
-            measurementRows.forEach { m ->
+            val measurementIds = measurementRows.map { it.id }.distinct()
+            measurementIds.chunked(SQLITE_MAX_BIND_PARAMS).forEach { chunk ->
                 experimentLinkDao
-                    .getByLinkedRef(ExperimentLinkType.MEASUREMENT, m.id)
+                    .getByLinkedRefs(ExperimentLinkType.MEASUREMENT, chunk)
                     .forEach { experimentIds += it.experiment_id }
             }
-            recommendationCitations.forEach { rec ->
+            val recommendationIds = recommendationCitations.map { it.recommendationId }.distinct()
+            recommendationIds.chunked(SQLITE_MAX_BIND_PARAMS).forEach { chunk ->
                 experimentLinkDao
-                    .getByLinkedRef(ExperimentLinkType.RECOMMENDATION, rec.recommendationId)
+                    .getByLinkedRefs(ExperimentLinkType.RECOMMENDATION, chunk)
                     .forEach { experimentIds += it.experiment_id }
             }
+            if (experimentIds.isEmpty()) return emptyList()
             return experimentIds
-                .mapNotNull { expId -> experimentDao.getById(expId) }
+                .toList()
+                .chunked(SQLITE_MAX_BIND_PARAMS)
+                .flatMap { chunk -> experimentDao.getByIds(chunk) }
                 .map { exp ->
                     SourceExperimentCitation(
                         experimentId = exp.id,
@@ -177,6 +191,10 @@ class SourceUsageRepositoryImpl
                         status = exp.status,
                     )
                 }.sortedBy { it.name }
+        }
+
+        private companion object {
+            const val SQLITE_MAX_BIND_PARAMS = 900
         }
 
         private inner class UsageNameCache {

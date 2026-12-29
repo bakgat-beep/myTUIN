@@ -14,10 +14,10 @@ interface PlantNoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(note: PlantNoteEntity)
 
-    @Query("SELECT * FROM plant_note WHERE plant_id = :plantId")
+    @Query("SELECT * FROM plant_note WHERE plant_id = :plantId ORDER BY note_kind ASC")
     fun observeForPlant(plantId: String): Flow<List<PlantNoteEntity>>
 
-    @Query("SELECT * FROM plant_note")
+    @Query("SELECT * FROM plant_note ORDER BY plant_id ASC, note_kind ASC")
     suspend fun getAll(): List<PlantNoteEntity>
 
     @Query("DELETE FROM plant_note WHERE plant_id = :plantId AND note_kind = :kind")

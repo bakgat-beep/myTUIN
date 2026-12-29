@@ -64,8 +64,10 @@ import com.mytuin.gardenplanner.testdoubles.FakeSourceRepository
 import com.mytuin.gardenplanner.testdoubles.FakeUserDecisionRepository
 import java.time.Instant
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -171,7 +173,7 @@ class UnifiedHistoryViewModelTest {
             observeRecommendationHistory = observeRecommendationHistory,
             displayPreferencesRepository = displayPrefsRepo,
             sourceRepository = sourceRepo,
-        )
+        ).also { it.computeDispatcher = dispatcher }
     }
 
     @Test
@@ -414,6 +416,86 @@ class UnifiedHistoryViewModelTest {
             assertEquals("src_meter_1", entry.sourceId)
             assertEquals("Extension Calibration Protocol", entry.sourceTitle)
             assertEquals(SourceStatus.PARTIALLY_VERIFIED, entry.sourceStatus)
+            job.cancel()
+        }
+
+    @Test
+    fun setSearchQuery_and_selectYear_do_not_resubscribe_upstream_daos() =
+        runTest(dispatcher) {
+            seedHistoryRecords()
+            val activitySubscriptions = AtomicInteger(0)
+            val countingActivityRepo =
+                object : com.mytuin.gardenplanner.domain.repository.ActivityRepository by activityRepo {
+                    override fun observeActivitiesInGarden(
+                        gardenId: String,
+                        includeArchived: Boolean,
+                    ) = activityRepo
+                        .observeActivitiesInGarden(gardenId, includeArchived)
+                        .onStart { activitySubscriptions.incrementAndGet() }
+                }
+            val observeGardenFindings =
+                ObserveGardenFindings(
+                    gardenRepository = gardenRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    plantInstanceRepository = plantInstanceRepo,
+                    harvestRepository = harvestRepo,
+                    harvestLossRepository = harvestLossRepo,
+                    measurementRepository = measurementRepo,
+                    problemRepository = problemRepo,
+                    experimentRepository = experimentRepo,
+                    recommendationRepository = recRepo,
+                    userDecisionRepository = decisionRepo,
+                    planRepository = planRepo,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    clock = clock,
+                )
+            val observeRecommendationHistory =
+                ObserveRecommendationHistory(
+                    recommendationRepository = recRepo,
+                    userDecisionRepository = decisionRepo,
+                    planRepository = planRepo,
+                    growingSpaceRepository = spaceRepo,
+                    plantRepository = plantRepo,
+                    sourceRepository = sourceRepo,
+                    problemRepository = problemRepo,
+                    experimentRepository = experimentRepo,
+                    clock = clock,
+                )
+            val vm =
+                UnifiedHistoryViewModel(
+                    observeActiveGarden = ObserveActiveGarden(gardenRepo, FakeActiveGardenRepository()),
+                    growingSpaceRepository = spaceRepo,
+                    plantInstanceRepository = plantInstanceRepo,
+                    plantRepository = plantRepo,
+                    activityRepository = countingActivityRepo,
+                    observationRepository = observationRepo,
+                    harvestRepository = harvestRepo,
+                    harvestLossRepository = harvestLossRepo,
+                    measurementRepository = measurementRepo,
+                    planRepository = planRepo,
+                    experimentRepository = experimentRepo,
+                    observeGardenFindings = observeGardenFindings,
+                    observeRecommendationHistory = observeRecommendationHistory,
+                    displayPreferencesRepository = displayPrefsRepo,
+                    sourceRepository = sourceRepo,
+                ).also { it.computeDispatcher = dispatcher }
+
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, activitySubscriptions.get())
+
+            vm.setSearchQuery("ripe")
+            vm.selectYear(2026)
+            vm.selectSpace("s_1")
+            vm.selectPlant("p_tomato")
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, activitySubscriptions.get())
+
+            // Changing includeArchived must resubscribe with the new SQL query flag
+            vm.setIncludeArchived(true)
+            testScheduler.advanceUntilIdle()
+            assertEquals(2, activitySubscriptions.get())
             job.cancel()
         }
 

@@ -11,16 +11,16 @@ import com.mytuin.gardenplanner.R
 val LoraFontFamily =
     FontFamily(
         Font(R.font.lora, FontWeight.Normal),
-        Font(R.font.lora, FontWeight.Medium),
-        Font(R.font.lora, FontWeight.SemiBold),
+        Font(R.font.lora_medium, FontWeight.Medium),
+        Font(R.font.lora_semibold, FontWeight.SemiBold),
     )
 
 val PlusJakartaSansFontFamily =
     FontFamily(
         Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-        Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-        Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-        Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+        Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+        Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+        Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
     )
 
 /**

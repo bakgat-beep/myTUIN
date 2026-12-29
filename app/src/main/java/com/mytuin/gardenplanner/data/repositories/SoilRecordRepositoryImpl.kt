@@ -42,14 +42,16 @@ class SoilRecordRepositoryImpl
             return source.map { rows -> rows.map { it.toDomain() } }
         }
 
+        override fun observeHasSoilRecordsInGarden(gardenId: String): Flow<Boolean> = soilRecordDao.observeExistsActiveForGarden(gardenId)
+
         override fun observeSoilRecord(id: String): Flow<SoilRecord?> = soilRecordDao.observeById(id).map { it?.toDomain() }
 
         override suspend fun getSoilRecord(id: String): SoilRecord? = soilRecordDao.getById(id)?.toDomain()
 
         override suspend fun insert(soilRecord: SoilRecord) {
             requireGardenExists(soilRecord.gardenId)
-            soilRecord.areaId?.let { requireAreaExists(it) }
-            soilRecord.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+            soilRecord.areaId?.let { requireAreaInGarden(it, soilRecord.gardenId) }
+            soilRecord.growingSpaceId?.let { requireGrowingSpaceInGarden(it, soilRecord.gardenId) }
             try {
                 soilRecordDao.insert(soilRecord.toEntity())
             } catch (e: SQLiteConstraintException) {
@@ -81,6 +83,9 @@ class SoilRecordRepositoryImpl
             }
         }
 
+        override suspend fun getDistinctActiveGrowingSpaceIdsInGarden(gardenId: String): Set<String> =
+            soilRecordDao.getDistinctActiveGrowingSpaceIds(gardenId).toSet()
+
         private suspend fun requireGardenExists(gardenId: String) {
             gardenDao.getById(gardenId)
                 ?: throw ValidationError(
@@ -89,19 +94,39 @@ class SoilRecordRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireGrowingSpaceExists(growingSpaceId: String) {
-            growingSpaceDao.getById(growingSpaceId)
-                ?: throw ValidationError(
+        private suspend fun requireGrowingSpaceInGarden(
+            growingSpaceId: String,
+            gardenId: String,
+        ) {
+            val space =
+                growingSpaceDao.getById(growingSpaceId)
+                    ?: throw ValidationError(
+                        field = "growing_space_id",
+                        reason = "GrowingSpace does not exist: $growingSpaceId",
+                    )
+            if (space.garden_id != gardenId) {
+                throw ValidationError(
                     field = "growing_space_id",
-                    reason = "GrowingSpace does not exist: $growingSpaceId",
+                    reason = "GrowingSpace $growingSpaceId belongs to a different garden",
                 )
+            }
         }
     }

@@ -261,10 +261,7 @@ class PlantImportExportViewModel(
         fallbackResId: Int,
     ) {
         Log.w(TAG, logMsg, error)
-        val msg =
-            error.message?.takeIf { it.isNotBlank() }?.let { TransferMessage.Raw(it) }
-                ?: TransferMessage.Resource(fallbackResId)
-        _uiState.update { it.copy(isBusy = false, errorMessage = msg) }
+        _uiState.update { it.copy(isBusy = false, errorMessage = TransferMessage.Resource(fallbackResId)) }
     }
 
     companion object {

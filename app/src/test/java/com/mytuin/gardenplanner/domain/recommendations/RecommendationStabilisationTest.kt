@@ -83,6 +83,8 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -758,9 +760,14 @@ class RecommendationStabilisationTest {
             assertEquals(1, emissions.size)
 
             writeRepo.upsertCultivarOverride(CultivarTraitOverride(cultivarId = "c1", daysToMaturityTypical = 60))
+            assertEquals(1, emissions.size)
+            advanceTimeBy(150L)
+            runCurrent()
             assertEquals(2, emissions.size)
 
             spaceRepo.insert(sampleSpace("s2", "Bed 2"))
+            advanceTimeBy(150L)
+            runCurrent()
             assertEquals(3, emissions.size)
             job.cancel()
         }

@@ -14,7 +14,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
  */
 
 @StringRes
-internal fun infrastructureTypeLabelRes(type: InfrastructureType): Int =
+fun infrastructureTypeLabelRes(type: InfrastructureType): Int =
     when (type) {
         InfrastructureType.PATH -> R.string.spatial_object_type_path
         InfrastructureType.FENCE -> R.string.spatial_object_type_fence
@@ -43,7 +43,7 @@ internal fun infrastructureTypeLabelRes(type: InfrastructureType): Int =
  * name is present too), so taking InfrastructureType as well would
  * be redundant.
  */
-internal fun spatialObjectDisplayName(
+fun spatialObjectDisplayName(
     name: String?,
     typeLabel: String,
 ): String = name?.takeIf { it.isNotBlank() } ?: typeLabel

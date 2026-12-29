@@ -58,6 +58,22 @@ interface ObservationDao {
 
     @Query(
         """
+    SELECT EXISTS(
+        SELECT 1 FROM observation o
+        INNER JOIN activity a ON a.id = o.activity_id
+        WHERE o.garden_id = :gardenId
+          AND (a.status IS NULL OR a.status != 'archived')
+          AND o.observation_type IN (:types)
+    )
+    """,
+    )
+    fun observeExistsActiveOfTypesForGarden(
+        gardenId: String,
+        types: List<com.mytuin.gardenplanner.domain.vocabulary.ObservationType>,
+    ): Flow<Boolean>
+
+    @Query(
+        """
     SELECT * FROM observation
     WHERE garden_id = :gardenId
     ORDER BY observed_at DESC
@@ -104,4 +120,15 @@ interface ObservationDao {
     """,
     )
     fun observeAllForGrowingSpace(growingSpaceId: String): Flow<List<ObservationEntity>>
+
+    @Query(
+        """
+    SELECT DISTINCT o.growing_space_id FROM observation o
+    INNER JOIN activity a ON a.id = o.activity_id
+    WHERE o.garden_id = :gardenId
+      AND o.growing_space_id IS NOT NULL
+      AND (a.status IS NULL OR a.status != 'archived')
+    """,
+    )
+    suspend fun getDistinctActiveGrowingSpaceIds(gardenId: String): List<String>
 }

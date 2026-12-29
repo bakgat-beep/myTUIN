@@ -24,6 +24,10 @@ data class DisplayPreferences(
     val disabledReminderCategories: Set<String> = emptySet(),
     val lastReminderSentAtMillis: Long? = null,
     val notifiedItemSignatures: Set<String> = emptySet(),
+    val mapBasemap: MapBasemap = MapBasemap.DEFAULT,
+    val dismissedSetupGardenIds: Set<String> = emptySet(),
+    val weatherEnabled: Boolean = false,
+    val reminderTimeSlot: ReminderTimeSlot = ReminderTimeSlot.DEFAULT,
 ) {
     companion object {
         const val DEFAULT_LANGUAGE_CODE: String = ""

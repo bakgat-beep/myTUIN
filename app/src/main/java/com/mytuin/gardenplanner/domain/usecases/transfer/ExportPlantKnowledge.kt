@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.usecases.transfer
 
+import com.mytuin.gardenplanner.domain.error.runSuspendCatching
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.isCatalogVisible
 import com.mytuin.gardenplanner.domain.repository.PlantKnowledgeWriteRepository
@@ -37,7 +38,7 @@ class ExportPlantKnowledge
             format: PlantImportFormat,
             packName: String = "MyTuin Plant Pack",
         ): Result<Pair<PlantPack, String>> =
-            runCatching {
+            runSuspendCatching {
                 val allPlants = plantRepository.observePlants().first().filter { it.isCatalogVisible() }
                 val selectedPlants =
                     when (scope) {

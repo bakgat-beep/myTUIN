@@ -77,6 +77,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ObservationType
         Index(value = ["garden_id"]),
         Index(value = ["activity_id"]),
         Index(value = ["observed_at"]),
+        Index(value = ["garden_id", "observed_at"]),
         Index(value = ["area_id"]),
         Index(value = ["growing_space_id"]),
         Index(value = ["spatial_object_id"]),

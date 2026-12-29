@@ -47,6 +47,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.ProblemSeverity
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.Season
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -96,10 +97,17 @@ class PlantDetailViewModel
         private val _uiState = MutableStateFlow(PlantDetailUiState(initialCultivarId = initialCultivarId))
         val uiState: StateFlow<PlantDetailUiState> = _uiState.asStateFlow()
 
-        private val selectedCultivarBySpace = mutableMapOf<String, String>()
+        private val selectedCultivarBySpace = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val spaceEvalJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+        private var observeDetailsJob: kotlinx.coroutines.Job? = null
 
         init {
             observeDisplayPreferences()
+            observePlantDetails()
+        }
+
+        fun retry() {
+            _uiState.update { it.copy(isLoading = true, loadError = false) }
             observePlantDetails()
         }
 
@@ -143,8 +151,10 @@ class PlantDetailViewModel
         )
 
         private fun observePlantDetails() {
-            viewModelScope.launch {
-                val plantFlow = plantRepository.observePlants().map { list -> list.firstOrNull { it.id == plantId } }
+            observeDetailsJob?.cancel()
+            observeDetailsJob =
+                viewModelScope.launch {
+                    val plantFlow = plantRepository.observePlants().map { list -> list.firstOrNull { it.id == plantId } }
                 val knowledgeFlow =
                     combine(
                         plantFlow,
@@ -313,19 +323,19 @@ class PlantDetailViewModel
         ) {
             viewModelScope.launch {
                 _uiState.update { it.copy(isSavingCultivar = true, cultivarSaveError = null, cultivarSaveErrorRes = null) }
-                val result = saveCustomCultivar(draft.copy(plantId = plantId))
-                result.fold(
+                saveCustomCultivar(draft.copy(plantId = plantId)).fold(
                     onSuccess = { saved ->
                         _uiState.update { it.copy(isSavingCultivar = false, cultivarSaveError = null, cultivarSaveErrorRes = null) }
                         onSaved(saved)
                     },
                     onFailure = { error ->
                         Log.w(TAG, "Failed to save cultivar", error)
+                        val safeMessage = safeUserErrorMessage(error)
                         _uiState.update {
                             it.copy(
                                 isSavingCultivar = false,
-                                cultivarSaveError = error.message,
-                                cultivarSaveErrorRes = if (error.message == null) R.string.plant_detail_error_save_cultivar else null,
+                                cultivarSaveError = safeMessage,
+                                cultivarSaveErrorRes = if (safeMessage == null) R.string.plant_detail_error_save_cultivar else null,
                             )
                         }
                     },
@@ -338,25 +348,12 @@ class PlantDetailViewModel
         }
 
         fun deletePlant(onDeleted: () -> Unit) {
-            if (_uiState.value.isDeleting) return
-            viewModelScope.launch {
-                _uiState.update { it.copy(isDeleting = true, deleteError = null, deleteErrorRes = null) }
-                deletePlantUseCase(plantId).fold(
-                    onSuccess = {
-                        _uiState.update { it.copy(isDeleting = false, deleteError = null, deleteErrorRes = null) }
-                        onDeleted()
-                    },
-                    onFailure = { error ->
-                        Log.w(TAG, "Failed to delete plant $plantId", error)
-                        _uiState.update {
-                            it.copy(
-                                isDeleting = false,
-                                deleteError = error.message,
-                                deleteErrorRes = if (error.message == null) R.string.plant_delete_error else null,
-                            )
-                        }
-                    },
-                )
+            runDeleteAction(
+                logMessage = "Failed to delete plant $plantId",
+                fallbackErrorRes = R.string.plant_delete_error,
+                onDeleted = onDeleted,
+            ) {
+                deletePlantUseCase(plantId)
             }
         }
 
@@ -364,21 +361,37 @@ class PlantDetailViewModel
             cultivarId: String,
             onDeleted: () -> Unit = {},
         ) {
+            runDeleteAction(
+                logMessage = "Failed to delete cultivar $cultivarId",
+                fallbackErrorRes = R.string.cultivar_delete_error,
+                onDeleted = onDeleted,
+            ) {
+                deleteCultivarUseCase(cultivarId)
+            }
+        }
+
+        private fun runDeleteAction(
+            logMessage: String,
+            fallbackErrorRes: Int,
+            onDeleted: () -> Unit,
+            action: suspend () -> Result<Unit>,
+        ) {
             if (_uiState.value.isDeleting) return
             viewModelScope.launch {
                 _uiState.update { it.copy(isDeleting = true, deleteError = null, deleteErrorRes = null) }
-                deleteCultivarUseCase(cultivarId).fold(
+                action().fold(
                     onSuccess = {
                         _uiState.update { it.copy(isDeleting = false, deleteError = null, deleteErrorRes = null) }
                         onDeleted()
                     },
                     onFailure = { error ->
-                        Log.w(TAG, "Failed to delete cultivar $cultivarId", error)
+                        Log.w(TAG, logMessage, error)
+                        val safeMessage = safeUserErrorMessage(error)
                         _uiState.update {
                             it.copy(
                                 isDeleting = false,
-                                deleteError = error.message,
-                                deleteErrorRes = if (error.message == null) R.string.cultivar_delete_error else null,
+                                deleteError = safeMessage,
+                                deleteErrorRes = if (safeMessage == null) fallbackErrorRes else null,
                             )
                         }
                     },
@@ -396,31 +409,34 @@ class PlantDetailViewModel
         ) {
             selectedCultivarBySpace[spaceId] = cultivarId
             val gardenId = _uiState.value.activeGardenId ?: return
-            viewModelScope.launch {
-                val updated =
-                    evaluateSpaceRecommendations.evaluatePlantCultivarInSpace(
-                        gardenId = gardenId,
-                        growingSpaceId = spaceId,
-                        plantId = plantId,
-                        cultivarId = cultivarId,
-                    ) ?: return@launch
-                _uiState.update { state ->
-                    state.copy(
-                        spaceSuitabilities =
-                            state.spaceSuitabilities.map { spot ->
-                                if (spot.spaceId == spaceId) {
-                                    spot.copy(
-                                        status = updated.status,
-                                        summaryLine = updated.summaryLine,
-                                        evaluation = updated,
-                                    )
-                                } else {
-                                    spot
-                                }
-                            },
-                    )
+            spaceEvalJobs[spaceId]?.cancel()
+            spaceEvalJobs[spaceId] =
+                viewModelScope.launch {
+                    val updated =
+                        evaluateSpaceRecommendations.evaluatePlantCultivarInSpace(
+                            gardenId = gardenId,
+                            growingSpaceId = spaceId,
+                            plantId = plantId,
+                            cultivarId = cultivarId,
+                        ) ?: return@launch
+                    if (selectedCultivarBySpace[spaceId] != cultivarId) return@launch
+                    _uiState.update { state ->
+                        state.copy(
+                            spaceSuitabilities =
+                                state.spaceSuitabilities.map { spot ->
+                                    if (spot.spaceId == spaceId) {
+                                        spot.copy(
+                                            status = updated.status,
+                                            summaryLine = updated.summaryLine,
+                                            evaluation = updated,
+                                        )
+                                    } else {
+                                        spot
+                                    }
+                                },
+                        )
+                    }
                 }
-            }
         }
 
         private suspend fun buildSpaceSuitabilities(
@@ -468,7 +484,7 @@ class PlantDetailViewModel
                     .filter { it.plantId == plantId && it.status == RecordStatus.ACTIVE }
                     .map { it.id }
                     .toSet()
-            val relUi = resolveProblemRelationships(problemRels, spacesById)
+            val relUi = resolveProblemRelationships(problemRels, spacesById, matchingInstanceIds)
             val instanceProblems =
                 gardenProblems
                     .filter { it.plantInstanceId != null && it.plantInstanceId in matchingInstanceIds }
@@ -481,10 +497,14 @@ class PlantDetailViewModel
         private suspend fun resolveProblemRelationships(
             problemRels: List<PlantProblemRelationship>,
             spacesById: Map<String, GrowingSpace>,
+            matchingInstanceIds: Set<String>,
         ): List<PlantCommonProblemUi> =
             problemRels.mapNotNull { rel ->
                 val problem = problemRepository.getProblem(rel.problemId) ?: return@mapNotNull null
                 val resolvedSeverity = rel.severity ?: problem.severity ?: ProblemSeverity.MODERATE
+                val inActiveGardenSpace = problem.growingSpaceId != null && problem.growingSpaceId in spacesById
+                val onThisPlant = problem.plantInstanceId != null && problem.plantInstanceId in matchingInstanceIds
+                val isReportedHere = inActiveGardenSpace || onThisPlant
                 PlantCommonProblemUi(
                     id = "rel_${rel.problemId}_${rel.relationshipType.id}",
                     title = problem.name,
@@ -493,8 +513,8 @@ class PlantDetailViewModel
                     severityLabel = resolvedSeverity.id,
                     description = problem.description ?: rel.reason.orEmpty(),
                     prevention = rel.notes ?: problem.notes,
-                    isReportedInGarden = problem.growingSpaceId != null || problem.plantInstanceId != null,
-                    spaceName = problem.growingSpaceId?.let { spacesById[it]?.name },
+                    isReportedInGarden = isReportedHere,
+                    spaceName = if (inActiveGardenSpace) spacesById[problem.growingSpaceId]?.name else null,
                     category = problem.problemType,
                     severity = resolvedSeverity,
                 )

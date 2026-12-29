@@ -1,6 +1,7 @@
 package com.mytuin.gardenplanner.platform.notifications
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
@@ -10,6 +11,7 @@ import com.mytuin.gardenplanner.domain.reminders.ReminderRunOutcome
 import com.mytuin.gardenplanner.domain.reminders.RunReminderCheckUseCase
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import java.io.IOException
 
 @HiltWorker
 class GardenReminderWorker
@@ -33,6 +35,12 @@ class GardenReminderWorker
                 retryOrFail()
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Transient state error during background reminder evaluation", e)
+                retryOrFail()
+            } catch (e: SQLiteException) {
+                Log.w(TAG, "Transient database error during background reminder evaluation", e)
+                retryOrFail()
+            } catch (e: IOException) {
+                Log.w(TAG, "Transient IO error during background reminder evaluation", e)
                 retryOrFail()
             }
 

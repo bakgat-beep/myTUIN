@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.data.entities
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -45,6 +46,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
         Index(value = ["status"]),
         Index(value = ["planned_start_epoch_day"]),
         Index(value = ["planned_end_epoch_day"]),
+        Index(value = ["garden_id", "status", "planned_start_epoch_day"]),
     ],
 )
 data class PlanEntity(
@@ -65,4 +67,8 @@ data class PlanEntity(
     val priority: PlanningPriority? = null,
     val notes: String? = null,
     val recurrence: PlanRecurrence? = null,
+    val recurrence_interval_days: Int? = null,
+    val recurrence_days_of_week: Int? = null,
+    @ColumnInfo(defaultValue = "0")
+    val skipped_occurrence_count: Int = 0,
 )

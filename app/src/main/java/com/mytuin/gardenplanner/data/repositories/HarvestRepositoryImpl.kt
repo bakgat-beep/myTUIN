@@ -102,10 +102,18 @@ class HarvestRepositoryImpl
         override suspend fun insert(harvest: Harvest) {
             db.withTransaction {
                 requireGardenExists(harvest.gardenId)
-                harvest.plantInstanceId?.let { requirePlantInstanceExists(it) }
-                harvest.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+                harvest.plantInstanceId?.let { requirePlantInstanceInGarden(it, harvest.gardenId) }
+                harvest.growingSpaceId?.let { requireGrowingSpaceInGarden(it, harvest.gardenId) }
 
-                activityDao.insert(activityFor(harvest))
+                val existingActivity = activityDao.getById(harvest.activityId)
+                if (existingActivity == null) {
+                    activityDao.insert(activityFor(harvest))
+                } else if (existingActivity.garden_id != harvest.gardenId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Linked activity belongs to a different garden: ${harvest.activityId}",
+                    )
+                }
                 harvestDao.insert(harvest.toEntity())
             }
         }
@@ -113,14 +121,26 @@ class HarvestRepositoryImpl
         override suspend fun update(harvest: Harvest) {
             db.withTransaction {
                 requireGardenExists(harvest.gardenId)
-                harvest.plantInstanceId?.let { requirePlantInstanceExists(it) }
-                harvest.growingSpaceId?.let { requireGrowingSpaceExists(it) }
+                harvest.plantInstanceId?.let { requirePlantInstanceInGarden(it, harvest.gardenId) }
+                harvest.growingSpaceId?.let { requireGrowingSpaceInGarden(it, harvest.gardenId) }
 
-                val rows = harvestDao.update(harvest.toEntity())
-                if (rows == 0) {
-                    throw NotFoundError("Harvest", harvest.id)
+                val existing =
+                    harvestDao.getById(harvest.id)
+                        ?: throw NotFoundError("Harvest", harvest.id)
+                if (existing.activity_id != harvest.activityId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Cannot change linked activity on an existing harvest",
+                    )
                 }
                 val linkedActivity = activityDao.getById(harvest.activityId)
+                if (linkedActivity != null && linkedActivity.garden_id != harvest.gardenId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Linked activity belongs to a different garden: ${harvest.activityId}",
+                    )
+                }
+                harvestDao.update(harvest.toEntity())
                 if (linkedActivity != null) {
                     activityDao.update(
                         linkedActivity.copy(
@@ -184,19 +204,39 @@ class HarvestRepositoryImpl
                 )
         }
 
-        private suspend fun requirePlantInstanceExists(plantInstanceId: String) {
-            plantInstanceDao.getById(plantInstanceId)
-                ?: throw ValidationError(
+        private suspend fun requirePlantInstanceInGarden(
+            plantInstanceId: String,
+            gardenId: String,
+        ) {
+            val instance =
+                plantInstanceDao.getById(plantInstanceId)
+                    ?: throw ValidationError(
+                        field = "plant_instance_id",
+                        reason = "PlantInstance does not exist: $plantInstanceId",
+                    )
+            if (instance.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plant_instance_id",
-                    reason = "PlantInstance does not exist: $plantInstanceId",
+                    reason = "PlantInstance $plantInstanceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireGrowingSpaceExists(growingSpaceId: String) {
-            growingSpaceDao.getById(growingSpaceId)
-                ?: throw ValidationError(
+        private suspend fun requireGrowingSpaceInGarden(
+            growingSpaceId: String,
+            gardenId: String,
+        ) {
+            val space =
+                growingSpaceDao.getById(growingSpaceId)
+                    ?: throw ValidationError(
+                        field = "growing_space_id",
+                        reason = "GrowingSpace does not exist: $growingSpaceId",
+                    )
+            if (space.garden_id != gardenId) {
+                throw ValidationError(
                     field = "growing_space_id",
-                    reason = "GrowingSpace does not exist: $growingSpaceId",
+                    reason = "GrowingSpace $growingSpaceId belongs to a different garden",
                 )
+            }
         }
     }

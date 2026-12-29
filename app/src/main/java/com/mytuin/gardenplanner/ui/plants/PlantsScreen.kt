@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Eco
@@ -40,9 +39,11 @@ import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,19 +62,22 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.vocabulary.DataOrigin
-import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
-import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
+import com.mytuin.gardenplanner.ui.components.DateFormatters
 import com.mytuin.gardenplanner.ui.components.EmptyState
 import com.mytuin.gardenplanner.ui.components.ErrorState
 import com.mytuin.gardenplanner.ui.components.PlantIcon
 import com.mytuin.gardenplanner.ui.components.PlantIconKind
 import com.mytuin.gardenplanner.ui.components.PlantIconResolver
 import com.mytuin.gardenplanner.ui.components.labels.dataOriginLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.lightRequirementLabelRes
+import com.mytuin.gardenplanner.ui.components.labels.plantInstanceLifecycleLabelRes
 import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
+private val LIST_BOTTOM_PADDING = 88.dp
+private val ACTION_BUTTON_ICON_SIZE = 18.dp
+
 @Suppress("LongParameterList")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlantsScreen(
     onPlantClick: (plantId: String) -> Unit = {},
@@ -125,7 +130,10 @@ fun PlantsScreen(
             newCultivarParentId = null
             onCultivarClick(saved.plantId, saved.id)
         },
-        onDismissCultivarEditor = { newCultivarParentId = null },
+        onDismissCultivarEditor = {
+            newCultivarParentId = null
+            viewModel.onCultivarEditorDismissed()
+        },
     )
 }
 
@@ -150,10 +158,11 @@ private fun PlantsScaffoldContent(
         containerColor = Color.Transparent,
         topBar = {
             PlantsTopBar(
+                selectedTab = uiState.selectedTab,
                 onSourcesClick = onSourcesClick,
-                onCreateCustomPlantClick = onCreateCustomPlantClick,
                 onPlantImportExportClick = onPlantImportExportClick,
-                onAddPlantClick = onAddPlantClick,
+                onPrimaryAddClick =
+                    if (uiState.selectedTab == PlantsTab.LIBRARY) onCreateCustomPlantClick else onAddPlantClick,
             )
         },
     ) { innerPadding ->
@@ -208,6 +217,7 @@ private fun PlantsOverlays(
             onToggleSuitableNowOnly = viewModel::onToggleSuitableNowOnly,
             onResetAll = viewModel::onResetFilters,
             onDismiss = onDismissFilterSheet,
+            hasSearchOrCategory = uiState.searchQuery.isNotEmpty() || uiState.selectedCategory != PlantCategory.ALL,
         )
     }
 
@@ -220,26 +230,38 @@ private fun PlantsOverlays(
     }
 
     if (newCultivarParentId != null) {
-        CultivarEditorDialog(
-            plantId = newCultivarParentId,
-            initial = null,
-            initialOverride = null,
-            isSaving = uiState.isSavingCultivar,
-            errorMessage = uiState.cultivarSaveErrorRes?.let { stringResource(it) } ?: uiState.cultivarSaveError,
-            onSave = { draft -> viewModel.saveCultivar(draft, onCultivarSaved) },
-            onDismiss = onDismissCultivarEditor,
-        )
+        val parentPlant = uiState.allPlants.firstOrNull { it.id == newCultivarParentId }
+        LaunchedEffect(newCultivarParentId, uiState.isLoading, parentPlant) {
+            if (!uiState.isLoading && parentPlant == null) {
+                onDismissCultivarEditor()
+            }
+        }
+        if (parentPlant != null) {
+            CultivarEditorDialog(
+                plantId = newCultivarParentId,
+                initial = null,
+                initialOverride = null,
+                isSaving = uiState.isSavingCultivar,
+                errorMessage = uiState.cultivarSaveErrorRes?.let { stringResource(it) } ?: uiState.cultivarSaveError,
+                onSave = { draft -> viewModel.saveCultivar(draft, onCultivarSaved) },
+                onDismiss = onDismissCultivarEditor,
+                unitSystem = uiState.unitSystem,
+                parentPlant = parentPlant,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlantsTopBar(
+    selectedTab: PlantsTab,
     onSourcesClick: () -> Unit,
-    onCreateCustomPlantClick: () -> Unit,
     onPlantImportExportClick: () -> Unit,
-    onAddPlantClick: () -> Unit,
+    onPrimaryAddClick: () -> Unit,
 ) {
+    val addContentDescriptionRes =
+        if (selectedTab == PlantsTab.LIBRARY) R.string.plants_create_custom_cd else R.string.action_add_plant
     TopAppBar(
         title = { Text(stringResource(R.string.nav_plants)) },
         colors =
@@ -256,22 +278,16 @@ private fun PlantsTopBar(
                 Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = stringResource(R.string.sources_screen_title))
             }
             IconButton(
-                onClick = onCreateCustomPlantClick,
-                modifier = Modifier.testTag("plants_create_custom_button"),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = stringResource(R.string.plants_create_custom_cd))
-            }
-            IconButton(
                 onClick = onPlantImportExportClick,
                 modifier = Modifier.testTag("plants_import_export_button"),
             ) {
                 Icon(Icons.Filled.ImportExport, contentDescription = stringResource(R.string.plants_import_export_cd))
             }
             IconButton(
-                onClick = onAddPlantClick,
+                onClick = onPrimaryAddClick,
                 modifier = Modifier.testTag("plants_add_button"),
             ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add_plant))
+                Icon(Icons.Filled.Add, contentDescription = stringResource(addContentDescriptionRes))
             }
         },
     )
@@ -296,14 +312,29 @@ private fun PlantsTabRow(
                 onClick = { onSelectTab(PlantsTab.MY_PLANTS) },
                 text = {
                     val baseLabel = stringResource(R.string.tab_my_plants)
-                    Text(text = if (myPlantsCount > 0) "$baseLabel ($myPlantsCount)" else baseLabel)
+                    Text(
+                        text =
+                            if (myPlantsCount > 0) {
+                                stringResource(R.string.plants_tab_my_plants_count_format, baseLabel, myPlantsCount)
+                            } else {
+                                baseLabel
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 modifier = Modifier.testTag("tab_my_plants"),
             )
             Tab(
                 selected = selectedTab == PlantsTab.LIBRARY,
                 onClick = { onSelectTab(PlantsTab.LIBRARY) },
-                text = { Text(stringResource(R.string.tab_plant_library)) },
+                text = {
+                    Text(
+                        text = stringResource(R.string.tab_plant_library),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 modifier = Modifier.testTag("tab_plant_library"),
             )
         }
@@ -330,9 +361,11 @@ private fun PlantsScreenBody(
             Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-        uiState.hasError && uiState.allPlants.isEmpty() ->
+        (uiState.selectedTab == PlantsTab.LIBRARY && uiState.hasError && uiState.allPlants.isEmpty()) ||
+            (uiState.selectedTab == PlantsTab.MY_PLANTS && uiState.myPlantsError) ->
             ErrorState(
                 message = stringResource(R.string.error_default_message),
+                onRetry = viewModel::retry,
                 modifier = modifier.fillMaxSize(),
             )
         uiState.selectedTab == PlantsTab.LIBRARY ->
@@ -389,7 +422,10 @@ internal fun PlantLibraryContent(
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                    IconButton(
+                        onClick = { viewModel.onSearchQueryChange("") },
+                        modifier = Modifier.testTag("plants_search_clear_button"),
+                    ) {
                         Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.plants_clear_search_cd))
                     }
                 }
@@ -412,9 +448,33 @@ internal fun PlantLibraryContent(
             onToggleContainerOnly = viewModel::onToggleContainerOnly,
             onToggleSuitableNowOnly = viewModel::onToggleSuitableNowOnly,
             onResetFilters = viewModel::onResetFilters,
+            hasSearchOrCategory = uiState.searchQuery.isNotEmpty() || uiState.selectedCategory != PlantCategory.ALL,
         )
         if (uiState.isEvaluatingSuitability) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs))
+        }
+        if (uiState.hasError || uiState.rotationGroupsError) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.xs).testTag("plants_stale_error_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s, vertical = Spacing.xs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.plants_stale_data_error),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = Spacing.xs),
+                    )
+                    TextButton(onClick = viewModel::retry) {
+                        Text(stringResource(R.string.error_retry))
+                    }
+                }
+            }
         }
         PlantLibraryResultsList(
             uiState = uiState,
@@ -422,6 +482,7 @@ internal fun PlantLibraryContent(
             onCultivarClick = onCultivarClick,
             onPlantInstanceClick = onPlantInstanceClick,
             onCreateCustomPlantClick = onCreateCustomPlantClick,
+            onRetry = viewModel::retry,
         )
     }
 }
@@ -440,16 +501,32 @@ private fun PlantLibraryActionRow(
             onClick = onAddPlantClick,
             modifier = Modifier.weight(1f).testTag("library_add_plant_button"),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
-            Text(stringResource(R.string.plants_library_add_plant_action))
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.padding(end = Spacing.xs).size(ACTION_BUTTON_ICON_SIZE),
+            )
+            Text(
+                text = stringResource(R.string.plants_library_add_plant_action),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         OutlinedButton(
             onClick = onAddCultivarClick,
             enabled = canAddCultivar,
             modifier = Modifier.weight(1f).testTag("library_add_cultivar_button"),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = Spacing.xs))
-            Text(stringResource(R.string.plants_library_add_cultivar_action))
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.padding(end = Spacing.xs).size(ACTION_BUTTON_ICON_SIZE),
+            )
+            Text(
+                text = stringResource(R.string.plants_library_add_cultivar_action),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -461,9 +538,24 @@ private fun PlantLibraryResultsList(
     onCultivarClick: (String, String) -> Unit,
     onPlantInstanceClick: (String) -> Unit,
     onCreateCustomPlantClick: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     val grouped = uiState.groupedSearchResults
     when {
+        uiState.filters.suitableNowOnly && uiState.suitabilityError ->
+            ErrorState(
+                message = stringResource(R.string.plants_suitability_evaluation_error),
+                onRetry = onRetry,
+                modifier = Modifier.fillMaxSize().testTag("plants_suitability_error_state"),
+            )
+        uiState.isEvaluatingSuitability &&
+            ((grouped != null && grouped.isEmpty) || (grouped == null && uiState.filteredPlants.isEmpty())) ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
         grouped != null && grouped.isEmpty -> LibraryEmptyState(onCreateCustomPlantClick = onCreateCustomPlantClick)
         grouped != null ->
             GroupedSearchList(
@@ -477,7 +569,7 @@ private fun PlantLibraryResultsList(
         else ->
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
-                contentPadding = PaddingValues(bottom = 88.dp),
+                contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(uiState.filteredPlants, key = { it.id }) { plant ->
@@ -514,7 +606,7 @@ private fun GroupedSearchList(
 ) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
-        contentPadding = PaddingValues(bottom = 88.dp),
+        contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
         modifier = Modifier.fillMaxSize().testTag("grouped_search_list"),
     ) {
         if (grouped.plants.isNotEmpty()) {
@@ -589,6 +681,8 @@ private fun CultivarSearchCard(
                         plantId = result.parentPlant.id,
                         plantName = result.parentPlant.canonicalName,
                         family = result.parentPlant.family,
+                        plantIconKey = result.parentPlant.iconKey,
+                        cultivarIconKey = result.cultivar.iconKey,
                     ),
                 badgeLabel =
                     if (result.cultivar.dataOrigin != DataOrigin.BUILT_IN) {
@@ -601,10 +695,17 @@ private fun CultivarSearchCard(
                 text = stringResource(R.string.plants_search_cultivar_subtitle_format, result.parentPlant.canonicalName),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             result.cultivar.description?.takeIf { it.isNotBlank() }?.let { desc ->
                 Spacer(Modifier.height(Spacing.xs))
-                Text(text = desc, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -654,8 +755,14 @@ private fun PlantLibraryCard(
         Column(modifier = Modifier.padding(Spacing.m)) {
             PlantCardHeader(
                 name = plant.canonicalName,
-                iconKind = PlantIconResolver.resolve(plantId = plant.id, plantName = plant.canonicalName, family = plant.family),
-                badgeLabel = plant.lightRequirement?.let { lightRequirementLabel(it) },
+                iconKind =
+                    PlantIconResolver.resolve(
+                        plantId = plant.id,
+                        plantName = plant.canonicalName,
+                        family = plant.family,
+                        plantIconKey = plant.iconKey,
+                    ),
+                badgeLabel = plant.lightRequirement?.let { stringResource(lightRequirementLabelRes(it)) },
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -667,6 +774,9 @@ private fun PlantLibraryCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontStyle = FontStyle.Italic,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
                 if (plant.dataOrigin != DataOrigin.BUILT_IN) {
@@ -678,6 +788,8 @@ private fun PlantLibraryCard(
                             text = stringResource(dataOriginLabelRes(plant.dataOrigin)),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -688,6 +800,8 @@ private fun PlantLibraryCard(
                     text = stringResource(R.string.plant_matches_alias_format, hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!plant.description.isNullOrBlank()) {
@@ -696,6 +810,7 @@ private fun PlantLibraryCard(
                     text = plant.description,
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -735,7 +850,10 @@ private fun MyPlantsContent(
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchQueryChange("") }) {
+                    IconButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier.testTag("my_plants_search_clear_button"),
+                    ) {
                         Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.plants_clear_search_cd))
                     }
                 }
@@ -753,7 +871,7 @@ private fun MyPlantsContent(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
-                contentPadding = PaddingValues(top = Spacing.s, bottom = 88.dp),
+                contentPadding = PaddingValues(top = Spacing.s, bottom = LIST_BOTTOM_PADDING),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(myPlants, key = { it.instance.id }) { item ->
@@ -809,18 +927,29 @@ private fun MyPlantCard(
         elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m)) {
+            val displayName = item.plantName.ifBlank { stringResource(R.string.map_shape_kind_plant) }
             PlantCardHeader(
-                name = item.plantName,
+                name = displayName,
                 iconKind =
                     PlantIconResolver.resolve(
                         plantId = item.instance.plantId,
-                        plantName = item.plantName,
+                        plantName = displayName,
                         canonicalName = item.canonicalPlantName,
+                        family = item.parentPlantFamily,
+                        plantIconKey = item.parentPlantIconKey,
+                        cultivarIconKey = item.cultivarIconKey,
+                        instanceIconKey = item.instance.iconKey,
                     ),
-                badgeLabel = item.instance.lifecycle?.let { lifecycleLabel(it) },
+                badgeLabel = item.instance.lifecycle?.let { stringResource(plantInstanceLifecycleLabelRes(it)) },
             )
             if (item.cultivarName != null) {
-                Text(text = item.cultivarName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = item.cultivarName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Spacer(modifier = Modifier.height(Spacing.xs))
             Row(
@@ -837,13 +966,17 @@ private fun MyPlantCard(
                         },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = Spacing.s),
                 )
                 val date = item.instance.plantedDate?.date ?: item.instance.plannedDate?.date
                 if (date != null) {
                     Text(
-                        text = date.toString(),
+                        text = DateFormatters.rememberMediumDate(date),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
             }
@@ -863,12 +996,17 @@ private fun PlantCardHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f, fill = false).padding(end = Spacing.s),
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlantIcon(kind = iconKind, modifier = Modifier.size(24.dp))
-            Text(text = name, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         badgeLabel?.let { label ->
             Surface(
@@ -879,32 +1017,11 @@ private fun PlantCardHeader(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = Spacing.s, vertical = Spacing.xs),
                 )
             }
         }
     }
 }
-
-@Composable
-private fun lightRequirementLabel(light: LightRequirement): String =
-    when (light) {
-        LightRequirement.FULL_SUN -> stringResource(R.string.light_full_sun)
-        LightRequirement.PARTIAL_SHADE -> stringResource(R.string.light_partial_shade)
-        LightRequirement.FULL_SHADE -> stringResource(R.string.light_full_shade)
-        LightRequirement.VARIABLE -> stringResource(R.string.light_variable)
-        LightRequirement.UNKNOWN -> stringResource(R.string.light_unknown)
-    }
-
-@Composable
-private fun lifecycleLabel(lifecycle: PlantInstanceLifecycle): String =
-    when (lifecycle) {
-        PlantInstanceLifecycle.PLANNED -> stringResource(R.string.plant_lifecycle_planned)
-        PlantInstanceLifecycle.PLANTED -> stringResource(R.string.plant_lifecycle_planted)
-        PlantInstanceLifecycle.ESTABLISHED -> stringResource(R.string.plant_lifecycle_established)
-        PlantInstanceLifecycle.DORMANT -> stringResource(R.string.plant_lifecycle_dormant)
-        PlantInstanceLifecycle.HARVESTED -> stringResource(R.string.plant_lifecycle_harvested)
-        PlantInstanceLifecycle.REMOVED -> stringResource(R.string.plant_lifecycle_removed)
-        PlantInstanceLifecycle.FAILED -> stringResource(R.string.plant_lifecycle_failed)
-        PlantInstanceLifecycle.COMPLETED -> stringResource(R.string.plant_lifecycle_completed)
-    }

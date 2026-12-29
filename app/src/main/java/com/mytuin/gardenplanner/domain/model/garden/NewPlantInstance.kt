@@ -25,4 +25,5 @@ data class NewPlantInstance(
     val lifecycle: PlantInstanceLifecycle? = null,
     val geometry: Geometry? = null,
     val notes: String? = null,
+    val iconKey: String? = null,
 )

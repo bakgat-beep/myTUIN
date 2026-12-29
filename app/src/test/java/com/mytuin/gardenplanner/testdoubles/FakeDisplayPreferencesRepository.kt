@@ -1,7 +1,9 @@
 package com.mytuin.gardenplanner.testdoubles
 
 import com.mytuin.gardenplanner.domain.display.DisplayPreferences
+import com.mytuin.gardenplanner.domain.display.MapBasemap
 import com.mytuin.gardenplanner.domain.display.ReminderFrequency
+import com.mytuin.gardenplanner.domain.display.ReminderTimeSlot
 import com.mytuin.gardenplanner.domain.display.ThemeMode
 import com.mytuin.gardenplanner.domain.display.UnitSystem
 import com.mytuin.gardenplanner.domain.repository.DisplayPreferencesRepository
@@ -83,5 +85,21 @@ class FakeDisplayPreferencesRepository(
                 notifiedItemSignatures = notifiedSignatures,
             )
         }
+    }
+
+    override suspend fun setMapBasemap(basemap: MapBasemap) {
+        state.update { it.copy(mapBasemap = basemap) }
+    }
+
+    override suspend fun setDismissedSetupGardenIds(gardenIds: Set<String>) {
+        state.update { it.copy(dismissedSetupGardenIds = gardenIds) }
+    }
+
+    override suspend fun setWeatherEnabled(enabled: Boolean) {
+        state.update { it.copy(weatherEnabled = enabled) }
+    }
+
+    override suspend fun setReminderTimeSlot(slot: ReminderTimeSlot) {
+        state.update { it.copy(reminderTimeSlot = slot) }
     }
 }

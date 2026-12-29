@@ -5,6 +5,7 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
 import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
+import com.mytuin.gardenplanner.domain.usecases.plant.BuiltInSaveMode
 import com.mytuin.gardenplanner.domain.usecases.plant.NumericRangeDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.PlantDraft
 import com.mytuin.gardenplanner.domain.usecases.plant.PlantProblemLinkDraft
@@ -16,6 +17,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantMultiValueKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNoteKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.Toxicity
 
 internal sealed interface DraftBuildResult {
     data class Valid(
@@ -85,9 +87,12 @@ internal object PlantEditorDraftMapper {
             builtInSaveMode = state.builtInSaveMode,
             canonicalName = state.canonicalName,
             scientificName = state.scientificName,
+            genus = state.genus,
+            species = state.species,
             family = state.family,
             lifecycle = state.lifecycle,
             description = state.description,
+            iconKey = state.iconKey,
             aliases =
                 state.aliasesText
                     .split(',')
@@ -99,12 +104,26 @@ internal object PlantEditorDraftMapper {
             containerSuitable = state.containerSuitable,
             growthRate = state.growthRate,
             supportRequirement = state.supportRequirement,
+            maturity = state.maturity,
+            maintenanceDemand = state.maintenanceDemand,
+            pollinationRequirement = state.pollinationRequirement,
+            fertilityRequirement = state.fertilityRequirement,
+            shadeTolerance = state.shadeTolerance,
+            heatTolerance = state.heatTolerance,
+            droughtTolerance = state.droughtTolerance,
+            salinityTolerance = state.salinityTolerance,
+            waterloggingTolerance = state.waterloggingTolerance,
             waterRequirement = state.waterRequirement,
             toxicity = state.toxicity,
-            toxicParts = state.selectedToxicParts.toList(),
+            toxicParts =
+                if (state.toxicity == null || state.toxicity == Toxicity.NON_TOXIC) {
+                    emptyList()
+                } else {
+                    state.selectedToxicParts.toList()
+                },
             growthHabits = state.selectedHabits.toList(),
-            roles = state.preservedRoles,
-            foodProductionCategories = state.preservedFoodProductionCategories,
+            roles = state.selectedRoles.toList(),
+            foodProductionCategories = state.selectedFoodCategories.toList(),
             propagationMethods = state.selectedPropagationMethods.toList(),
             preservationMethods = state.selectedPreservationMethods.toList(),
             rotationGroupId = state.selectedRotationGroupId,
@@ -115,7 +134,7 @@ internal object PlantEditorDraftMapper {
             temperatureRangeC = metrics.tempRange,
             sowingWindow = metrics.sowWindow,
             harvestWindow = metrics.harvestWindow,
-            transplantingWindow = state.preservedTransplantingWindow,
+            transplantingWindow = metrics.transplantWindow,
             notes = buildNotesMap(state),
             relationships = mapRelationshipsDraft(state.relationships),
             problemLinks = state.problemLinks.map { it.toDraft() },
@@ -129,6 +148,24 @@ internal object PlantEditorDraftMapper {
             preservedMultiValues = buildPreservedMultiValues(state),
             preservedNumericFacts = state.preservedNumericFacts.values.filter { it.factKind !in UI_NUMERIC_FACT_KINDS },
             preservedTemporalFacts = state.preservedTemporalFacts.values.filter { it.factKind !in UI_TEMPORAL_FACT_KINDS },
+            inlineCultivars =
+                when {
+                    state.isBuiltInCopy && state.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY -> null
+                    state.isBuiltInCopy && state.builtInSaveMode == BuiltInSaveMode.CLONE_AS_CUSTOM ->
+                        state.cultivars.map { it.draft.copy(cultivarId = null) }
+                    else -> state.cultivars.filter { it.isDirty }.map { it.draft }
+                },
+            removedCultivarIds =
+                if (state.isBuiltInCopy &&
+                    (
+                        state.builtInSaveMode == BuiltInSaveMode.ATTACH_PERSONAL_OVERLAY ||
+                            state.builtInSaveMode == BuiltInSaveMode.CLONE_AS_CUSTOM
+                    )
+                ) {
+                    emptyList()
+                } else {
+                    state.removedCultivarIds.toList()
+                },
         )
     }
 
@@ -225,6 +262,7 @@ internal object PlantEditorDraftMapper {
         val phRange: NumericRangeDraft?,
         val tempRange: NumericRangeDraft?,
         val sowWindow: TemporalWindowDraft?,
+        val transplantWindow: TemporalWindowDraft?,
         val harvestWindow: TemporalWindowDraft?,
     )
 
@@ -255,8 +293,20 @@ internal object PlantEditorDraftMapper {
                 errors,
             )
         val tempRange = parseTemperatureAndValidateOrders(state, dtmMin, dtmMax, phMin, phMax, errors)
-        val (sowWindow, harvestWindow) = parseEditorWindows(state, errors)
-        return buildParsedMetrics(state, spacing, height, dtmMin, dtmMax, phMin, phMax, tempRange, sowWindow, harvestWindow)
+        val (sowWindow, transplantWindow, harvestWindow) = parseEditorWindows(state, errors)
+        return buildParsedMetrics(
+            state,
+            spacing,
+            height,
+            dtmMin,
+            dtmMax,
+            phMin,
+            phMax,
+            tempRange,
+            sowWindow,
+            transplantWindow,
+            harvestWindow,
+        )
     }
 
     private fun parseTemperatureAndValidateOrders(
@@ -320,6 +370,7 @@ internal object PlantEditorDraftMapper {
         phMax: Double?,
         tempRange: NumericRangeDraft?,
         sowWindow: TemporalWindowDraft?,
+        transplantWindow: TemporalWindowDraft?,
         harvestWindow: TemporalWindowDraft?,
     ): ParsedEditorMetrics =
         ParsedEditorMetrics(
@@ -357,13 +408,19 @@ internal object PlantEditorDraftMapper {
                 ),
             tempRange = tempRange,
             sowWindow = sowWindow,
+            transplantWindow = transplantWindow,
             harvestWindow = harvestWindow,
         )
 
     private fun parseEditorWindows(
         state: PlantEditorUiState,
         errors: MutableList<ValidationIssueSpec>,
-    ): Pair<TemporalWindowDraft?, TemporalWindowDraft?> = parseSowWindow(state, errors) to parseHarvestWindow(state, errors)
+    ): Triple<TemporalWindowDraft?, TemporalWindowDraft?, TemporalWindowDraft?> =
+        Triple(
+            parseSowWindow(state, errors),
+            parseTransplantWindow(state, errors),
+            parseHarvestWindow(state, errors),
+        )
 
     private fun parseSowWindow(
         state: PlantEditorUiState,
@@ -387,7 +444,10 @@ internal object PlantEditorDraftMapper {
                 MAX_MONTH,
                 errors,
             )
-        if ((sowStart == null) != (sowEnd == null) && errors.isEmpty()) {
+        if (
+            (sowStart == null) != (sowEnd == null) &&
+            state.sowingStartMonth.isNotBlank() != state.sowingEndMonth.isNotBlank()
+        ) {
             errors +=
                 ValidationIssueSpec(
                     message = "Enter both sow start and end months.",
@@ -444,6 +504,48 @@ internal object PlantEditorDraftMapper {
                 state.harvestStartMonth.trim() == state.initialHarvestStartText &&
                     state.harvestEndMonth.trim() == state.initialHarvestEndText,
             original = state.preservedTemporalFacts[PlantTemporalFactKind.HARVEST_PERIOD],
+        )
+    }
+
+    private fun parseTransplantWindow(
+        state: PlantEditorUiState,
+        errors: MutableList<ValidationIssueSpec>,
+    ): TemporalWindowDraft? {
+        val start =
+            collectIntInRange(
+                state.transplantStartMonth,
+                "Transplant start month",
+                R.string.plant_editor_transplant_start_label,
+                MIN_MONTH,
+                MAX_MONTH,
+                errors,
+            )
+        val end =
+            collectIntInRange(
+                state.transplantEndMonth,
+                "Transplant end month",
+                R.string.plant_editor_transplant_end_label,
+                MIN_MONTH,
+                MAX_MONTH,
+                errors,
+            )
+        if (
+            (start == null) != (end == null) &&
+            state.transplantStartMonth.isNotBlank() != state.transplantEndMonth.isNotBlank()
+        ) {
+            errors +=
+                ValidationIssueSpec(
+                    message = "Enter both transplant start and end months.",
+                    localized = PlantEditorErrorSpec(R.string.plant_editor_error_transplant_window_incomplete),
+                )
+        }
+        return buildWindow(
+            start = start,
+            end = end,
+            unchanged =
+                state.transplantStartMonth.trim() == state.initialTransplantStartText &&
+                    state.transplantEndMonth.trim() == state.initialTransplantEndText,
+            original = state.preservedTemporalFacts[PlantTemporalFactKind.TRANSPLANTING_PERIOD],
         )
     }
 

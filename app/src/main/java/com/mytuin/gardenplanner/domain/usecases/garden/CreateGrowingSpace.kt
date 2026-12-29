@@ -1,6 +1,5 @@
 package com.mytuin.gardenplanner.domain.usecases.garden
 
-import com.mytuin.gardenplanner.domain.error.ValidationError
 import com.mytuin.gardenplanner.domain.identifiers.IdGenerator
 import com.mytuin.gardenplanner.domain.model.garden.GeometryDimensionsCalculator
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
@@ -29,16 +28,15 @@ class CreateGrowingSpace
         private val clock: Clock,
     ) {
         suspend operator fun invoke(input: NewGrowingSpace): String {
-            val trimmedName = input.name.trim()
-            if (trimmedName.isEmpty()) {
-                throw ValidationError(field = "name", reason = "Name must not be blank")
-            }
-            requirePositive(input.lengthMetres, "length")
-            requirePositive(input.widthMetres, "width")
-            requirePositive(input.heightMetres, "height")
-            requirePositive(input.diameterMetres, "diameter")
-            requirePositive(input.areaSquareMetres, "area")
-            requirePositive(input.volumeCubicMetres, "volume")
+            val trimmedName = GrowingSpaceFieldValidator.requireNonBlankName(input.name)
+            GrowingSpaceFieldValidator.validateDimensions(
+                lengthMetres = input.lengthMetres,
+                widthMetres = input.widthMetres,
+                heightMetres = input.heightMetres,
+                diameterMetres = input.diameterMetres,
+                areaSquareMetres = input.areaSquareMetres,
+                volumeCubicMetres = input.volumeCubicMetres,
+            )
 
             val now = clock.nowMillis()
             val derived = input.geometry?.let(GeometryDimensionsCalculator::computeDimensions)
@@ -66,25 +64,13 @@ class CreateGrowingSpace
                     diameterMetres = input.diameterMetres,
                     areaSquareMetres = resolvedArea,
                     volumeCubicMetres = resolvedVolume,
-                    description = input.description?.trim()?.ifBlank { null },
-                    areaId = input.areaId?.trim()?.ifBlank { null },
-                    notes = input.notes?.trim()?.ifBlank { null },
+                    description = GrowingSpaceFieldValidator.normalizeOptional(input.description),
+                    areaId = GrowingSpaceFieldValidator.normalizeOptional(input.areaId),
+                    notes = GrowingSpaceFieldValidator.normalizeOptional(input.notes),
                     createdAt = now,
                     updatedAt = now,
                 )
             repository.insert(growingSpace)
             return growingSpace.id
-        }
-
-        private fun requirePositive(
-            value: Double?,
-            field: String,
-        ) {
-            if (value != null && (!value.isFinite() || value <= 0.0)) {
-                throw ValidationError(
-                    field = field,
-                    reason = "Value must be a finite number greater than zero",
-                )
-            }
         }
     }

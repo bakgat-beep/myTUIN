@@ -76,6 +76,9 @@ internal object BackupPlanningParsers {
                     PlanRecurrence::fromId,
                     issues,
                 ),
+            recurrenceIntervalDays = obj.fields["recurrenceIntervalDays"].asIntOrNull(),
+            recurrenceDaysOfWeek = obj.fields["recurrenceDaysOfWeek"].asIntOrNull(),
+            skippedOccurrenceCount = (obj.fields["skippedOccurrenceCount"].asIntOrNull() ?: 0).coerceAtLeast(0),
         )
     }
 

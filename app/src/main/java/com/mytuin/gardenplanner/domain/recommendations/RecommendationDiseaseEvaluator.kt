@@ -18,6 +18,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Evaluates crop-specific active problems (respecting host susceptibility and
@@ -41,6 +42,7 @@ internal object RecommendationDiseaseEvaluator {
     private const val SHORT_PERSISTENCE_DAYS = DAYS_PER_YEAR * 3.0
     private const val MIN_TOKEN_LENGTH = 4
 
+    private val GUIDE_WORD_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
     private val LONG_SOILBORNE_KEYWORDS = listOf("clubroot", "white rot", "nematode", "eelworm")
     private val MEDIUM_SOILBORNE_KEYWORDS =
         listOf("fusarium", "verticillium", "root rot", "phytophthora", "pythium", "sclerotinia", "damping off", "scab", "pink root")
@@ -147,7 +149,8 @@ internal object RecommendationDiseaseEvaluator {
         when {
             problem.growingSpaceId != null -> problem.growingSpaceId == context.space.id
             problem.plantInstanceId != null -> instanceById[problem.plantInstanceId]?.growingSpaceId == context.space.id
-            else -> context.space.areaId != null && problem.areaId == context.space.areaId
+            problem.areaId != null -> context.space.areaId != null && problem.areaId == context.space.areaId
+            else -> true
         }
 
     private fun isRelevantToCandidate(
@@ -478,8 +481,14 @@ internal object RecommendationDiseaseEvaluator {
         haystackTokens: Set<String> = meaningfulTokens(haystackLower),
     ): Boolean {
         val trimmedGuide = guideNameLower.trim()
-        if (trimmedGuide.length >= MIN_TOKEN_LENGTH && Regex("""\b${Regex.escape(trimmedGuide)}\b""").containsMatchIn(haystackLower)) {
-            return true
+        if (trimmedGuide.length >= MIN_TOKEN_LENGTH) {
+            val regex =
+                GUIDE_WORD_REGEX_CACHE.getOrPut(trimmedGuide) {
+                    Regex("""\b${Regex.escape(trimmedGuide)}\b""")
+                }
+            if (regex.containsMatchIn(haystackLower)) {
+                return true
+            }
         }
         val guideTokens = meaningfulTokens(trimmedGuide)
         if (guideTokens.isEmpty()) return false

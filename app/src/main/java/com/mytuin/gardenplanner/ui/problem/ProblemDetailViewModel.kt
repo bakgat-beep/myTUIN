@@ -1,10 +1,13 @@
 package com.mytuin.gardenplanner.ui.problem
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.domain.error.DomainError
+import com.mytuin.gardenplanner.ui.components.safeUserErrorMessage
 import com.mytuin.gardenplanner.domain.model.garden.Activity
 import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Observation
@@ -71,11 +74,18 @@ class ProblemDetailViewModel
         private val clock: Clock,
     ) : ViewModel() {
         private val problemId: String = savedStateHandle.get<String>(Routes.PROBLEM_DETAIL_ARG_ID).orEmpty()
+        private val reloadTrigger = MutableStateFlow(0)
+        private val inFlightActionKeys = mutableSetOf<String>()
         private val _uiState = MutableStateFlow(ProblemDetailUiState())
         val uiState: StateFlow<ProblemDetailUiState> = _uiState.asStateFlow()
 
         init {
             observeProblemDetail()
+        }
+
+        fun retryLoad() {
+            _uiState.update { it.copy(isLoading = true, loadFailed = false, notFound = false, errorMessage = null, errorMessageRes = null) }
+            reloadTrigger.update { it + 1 }
         }
 
         private data class RawProblemContext(
@@ -103,21 +113,32 @@ class ProblemDetailViewModel
                 return
             }
             viewModelScope.launch {
-                problemRepository
-                    .observeProblem(problemId)
-                    .flatMapLatest { problem ->
-                        if (problem == null) {
-                            flowOf(ProblemDetailSnapshot(notFound = true))
-                        } else {
-                            observeContextForProblem(problem)
-                        }
-                    }.catch { e ->
-                        Log.w(TAG, "Failed to load problem detail $problemId", e)
-                        _uiState.update { it.copy(isLoading = false, errorMessage = "Failed to load problem") }
+                reloadTrigger
+                    .flatMapLatest {
+                        problemRepository
+                            .observeProblem(problemId)
+                            .flatMapLatest { problem ->
+                                if (problem == null) {
+                                    flowOf(ProblemDetailSnapshot(notFound = true))
+                                } else {
+                                    observeContextForProblem(problem)
+                                }
+                            }.catch { e ->
+                                Log.w(TAG, "Failed to load problem detail $problemId", e)
+                                _uiState.update {
+                                    it.copy(
+                                        isLoading = false,
+                                        loadFailed = true,
+                                        errorMessage = null,
+                                        errorMessageRes = R.string.problem_detail_error_load,
+                                    )
+                                }
+                            }
                     }.collect { snapshot ->
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
+                                loadFailed = false,
                                 notFound = snapshot.notFound,
                                 problem = snapshot.problem,
                                 space = snapshot.space,
@@ -217,7 +238,7 @@ class ProblemDetailViewModel
             if (_uiState.value.isSaving) return
             val current = _uiState.value.problem ?: return
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
                     val now = clock.nowMillis()
                     val finalNotes =
@@ -242,38 +263,68 @@ class ProblemDetailViewModel
                             notes = finalNotes,
                         ),
                     )
-                    _uiState.update { it.copy(isSaving = false, actionMessage = "Problem updated") }
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            actionMessage = null,
+                            actionMessageRes = R.string.problem_detail_updated_feedback,
+                        )
+                    }
                     onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Failed to update problem", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update problem") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_update else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Failed to update problem", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Failed to update problem") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_update else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Failed to update problem", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = "Failed to update problem") }
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = null,
+                            errorMessageRes = R.string.problem_detail_error_update,
+                        )
+                    }
                 }
             }
         }
 
         fun updateStatus(status: ProblemStatus) {
             val current = _uiState.value.problem ?: return
-            runAction("Problem status updated") {
+            runAction(actionKey = "status_${current.id}", successMessageRes = R.string.problem_detail_status_updated_feedback) {
                 updateProblemStatus(current.id, status)
             }
         }
 
-        fun archive() {
+        fun archive(onSuccess: () -> Unit = {}) {
             val current = _uiState.value.problem ?: return
-            runAction("Problem archived") {
+            runAction(
+                actionKey = "archive_${current.id}",
+                successMessageRes = R.string.problem_detail_archived_feedback,
+                onSuccess = onSuccess,
+            ) {
                 archiveProblem(current.id)
             }
         }
 
         fun restore() {
             val current = _uiState.value.problem ?: return
-            runAction("Problem restored") {
+            runAction(actionKey = "restore_${current.id}", successMessageRes = R.string.problem_detail_restored_feedback) {
                 restoreProblem(current.id)
             }
         }
@@ -287,7 +338,7 @@ class ProblemDetailViewModel
             if (_uiState.value.isSaving) return
             val current = _uiState.value.problem ?: return
             viewModelScope.launch {
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, errorMessageRes = null) }
                 try {
                     linkObservationToProblem(
                         problemId = current.id,
@@ -295,49 +346,127 @@ class ProblemDetailViewModel
                         evidenceDirection = direction,
                         notes = notes?.trim()?.ifBlank { null },
                     )
-                    _uiState.update { it.copy(isSaving = false, actionMessage = "Observation linked") }
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            actionMessage = null,
+                            actionMessageRes = R.string.problem_detail_obs_linked_feedback,
+                        )
+                    }
                     onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Action failed") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_action else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = e.message ?: "Action failed") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_action else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(isSaving = false, errorMessage = "Action failed") }
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = null,
+                            errorMessageRes = R.string.problem_detail_error_action,
+                        )
+                    }
                 }
             }
         }
 
-        fun unlinkObservation(observationId: String) {
+        fun unlinkObservation(
+            observationId: String,
+            onUnlinked: (ProblemObservation) -> Unit = {},
+        ) {
             val current = _uiState.value.problem ?: return
-            runAction("Observation unlinked") {
+            val existingLink = _uiState.value.linkedObservations.firstOrNull { it.observation.id == observationId }?.link
+            runAction(
+                actionKey = "unlink_$observationId",
+                successMessageRes = R.string.problem_detail_obs_unlinked_feedback,
+                onSuccess = { if (existingLink != null) onUnlinked(existingLink) },
+            ) {
                 unlinkObservationFromProblem(current.id, observationId)
             }
         }
 
+        fun relinkObservation(link: ProblemObservation) {
+            runAction(
+                actionKey = "relink_${link.observationId}",
+                successMessageRes = R.string.problem_detail_obs_linked_feedback,
+            ) {
+                linkObservationToProblem(
+                    problemId = link.problemId,
+                    observationId = link.observationId,
+                    evidenceDirection = link.evidenceDirection,
+                    notes = link.notes,
+                )
+            }
+        }
+
         fun clearMessages() {
-            _uiState.update { it.copy(actionMessage = null, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    actionMessage = null,
+                    actionMessageRes = null,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
+            }
         }
 
         private fun runAction(
-            successMessage: String,
+            actionKey: String,
+            @StringRes successMessageRes: Int,
+            onSuccess: () -> Unit = {},
             block: suspend () -> Unit,
         ) {
+            if (!inFlightActionKeys.add(actionKey)) return
             viewModelScope.launch {
                 try {
                     block()
-                    _uiState.update { it.copy(actionMessage = successMessage) }
+                    _uiState.update { it.copy(actionMessage = null, actionMessageRes = successMessageRes) }
+                    onSuccess()
                 } catch (e: DomainError) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Action failed") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_action else null,
+                        )
+                    }
                 } catch (e: IllegalArgumentException) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(errorMessage = e.message ?: "Action failed") }
+                    val safe = safeUserErrorMessage(e)
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = safe,
+                            errorMessageRes = if (safe == null) R.string.problem_detail_error_action else null,
+                        )
+                    }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Problem action failed", e)
-                    _uiState.update { it.copy(errorMessage = "Action failed") }
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = null,
+                            errorMessageRes = R.string.problem_detail_error_action,
+                        )
+                    }
+                } finally {
+                    inFlightActionKeys.remove(actionKey)
                 }
             }
         }

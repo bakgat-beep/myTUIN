@@ -40,6 +40,20 @@ class FakeRecommendationRepository : RecommendationRepository {
         this.evidence.value = this.evidence.value + evidence
     }
 
+    override suspend fun insertRecommendationSnapshot(
+        recommendation: Recommendation,
+        factors: List<RecommendationFactor>,
+        evidence: List<RecommendationEvidence>,
+    ) {
+        recommendations.value = recommendations.value + recommendation
+        if (factors.isNotEmpty()) {
+            this.factors.value = this.factors.value + factors
+        }
+        if (evidence.isNotEmpty()) {
+            this.evidence.value = this.evidence.value + evidence
+        }
+    }
+
     fun recommendationsSnapshot(): List<Recommendation> = recommendations.value
 
     fun factorsSnapshot(): List<RecommendationFactor> = factors.value

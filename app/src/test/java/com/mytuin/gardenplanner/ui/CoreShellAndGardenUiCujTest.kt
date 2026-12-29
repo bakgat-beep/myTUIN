@@ -53,7 +53,7 @@ import com.mytuin.gardenplanner.ui.garden.CreateGardenUiState
 import com.mytuin.gardenplanner.ui.garden.EditGardenLocationContent
 import com.mytuin.gardenplanner.ui.garden.GardenDetailContent
 import com.mytuin.gardenplanner.ui.garden.GardenDetailUiState
-import com.mytuin.gardenplanner.ui.home.DiagnosticsFooter
+import com.mytuin.gardenplanner.ui.settings.DiagnosticsFooter
 import com.mytuin.gardenplanner.ui.home.HomeContent
 import com.mytuin.gardenplanner.ui.home.HomeUiState
 import com.mytuin.gardenplanner.ui.home.SetupStepItem
@@ -115,8 +115,8 @@ class CoreShellAndGardenUiCujTest {
         listOf("Plant", "Water", "Harvest", "Observe", "Feed", "Prune", "Intervention").forEach { option ->
             composeRule.onAllNodesWithText(option).onFirst().assertIsDisplayed()
         }
-        composeRule.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText(GARDEN_DATABASE_VERSION.toString(), substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText(BuildConfig.VERSION_NAME, substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("schema ${GARDEN_DATABASE_VERSION}", substring = true).assertDoesNotExist()
     }
 
     @Test

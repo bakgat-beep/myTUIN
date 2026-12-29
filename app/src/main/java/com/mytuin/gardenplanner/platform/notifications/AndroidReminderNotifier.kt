@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -60,11 +61,17 @@ class AndroidReminderNotifier
                         manager.notify(ReminderChannels.SUMMARY_NOTIFICATION_ID, buildSummaryNotification(gardenName, plan))
                         ReminderPostResult.Posted(deliveredCount = plan.candidates.size)
                     } catch (e: SecurityException) {
-                        ReminderPostResult.Failed(e.message)
+                        Log.w(TAG, "Permission error posting reminder notifications", e)
+                        ReminderPostResult.Failed(null)
                     } catch (e: IllegalStateException) {
-                        ReminderPostResult.Failed(e.message)
+                        Log.w(TAG, "State error posting reminder notifications", e)
+                        ReminderPostResult.Failed(null)
                     }
             }
+
+        private companion object {
+            const val TAG = "AndroidReminderNotifier"
+        }
 
         private fun buildCandidateNotification(
             gardenName: String,

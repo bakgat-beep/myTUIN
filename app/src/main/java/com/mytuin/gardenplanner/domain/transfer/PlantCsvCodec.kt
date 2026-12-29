@@ -35,6 +35,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.WaterloggingTolerance
  */
 object PlantCsvCodec {
     private const val UTF8_BOM = '\uFEFF'
+    private val SLUG_SEPARATOR_REGEX = Regex("[^a-z0-9]+")
 
     val HEADERS: List<String> get() = PlantCsvColumns.HEADERS
 
@@ -91,7 +92,16 @@ object PlantCsvCodec {
                     val entry = parsePlantRow(rowNum, rowMap, issues)
                     if (entry != null) {
                         val key = entry.plant.id.ifBlank { entry.plant.canonicalName.lowercase() }
-                        entriesByKey[key] = entry
+                        if (entriesByKey.containsKey(key)) {
+                            issues +=
+                                ValidationIssue(
+                                    IssueSeverity.ERROR,
+                                    "row $rowNum.canonical_name",
+                                    "Duplicate plant entry '${entry.plant.canonicalName}' (key '$key').",
+                                )
+                        } else {
+                            entriesByKey[key] = entry
+                        }
                     }
                 }
                 "cultivar" -> cultivarRows += (rowNum to rowMap)
@@ -192,6 +202,7 @@ object PlantCsvCodec {
             fertilityRequirement = PlantCsvColumns.parseVocab(rowNum, row, "fertility_requirement", FertilityRequirement.entries, issues),
             toxicity = PlantCsvColumns.parseVocab(rowNum, row, "toxicity", Toxicity.entries, issues),
             dataOrigin = DataOrigin.USER_IMPORTED,
+            iconKey = nonBlank(row["icon_key"]),
         )
 
     private fun attachCultivarRows(
@@ -234,6 +245,7 @@ object PlantCsvCodec {
                     createdAt = 0L,
                     updatedAt = 0L,
                     dataOrigin = DataOrigin.USER_IMPORTED,
+                    iconKey = nonBlank(row["icon_key"]),
                 )
             val override = parseCsvCultivarOverride(rowNum, cultivarId, row, issues)
             if (override.hasAnyOverride()) {
@@ -302,7 +314,7 @@ object PlantCsvCodec {
     ): String =
         raw
             .lowercase()
-            .replace(Regex("[^a-z0-9]+"), "_")
+            .replace(SLUG_SEPARATOR_REGEX, "_")
             .trim('_')
             .ifBlank { fallback }
 

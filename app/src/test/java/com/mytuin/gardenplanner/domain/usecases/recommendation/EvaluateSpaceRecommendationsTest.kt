@@ -57,6 +57,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -287,6 +289,8 @@ class EvaluateSpaceRecommendationsTest {
                     notes = null,
                 ),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             activityRepo.insert(
                 Activity(
                     id = "act1",
@@ -307,6 +311,8 @@ class EvaluateSpaceRecommendationsTest {
                     notes = null,
                 ),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             spatialRepo.insert(
                 SpatialObject(
                     id = "so1",
@@ -322,16 +328,24 @@ class EvaluateSpaceRecommendationsTest {
                     updatedAt = 1L,
                 ),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             prefRepo.addPlantPreference(GardenPlantPreference("g1", "p1", GardenPlantPreferenceKind.FAVOURITE))
+            advanceTimeBy(150L)
+            runCurrent()
             plantRepo.setPlants(
                 listOf(
                     samplePlant("p1", "Basil", containerSuitable = true, origin = DataOrigin.USER_CREATED),
                     samplePlant("p2", "Thyme", containerSuitable = true, origin = DataOrigin.USER_CREATED),
                 ),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             plantRepo.upsertCultivarRecord(
                 Cultivar("cv1", "p1", "Genovese", null, null, RecordStatus.ACTIVE, 1L, 1L),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             collector.cancel()
 
             assertTrue("Expected >= 7 emissions (initial + 6 updates), got ${emissions.size}", emissions.size >= 7)
@@ -670,6 +684,8 @@ class EvaluateSpaceRecommendationsTest {
                     notes = null,
                 ),
             )
+            advanceTimeBy(150L)
+            runCurrent()
             collector.cancel()
 
             assertTrue("Expected trigger emission after recommendation insert, got ${emissions.size}", emissions.size >= 2)

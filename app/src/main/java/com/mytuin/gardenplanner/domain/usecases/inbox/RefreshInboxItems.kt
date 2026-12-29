@@ -20,6 +20,7 @@ import com.mytuin.gardenplanner.domain.repository.PlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.domain.repository.PlantInstanceRepository
 import com.mytuin.gardenplanner.domain.repository.PlantRepository
 import com.mytuin.gardenplanner.domain.repository.ProblemRepository
+import com.mytuin.gardenplanner.domain.repository.SoilRecordRepository
 import com.mytuin.gardenplanner.domain.time.Clock
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.InboxItemRelatedEntityType
@@ -35,11 +36,14 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Deterministic Inbox scanner generating non-duplicating actionable notifications
@@ -56,6 +60,7 @@ class RefreshInboxItems
         private val plantRepository: PlantRepository,
         private val observationRepository: ObservationRepository,
         private val measurementRepository: MeasurementRepository,
+        private val soilRecordRepository: SoilRecordRepository,
         private val planRepository: PlanRepository,
         private val problemRepository: ProblemRepository,
         private val experimentRepository: ExperimentRepository,
@@ -65,10 +70,18 @@ class RefreshInboxItems
         private val clock: Clock,
     ) {
         suspend operator fun invoke(gardenId: String) {
+            val lock = gardenRefreshMutexes.computeIfAbsent(gardenId) { Mutex() }
+            lock.withLock {
+                refreshLocked(gardenId)
+            }
+        }
+
+        private suspend fun refreshLocked(gardenId: String) {
             val garden = gardenRepository.getGarden(gardenId) ?: return
             val snapshot = loadSnapshot(gardenId)
             val now = clock.nowMillis()
-            val today = Instant.ofEpochMilli(now).atZone(garden.resolvedZoneId()).toLocalDate()
+            val zoneId = garden.resolvedZoneId()
+            val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
 
             checkGardenLocation(garden, snapshot.existingAll)
             checkMissingSpaceConditions(gardenId, snapshot)
@@ -81,7 +94,7 @@ class RefreshInboxItems
                 insertRule = ::insertIfAbsentByRule,
                 autoCompletePrefix = ::autoCompleteOrphansByPrefix,
             )
-            checkPendingAndOverduePlans(gardenId, snapshot.plans, snapshot.existingAll, now, today)
+            checkPendingAndOverduePlans(gardenId, snapshot.plans, snapshot.existingAll, now, today, zoneId)
             RefreshInboxSpaceScanners.checkApproachingPlantingWindows(
                 garden = garden,
                 snapshot = snapshot,
@@ -104,22 +117,7 @@ class RefreshInboxItems
                     }
                 val instancesDeferred =
                     async { plantInstanceRepository.observePlantInstancesInGarden(gardenId, includeArchived = true).first() }
-                val obsDeferred =
-                    async {
-                        observationRepository
-                            .observeObservationsInGarden(gardenId)
-                            .first()
-                            .mapNotNull { it.growingSpaceId }
-                            .toSet()
-                    }
-                val measDeferred =
-                    async {
-                        measurementRepository
-                            .observeMeasurementsInGarden(gardenId)
-                            .first()
-                            .mapNotNull { it.growingSpaceId }
-                            .toSet()
-                    }
+                val recordedSpaceIdsDeferred = async { loadRecordedSpaceIds(gardenId) }
                 val plansDeferred = async { planRepository.observePlansInGarden(gardenId).first() }
                 val plantsDeferred = async { plantRepository.observePlants().first().associateBy { it.id } }
                 val temporalDeferred = async { plantRepository.getAllTemporalFacts().groupBy { it.plantId } }
@@ -128,20 +126,18 @@ class RefreshInboxItems
                 val problemsDeferred = async { problemRepository.observeProblemsInGarden(gardenId, includeArchived = false).first() }
                 val experimentsDeferred = async { experimentRepository.observeExperimentsInGarden(gardenId).first() }
                 val spaces = spacesDeferred.await()
-                val historyBySpaceId =
-                    spaces
-                        .map { space -> async { space.id to plantInstanceHistoryRepository.getHistoryForSpace(space.id) } }
-                        .awaitAll()
-                        .toMap()
+                val historyBySpaceId = loadSpaceHistory(spaces)
+                val (observedSpaceIds, measuredSpaceIds, soilRecordSpaceIds) = recordedSpaceIdsDeferred.await()
                 val plans = plansDeferred.await()
                 InboxSnapshot(
                     existingAll = existingDeferred.await(),
                     spaces = spaces,
                     instances = instancesDeferred.await(),
-                    observedSpaceIds = obsDeferred.await(),
-                    measuredSpaceIds = measDeferred.await(),
+                    observedSpaceIds = observedSpaceIds,
+                    measuredSpaceIds = measuredSpaceIds,
+                    soilRecordSpaceIds = soilRecordSpaceIds,
                     plans = plans,
-                    plannedSpaceIds = loadPlannedSpaceIds(plans),
+                    plannedSpaceIds = loadPlannedSpaceIds(gardenId, plans),
                     plantsById = plantsDeferred.await(),
                     temporalFactsByPlantId = temporalDeferred.await(),
                     multiValuesByPlantId = multiDeferred.await(),
@@ -152,17 +148,44 @@ class RefreshInboxItems
                 )
             }
 
-        private suspend fun loadPlannedSpaceIds(plans: List<com.mytuin.gardenplanner.domain.model.garden.Plan>): Set<String> =
+        private suspend fun loadRecordedSpaceIds(gardenId: String): Triple<Set<String>, Set<String>, Set<String>> =
             coroutineScope {
-                plans
-                    .filter { it.status in ACTIONABLE_PLAN_STATUSES && it.recordStatus != RecordStatus.ARCHIVED }
-                    .map { plan -> async { planRepository.observeTargetsForPlan(plan.id).first() } }
-                    .awaitAll()
-                    .flatten()
-                    .filter { it.targetType == PlanTargetType.GROWING_SPACE }
-                    .map { it.targetId }
-                    .toSet()
+                val obsDeferred =
+                    async { observationRepository.getDistinctActiveGrowingSpaceIdsInGarden(gardenId) }
+                val measDeferred =
+                    async { measurementRepository.getDistinctGrowingSpaceIdsInGarden(gardenId) }
+                val soilDeferred =
+                    async { soilRecordRepository.getDistinctActiveGrowingSpaceIdsInGarden(gardenId) }
+                Triple(obsDeferred.await(), measDeferred.await(), soilDeferred.await())
             }
+
+        private suspend fun loadSpaceHistory(spaces: List<com.mytuin.gardenplanner.domain.model.garden.GrowingSpace>) =
+            coroutineScope {
+                spaces
+                    .map { space -> async { space.id to plantInstanceHistoryRepository.getHistoryForSpace(space.id) } }
+                    .awaitAll()
+                    .toMap()
+            }
+
+        private suspend fun loadPlannedSpaceIds(
+            gardenId: String,
+            plans: List<Plan>,
+        ): Set<String> {
+            val actionablePlanIds =
+                plans
+                    .asSequence()
+                    .filter { it.status in ACTIONABLE_PLAN_STATUSES && it.recordStatus != RecordStatus.ARCHIVED }
+                    .map { it.id }
+                    .toSet()
+            if (actionablePlanIds.isEmpty()) return emptySet()
+            return planRepository
+                .observeTargetsInGarden(gardenId)
+                .first()
+                .asSequence()
+                .filter { it.planId in actionablePlanIds && it.targetType == PlanTargetType.GROWING_SPACE }
+                .map { it.targetId }
+                .toSet()
+        }
 
         private suspend fun checkGardenLocation(
             garden: Garden,
@@ -198,8 +221,11 @@ class RefreshInboxItems
             val activeRuleIds = mutableSetOf<String>()
             snapshot.spaces.forEach { space ->
                 val ruleId = spaceConditionsRuleId(space.id)
-                val legacyTitle = "Record light & soil for ${space.name}"
-                val hasData = space.id in snapshot.observedSpaceIds || space.id in snapshot.measuredSpaceIds
+                val legacyTitle = "$LEGACY_PREFIX_SPACE_CONDITIONS for ${space.name}"
+                val hasData =
+                    space.id in snapshot.observedSpaceIds ||
+                        space.id in snapshot.measuredSpaceIds ||
+                        space.id in snapshot.soilRecordSpaceIds
                 if (!hasData) {
                     activeRuleIds.add(ruleId)
                     insertIfAbsentByRule(
@@ -257,35 +283,44 @@ class RefreshInboxItems
             }
         }
 
+        @Suppress("LongParameterList")
         private suspend fun checkPendingAndOverduePlans(
             gardenId: String,
             plans: List<Plan>,
             existingAll: List<InboxItem>,
             now: Long,
             today: LocalDate,
+            zoneId: java.time.ZoneId,
         ) {
             val actionable = plans.filter { it.status in ACTIONABLE_PLAN_STATUSES && it.recordStatus != RecordStatus.ARCHIVED }
             val (overduePlans, upcomingPlans) = actionable.partition { it.plannedStart?.date?.isBefore(today) == true }
-            syncOverduePlans(gardenId, overduePlans, existingAll, now, today)
-            syncUpcomingPlans(gardenId, upcomingPlans, existingAll, now)
+            syncOverduePlans(gardenId, overduePlans, existingAll, today, zoneId)
+            syncUpcomingPlans(gardenId, upcomingPlans, existingAll, now, zoneId)
         }
 
         private suspend fun syncOverduePlans(
             gardenId: String,
             overduePlans: List<Plan>,
             existingAll: List<InboxItem>,
-            now: Long,
             today: LocalDate,
+            zoneId: java.time.ZoneId,
         ) {
             val overdueRuleIds = overduePlans.map { planOverdueRuleId(it.id) }.toSet()
-            overduePlans.take(MAX_PLAN_ITEMS).forEach { plan ->
-                val overdueDays = ChronoUnit.DAYS.between(plan.plannedStart!!.date, today).coerceAtLeast(1L)
+            val prioritized =
+                overduePlans.sortedWith(
+                    compareBy<Plan> { it.plannedStart?.date ?: LocalDate.MAX }
+                        .thenByDescending { priorityRank(it.priority) },
+                )
+            prioritized.take(MAX_PLAN_ITEMS).forEach { plan ->
+                val plannedDate = plan.plannedStart?.date ?: return@forEach
+                val overdueDays = ChronoUnit.DAYS.between(plannedDate, today).coerceAtLeast(1L)
                 val ruleId = planOverdueRuleId(plan.id)
                 val priority = if (overdueDays >= CRITICAL_OVERDUE_DAYS) PlanningPriority.CRITICAL else PlanningPriority.HIGH
                 val cadenceNote =
                     plan.recurrence
                         ?.let { " (${it.id} schedule)" }
                         .orEmpty()
+                val dueAtMillis = plannedDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                 insertIfAbsentByRule(
                     existingAll = existingAll,
                     ruleId = ruleId,
@@ -300,7 +335,7 @@ class RefreshInboxItems
                             description = plan.notes ?: "Scheduled task$cadenceNote is past its planned date.",
                             relatedEntityType = InboxItemRelatedEntityType.PLAN,
                             relatedEntityId = ruleId,
-                            dueAt = now,
+                            dueAt = dueAtMillis,
                         ),
                 )
             }
@@ -312,9 +347,22 @@ class RefreshInboxItems
             upcomingPlans: List<Plan>,
             existingAll: List<InboxItem>,
             now: Long,
+            zoneId: java.time.ZoneId,
         ) {
             val upcomingPlanIds = upcomingPlans.map { it.id }.toSet()
-            upcomingPlans.take(MAX_PLAN_ITEMS).forEach { plan ->
+            val prioritized =
+                upcomingPlans.sortedWith(
+                    compareBy<Plan> { it.plannedStart?.date ?: LocalDate.MAX }
+                        .thenByDescending { priorityRank(it.priority) },
+                )
+            prioritized.take(MAX_PLAN_ITEMS).forEach { plan ->
+                val dueAtMillis =
+                    plan.plannedStart
+                        ?.date
+                        ?.atStartOfDay(zoneId)
+                        ?.toInstant()
+                        ?.toEpochMilli()
+                        ?: (now + ONE_WEEK_MILLIS)
                 insertIfAbsentByRule(
                     existingAll = existingAll,
                     ruleId = plan.id,
@@ -329,7 +377,7 @@ class RefreshInboxItems
                             description = plan.notes ?: "Open Planner to track targets or log completion when carried out.",
                             relatedEntityType = InboxItemRelatedEntityType.PLAN,
                             relatedEntityId = plan.id,
-                            dueAt = now + ONE_WEEK_MILLIS,
+                            dueAt = dueAtMillis,
                         ),
                 )
             }
@@ -348,11 +396,16 @@ class RefreshInboxItems
             existingAll: List<InboxItem>,
         ) {
             val qualifying =
-                problems.filter { problem ->
-                    problem.status != ProblemStatus.RESOLVED &&
-                        problem.recordStatus != RecordStatus.ARCHIVED &&
-                        (problem.severity in SEVERE_PROBLEM_LEVELS || problem.priority in URGENT_PROBLEM_PRIORITIES)
-                }
+                problems
+                    .filter { problem ->
+                        problem.status != ProblemStatus.RESOLVED &&
+                            problem.recordStatus != RecordStatus.ARCHIVED &&
+                            (problem.severity in SEVERE_PROBLEM_LEVELS || problem.priority in URGENT_PROBLEM_PRIORITIES)
+                    }.sortedWith(
+                        compareByDescending<Problem> {
+                            it.severity == ProblemSeverity.CRITICAL || it.priority == ProblemPriority.URGENT
+                        }.thenByDescending { it.updatedAt },
+                    )
             val qualifyingIds = qualifying.map { it.id }.toSet()
             qualifying.take(MAX_PLAN_ITEMS).forEach { problem ->
                 val isCritical =
@@ -393,13 +446,15 @@ class RefreshInboxItems
             today: LocalDate,
         ) {
             val stalledActive =
-                experiments.filter {
-                    it.status == ExperimentStatus.ACTIVE && (now - it.updatedAt) >= STALLED_EXPERIMENT_MILLIS
-                }
+                experiments
+                    .filter {
+                        it.status == ExperimentStatus.ACTIVE && (now - it.updatedAt) >= STALLED_EXPERIMENT_MILLIS
+                    }.sortedBy { it.updatedAt }
             val readyPlanned =
-                experiments.filter {
-                    it.status == ExperimentStatus.PLANNED && (it.startDate == null || !it.startDate.date.isAfter(today))
-                }
+                experiments
+                    .filter {
+                        it.status == ExperimentStatus.PLANNED && (it.startDate == null || !it.startDate.date.isAfter(today))
+                    }.sortedBy { it.startDate?.date ?: LocalDate.MAX }
             val qualifyingIds = (stalledActive + readyPlanned).map { it.id }.toSet()
 
             stalledActive.take(MAX_EXPERIMENT_ITEMS).forEach { exp ->
@@ -502,9 +557,21 @@ class RefreshInboxItems
                 .replace('_', ' ')
                 .replaceFirstChar { it.uppercase() }
 
+        private fun priorityRank(priority: PlanningPriority?): Int =
+            when (priority) {
+                PlanningPriority.CRITICAL -> 4
+                PlanningPriority.HIGH -> 3
+                PlanningPriority.NORMAL -> 2
+                PlanningPriority.LOW -> 1
+                null -> 2
+            }
+
         companion object {
+            private val gardenRefreshMutexes = ConcurrentHashMap<String, Mutex>()
             const val TITLE_SET_LOCATION = "Set your garden location"
             const val TITLE_UNPLACED_PLANTS = "Place unassigned plants in a bed"
+            const val LEGACY_PREFIX_SPACE_CONDITIONS = "Record light & soil"
+            const val LEGACY_PREFIX_ROTATION = "Rotation"
             const val RULE_GARDEN_LOCATION = "rule:garden_location"
             const val RULE_UNPLACED_PLANTS = "rule:unplaced_plants"
             const val PREFIX_SPACE_CONDITIONS = "rule:space_conditions:"
@@ -521,7 +588,12 @@ class RefreshInboxItems
             private const val STALLED_EXPERIMENT_MILLIS = 14L * 24L * 60L * 60L * 1000L
 
             private val ACTIONABLE_PLAN_STATUSES =
-                setOf(PlanningStatus.PLANNED, PlanningStatus.SCHEDULED, PlanningStatus.IN_PROGRESS)
+                setOf(
+                    PlanningStatus.PLANNED,
+                    PlanningStatus.SCHEDULED,
+                    PlanningStatus.IN_PROGRESS,
+                    PlanningStatus.PARTIALLY_COMPLETED,
+                )
             private val SEVERE_PROBLEM_LEVELS = setOf(ProblemSeverity.MAJOR, ProblemSeverity.CRITICAL)
             private val URGENT_PROBLEM_PRIORITIES = setOf(ProblemPriority.HIGH, ProblemPriority.URGENT)
 

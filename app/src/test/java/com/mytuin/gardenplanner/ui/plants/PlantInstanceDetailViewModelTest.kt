@@ -7,6 +7,7 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.garden.Harvest
 import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
 import com.mytuin.gardenplanner.domain.model.garden.KnownDate
+import com.mytuin.gardenplanner.domain.model.garden.NewPlantInstanceLocation
 import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
@@ -33,6 +34,7 @@ import com.mytuin.gardenplanner.testdoubles.FakeObservationRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceHistoryRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantInstanceRepository
 import com.mytuin.gardenplanner.testdoubles.FakePlantRepository
+import com.mytuin.gardenplanner.testdoubles.FakeSpatialObjectRepository
 import com.mytuin.gardenplanner.testdoubles.FakeTransactionRunner
 import com.mytuin.gardenplanner.ui.navigation.Routes
 import java.time.LocalDate
@@ -59,6 +61,7 @@ class PlantInstanceDetailViewModelTest {
     private lateinit var piRepo: FakePlantInstanceRepository
     private lateinit var plantRepo: FakePlantRepository
     private lateinit var spaceRepo: FakeGrowingSpaceRepository
+    private lateinit var objectRepo: FakeSpatialObjectRepository
     private lateinit var harRepo: FakeHarvestRepository
     private lateinit var lossRepo: FakeHarvestLossRepository
     private lateinit var clock: FakeClock
@@ -86,6 +89,7 @@ class PlantInstanceDetailViewModelTest {
                     insert(sampleSpace("space_a", "North Bed"))
                     insert(sampleSpace("space_b", "South Bed"))
                 }
+            objectRepo = FakeSpatialObjectRepository()
             piRepo.insert(
                 PlantInstance(
                     id = instanceId,
@@ -128,6 +132,7 @@ class PlantInstanceDetailViewModelTest {
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     transactionRunner = FakeTransactionRunner(),
                     clock = clock,
+                    spatialObjectRepository = objectRepo,
                 )
             advanceUntilIdle()
         }
@@ -292,7 +297,7 @@ class PlantInstanceDetailViewModelTest {
     )
 
     @Test
-    fun archive_sets_isArchived_cleanly_while_opening_pre_archived_instance_sets_loadError() =
+    fun archive_sets_isArchived_cleanly_and_opening_pre_archived_instance_sets_archivedInstance() =
         runTest(testDispatcher) {
             viewModel.archive()
             advanceUntilIdle()
@@ -341,9 +346,15 @@ class PlantInstanceDetailViewModelTest {
                     displayPreferencesRepository = FakeDisplayPreferencesRepository(),
                     transactionRunner = FakeTransactionRunner(),
                     clock = clock,
+                    spatialObjectRepository = objectRepo,
                 )
             advanceUntilIdle()
-            assertTrue(preArchivedVm.uiState.value.loadError)
+            assertEquals(false, preArchivedVm.uiState.value.loadError)
+            assertEquals(
+                "pi_already_archived",
+                preArchivedVm.uiState.value.archivedInstance
+                    ?.id,
+            )
         }
 
     @Test
@@ -410,5 +421,72 @@ class PlantInstanceDetailViewModelTest {
                 viewModel.uiState.value.historyItems
                     .map { it.id },
             )
+        }
+
+    @Test
+    fun updateLocation_preserves_spatialObjectId_on_same_space_clear_and_clears_on_move_or_explicit_unlink() =
+        runTest(testDispatcher) {
+            objectRepo.insert(
+                com.mytuin.gardenplanner.domain.model.garden.SpatialObject(
+                    id = "so_trellis",
+                    gardenId = gardenId,
+                    objectType = com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType.TRELLIS,
+                    geometry = Geometry.Point(Coordinate(0.8, 0.4)),
+                    status = RecordStatus.ACTIVE,
+                    name = "North Trellis",
+                    description = null,
+                    areaId = null,
+                    notes = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            piRepo.updateLocation(
+                id = instanceId,
+                location =
+                    NewPlantInstanceLocation(
+                        growingSpaceId = "space_a",
+                        spatialObjectId = "so_trellis",
+                        geometry = Geometry.Point(Coordinate(0.8, 0.4)),
+                    ),
+                effectiveAt = 2L,
+                reason = null,
+            )
+            advanceUntilIdle()
+            assertEquals(
+                "so_trellis",
+                viewModel.uiState.value.spatialObject
+                    ?.id,
+            )
+
+            // Same-space pin clear keeps spatial object link
+            viewModel.updateLocation("space_a", clearCoordinates = true, clearSpatialObject = false)
+            advanceUntilIdle()
+            assertEquals("so_trellis", piRepo.getPlantInstance(instanceId)?.spatialObjectId)
+            assertNull(piRepo.getPlantInstance(instanceId)?.geometry)
+
+            // Explicit unlink clears spatial object link while keeping space
+            viewModel.updateLocation("space_a", clearCoordinates = false, clearSpatialObject = true)
+            advanceUntilIdle()
+            assertNull(piRepo.getPlantInstance(instanceId)?.spatialObjectId)
+            assertEquals("space_a", piRepo.getPlantInstance(instanceId)?.growingSpaceId)
+
+            // Re-link then move to another bed clears spatial object link
+            piRepo.updateLocation(
+                id = instanceId,
+                location =
+                    NewPlantInstanceLocation(
+                        growingSpaceId = "space_a",
+                        spatialObjectId = "so_trellis",
+                        geometry = null,
+                    ),
+                effectiveAt = 5L,
+                reason = null,
+            )
+            advanceUntilIdle()
+            viewModel.updateLocation("space_b", clearCoordinates = false, clearSpatialObject = false)
+            advanceUntilIdle()
+            assertNull(piRepo.getPlantInstance(instanceId)?.spatialObjectId)
+            assertEquals("space_b", piRepo.getPlantInstance(instanceId)?.growingSpaceId)
         }
 }

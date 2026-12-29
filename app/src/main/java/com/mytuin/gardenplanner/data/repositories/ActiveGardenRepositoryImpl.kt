@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.data.repositories
 
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -21,6 +22,7 @@ class ActiveGardenRepositoryImpl
             dataStore.data
                 .catch { e ->
                     if (e is IOException) {
+                        Log.w("ActiveGardenRepo", "Failed to read active garden ID; falling back to null", e)
                         emit(emptyPreferences())
                     } else {
                         throw e

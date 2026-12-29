@@ -33,12 +33,20 @@ data class DetachedPlantNotice(
     val nonce: Long,
 )
 
+data class PlantsOutsideSpaceNotice(
+    val spaceId: String,
+    val outsideCount: Int,
+    val nonce: Long,
+)
+
 data class GardenMapEditUiState(
     val selectedShapeId: String? = null,
     val isSaving: Boolean = false,
     val error: Boolean = false,
+    val canUndoSelected: Boolean = false,
     val lastArchived: ArchivedMapShapeNotice? = null,
     val lastDetachedPlant: DetachedPlantNotice? = null,
+    val plantsOutsideSpaceNotice: PlantsOutsideSpaceNotice? = null,
     val pendingPlantSpaceChoice: PendingPlantSpaceChoice? = null,
     val pendingEnterMoveSpaceId: String? = null,
 )

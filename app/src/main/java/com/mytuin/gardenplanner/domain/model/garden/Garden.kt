@@ -29,6 +29,12 @@ data class Garden(
     val status: RecordStatus,
     val createdAt: Long,
     val updatedAt: Long,
+    val lastSpringFrostMonth: Int? = null,
+    val lastSpringFrostDay: Int? = null,
+    val firstAutumnFrostMonth: Int? = null,
+    val firstAutumnFrostDay: Int? = null,
+    val hardinessZone: String? = null,
+    val frostDatesUserConfirmed: Boolean = false,
 )
 
 private const val MIN_LATITUDE = -90.0
@@ -98,3 +104,14 @@ fun Garden.effectiveHemisphere(): Hemisphere {
 }
 
 private const val EQUATORIAL_BAND_DEG = 10.0
+
+fun Garden.toNewGardenLocation(): NewGardenLocation =
+    NewGardenLocation(
+        countryCode = countryCode,
+        region = region,
+        locality = locality,
+        latitude = latitude,
+        longitude = longitude,
+        timezone = timezone,
+        hemisphere = hemisphere,
+    )

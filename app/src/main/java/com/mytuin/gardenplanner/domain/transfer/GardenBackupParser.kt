@@ -217,6 +217,12 @@ object GardenBackupParser {
             status = status,
             createdAt = obj.fields["createdAt"].asLongOrNull() ?: 0L,
             updatedAt = obj.fields["updatedAt"].asLongOrNull() ?: 0L,
+            lastSpringFrostMonth = obj.fields["lastSpringFrostMonth"].asIntOrNull(),
+            lastSpringFrostDay = obj.fields["lastSpringFrostDay"].asIntOrNull(),
+            firstAutumnFrostMonth = obj.fields["firstAutumnFrostMonth"].asIntOrNull(),
+            firstAutumnFrostDay = obj.fields["firstAutumnFrostDay"].asIntOrNull(),
+            hardinessZone = obj.fields["hardinessZone"].asStringOrNull(),
+            frostDatesUserConfirmed = obj.fields["frostDatesUserConfirmed"].asBooleanOrNull() ?: false,
         )
     }
 }

@@ -70,6 +70,16 @@ class ObservationRepositoryImpl
                 .observeRecentActiveForGarden(gardenId, limit)
                 .map { rows -> rows.map { it.toDomain() } }
 
+        override fun observeHasObservationsOfTypesInGarden(
+            gardenId: String,
+            types: Set<com.mytuin.gardenplanner.domain.vocabulary.ObservationType>,
+        ): Flow<Boolean> =
+            if (types.isEmpty()) {
+                kotlinx.coroutines.flow.flowOf(false)
+            } else {
+                observationDao.observeExistsActiveOfTypesForGarden(gardenId, types.toList())
+            }
+
         override fun observeObservationsForPlantInstance(
             plantInstanceId: String,
             includeArchived: Boolean,
@@ -100,15 +110,26 @@ class ObservationRepositoryImpl
 
         override suspend fun getObservation(id: String): Observation? = observationDao.getById(id)?.toDomain()
 
+        override suspend fun getDistinctActiveGrowingSpaceIdsInGarden(gardenId: String): Set<String> =
+            observationDao.getDistinctActiveGrowingSpaceIds(gardenId).toSet()
+
         override suspend fun insert(observation: Observation) {
             db.withTransaction {
                 requireGardenExists(observation.gardenId)
-                observation.areaId?.let { requireAreaExists(it) }
-                observation.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-                observation.spatialObjectId?.let { requireSpatialObjectExists(it) }
-                observation.plantInstanceId?.let { requirePlantInstanceExists(it) }
+                observation.areaId?.let { requireAreaInGarden(it, observation.gardenId) }
+                observation.growingSpaceId?.let { requireGrowingSpaceInGarden(it, observation.gardenId) }
+                observation.spatialObjectId?.let { requireSpatialObjectInGarden(it, observation.gardenId) }
+                observation.plantInstanceId?.let { requirePlantInstanceInGarden(it, observation.gardenId) }
 
-                activityDao.insert(activityFor(observation))
+                val existingActivity = activityDao.getById(observation.activityId)
+                if (existingActivity == null) {
+                    activityDao.insert(activityFor(observation))
+                } else if (existingActivity.garden_id != observation.gardenId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Linked activity belongs to a different garden: ${observation.activityId}",
+                    )
+                }
                 observationDao.insert(observation.toEntity())
             }
         }
@@ -116,16 +137,28 @@ class ObservationRepositoryImpl
         override suspend fun update(observation: Observation) {
             db.withTransaction {
                 requireGardenExists(observation.gardenId)
-                observation.areaId?.let { requireAreaExists(it) }
-                observation.growingSpaceId?.let { requireGrowingSpaceExists(it) }
-                observation.spatialObjectId?.let { requireSpatialObjectExists(it) }
-                observation.plantInstanceId?.let { requirePlantInstanceExists(it) }
+                observation.areaId?.let { requireAreaInGarden(it, observation.gardenId) }
+                observation.growingSpaceId?.let { requireGrowingSpaceInGarden(it, observation.gardenId) }
+                observation.spatialObjectId?.let { requireSpatialObjectInGarden(it, observation.gardenId) }
+                observation.plantInstanceId?.let { requirePlantInstanceInGarden(it, observation.gardenId) }
 
-                val rows = observationDao.update(observation.toEntity())
-                if (rows == 0) {
-                    throw NotFoundError("Observation", observation.id)
+                val existing =
+                    observationDao.getById(observation.id)
+                        ?: throw NotFoundError("Observation", observation.id)
+                if (existing.activity_id != observation.activityId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Cannot change linked activity on an existing observation",
+                    )
                 }
                 val linkedActivity = activityDao.getById(observation.activityId)
+                if (linkedActivity != null && linkedActivity.garden_id != observation.gardenId) {
+                    throw ValidationError(
+                        field = "activity_id",
+                        reason = "Linked activity belongs to a different garden: ${observation.activityId}",
+                    )
+                }
+                observationDao.update(observation.toEntity())
                 if (linkedActivity != null) {
                     activityDao.update(
                         linkedActivity.copy(
@@ -189,35 +222,75 @@ class ObservationRepositoryImpl
                 )
         }
 
-        private suspend fun requireAreaExists(areaId: String) {
-            areaDao.getById(areaId)
-                ?: throw ValidationError(
+        private suspend fun requireAreaInGarden(
+            areaId: String,
+            gardenId: String,
+        ) {
+            val area =
+                areaDao.getById(areaId)
+                    ?: throw ValidationError(
+                        field = "area_id",
+                        reason = "Area does not exist: $areaId",
+                    )
+            if (area.garden_id != gardenId) {
+                throw ValidationError(
                     field = "area_id",
-                    reason = "Area does not exist: $areaId",
+                    reason = "Area $areaId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireGrowingSpaceExists(growingSpaceId: String) {
-            growingSpaceDao.getById(growingSpaceId)
-                ?: throw ValidationError(
+        private suspend fun requireGrowingSpaceInGarden(
+            growingSpaceId: String,
+            gardenId: String,
+        ) {
+            val space =
+                growingSpaceDao.getById(growingSpaceId)
+                    ?: throw ValidationError(
+                        field = "growing_space_id",
+                        reason = "GrowingSpace does not exist: $growingSpaceId",
+                    )
+            if (space.garden_id != gardenId) {
+                throw ValidationError(
                     field = "growing_space_id",
-                    reason = "GrowingSpace does not exist: $growingSpaceId",
+                    reason = "GrowingSpace $growingSpaceId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requireSpatialObjectExists(spatialObjectId: String) {
-            spatialObjectDao.getById(spatialObjectId)
-                ?: throw ValidationError(
+        private suspend fun requireSpatialObjectInGarden(
+            spatialObjectId: String,
+            gardenId: String,
+        ) {
+            val obj =
+                spatialObjectDao.getById(spatialObjectId)
+                    ?: throw ValidationError(
+                        field = "spatial_object_id",
+                        reason = "SpatialObject does not exist: $spatialObjectId",
+                    )
+            if (obj.garden_id != gardenId) {
+                throw ValidationError(
                     field = "spatial_object_id",
-                    reason = "SpatialObject does not exist: $spatialObjectId",
+                    reason = "SpatialObject $spatialObjectId belongs to a different garden",
                 )
+            }
         }
 
-        private suspend fun requirePlantInstanceExists(plantInstanceId: String) {
-            plantInstanceDao.getById(plantInstanceId)
-                ?: throw ValidationError(
+        private suspend fun requirePlantInstanceInGarden(
+            plantInstanceId: String,
+            gardenId: String,
+        ) {
+            val instance =
+                plantInstanceDao.getById(plantInstanceId)
+                    ?: throw ValidationError(
+                        field = "plant_instance_id",
+                        reason = "PlantInstance does not exist: $plantInstanceId",
+                    )
+            if (instance.garden_id != gardenId) {
+                throw ValidationError(
                     field = "plant_instance_id",
-                    reason = "PlantInstance does not exist: $plantInstanceId",
+                    reason = "PlantInstance $plantInstanceId belongs to a different garden",
                 )
+            }
         }
     }

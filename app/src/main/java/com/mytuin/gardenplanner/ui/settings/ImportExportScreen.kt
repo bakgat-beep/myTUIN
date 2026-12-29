@@ -37,6 +37,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +48,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +58,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -71,6 +76,7 @@ import com.mytuin.gardenplanner.domain.transfer.IssueSeverity
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantAction
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantReference
 import com.mytuin.gardenplanner.domain.transfer.MissingPlantResolution
+import com.mytuin.gardenplanner.ui.theme.PaperCardDefaults
 import com.mytuin.gardenplanner.ui.theme.Spacing
 import com.mytuin.gardenplanner.ui.theme.TouchTarget
 
@@ -94,16 +100,27 @@ fun ImportExportScreen(
             if (uri != null) viewModel.inspectUri(uri.toString())
         }
 
-    LaunchedEffect(uiState.statusMessage, uiState.errorMessage) {
-        val msg = uiState.statusMessage ?: uiState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearMessages()
-    }
+    ObserveBackupMessages(
+        statusMessage = uiState.statusMessage,
+        errorMessage = uiState.errorMessage,
+        snackbarHostState = snackbarHostState,
+        onClearStatus = viewModel::clearStatusMessage,
+        onClearError = viewModel::clearErrorMessage,
+    )
+
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier.testTag("import_export_screen"),
+        containerColor = Color.Transparent,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection).testTag("import_export_screen"),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 title = { Text(stringResource(R.string.import_export_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("import_export_back_button")) {
@@ -132,6 +149,32 @@ fun ImportExportScreen(
     }
 }
 
+@Suppress("SpreadOperator")
+@Composable
+private fun ObserveBackupMessages(
+    statusMessage: BackupMessage?,
+    errorMessage: BackupMessage?,
+    snackbarHostState: SnackbarHostState,
+    onClearStatus: () -> Unit,
+    onClearError: () -> Unit,
+) {
+    val context = LocalContext.current
+    LaunchedEffect(statusMessage, errorMessage) {
+        val showingStatus = statusMessage != null
+        val msg = statusMessage ?: errorMessage ?: return@LaunchedEffect
+        val text =
+            when (msg) {
+                is BackupMessage.Resource -> context.getString(msg.resId, *msg.args.toTypedArray())
+                is BackupMessage.Raw -> msg.text
+            }
+        try {
+            snackbarHostState.showSnackbar(text)
+        } finally {
+            if (showingStatus) onClearStatus() else onClearError()
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 fun ImportExportContent(
@@ -156,6 +199,13 @@ fun ImportExportContent(
         contentPadding = PaddingValues(Spacing.screenMargin),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
+        if (uiState.isBusy) {
+            item(key = "backup_busy_indicator") {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().testTag("import_export_busy_indicator"),
+                )
+            }
+        }
         item {
             ExportBackupCard(
                 uiState = uiState,
@@ -196,7 +246,12 @@ fun ImportExportContent(
 
 @Composable
 private fun PlantLibraryTransferLinkCard(onOpenPlantTransfer: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("open_plant_transfer_card")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("open_plant_transfer_card"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 Icon(Icons.Filled.Eco, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -220,7 +275,12 @@ private fun ExportBackupCard(
     onSelectComplete: () -> Unit,
     onRequestExport: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("export_backup_card")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("export_backup_card"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -279,7 +339,9 @@ private fun ExportBackupCard(
 @Composable
 private fun SelectiveExportWarningCard(onSelectComplete: () -> Unit) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = PaperCardDefaults.sandstoneWashColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
         modifier = Modifier.fillMaxWidth().testTag("export_selective_warning"),
     ) {
         Row(
@@ -307,7 +369,12 @@ private fun ImportBackupCard(
     isBusy: Boolean,
     onRequestImportPick: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth().testTag("import_backup_card")) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("import_backup_card"),
+        colors = PaperCardDefaults.sheetColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
+    ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 Icon(Icons.Filled.UploadFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -339,10 +406,12 @@ private fun ImportPreviewCard(
     onCancel: () -> Unit,
 ) {
     val containerColor =
-        if (preview.isValid) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.errorContainer
+        if (preview.isValid) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.errorContainer
     Card(
         modifier = Modifier.fillMaxWidth().testTag("import_preview_card"),
         colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ImportPreviewHeader(isValid = preview.isValid, gardenName = preview.gardenName)
@@ -393,9 +462,9 @@ private fun MissingPlantReferencesSection(
     )
     refs.forEach { ref ->
         val current = resolutions[ref.plantId] ?: MissingPlantResolution(MissingPlantAction.CREATE_PLACEHOLDER)
-        var showPlantPicker by remember { mutableStateOf(false) }
+        var showPlantPicker by rememberSaveable(ref.plantId) { mutableStateOf(false) }
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            val label = ref.sampleName?.takeIf { it.isNotBlank() }?.let { "$it (${ref.plantId})" } ?: ref.plantId
+            val label = ref.sampleName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.backup_missing_plant_unnamed_format, ref.plantId)
             Text(
                 text = stringResource(R.string.backup_missing_plant_count_format, label, ref.instanceCount),
                 style = MaterialTheme.typography.bodySmall,
@@ -443,7 +512,7 @@ private fun SearchableCatalogPlantPickerDialog(
     onDismiss: () -> Unit,
     onSelectPlant: (Plant) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filtered =
         remember(catalogPlants, query) {
             val trimmed = query.trim()
@@ -546,12 +615,19 @@ private fun ImportPreviewDetails(preview: ImportPreviewSummary) {
         )
     }
     preview.entityCounts.filter { it.value > 0 }.forEach { (label, count) ->
-        Text(text = "• $label: $count", style = MaterialTheme.typography.bodySmall)
+        Text(
+            text = stringResource(R.string.common_bullet_label_value_format, label, count.toString()),
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
     if (preview.collisions.isNotEmpty()) {
         Text(text = stringResource(R.string.backup_collisions_header), style = MaterialTheme.typography.labelLarge)
         preview.collisions.forEach { hit ->
-            Text(text = "• $hit", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text(
+                text = stringResource(R.string.common_bullet_item_format, hit),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
     if (preview.issues.isNotEmpty()) {
@@ -566,7 +642,12 @@ private fun ImportPreviewDetails(preview: ImportPreviewSummary) {
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
-            val line = if (showTechnicalDetails) "• [${issue.path}] ${issue.message}" else "• ${issue.message}"
+            val line =
+                if (showTechnicalDetails) {
+                    stringResource(R.string.backup_issue_technical_format, issue.path, issue.message)
+                } else {
+                    stringResource(R.string.common_bullet_item_format, issue.message)
+                }
             Text(text = line, style = MaterialTheme.typography.bodySmall, color = color)
         }
         TextButton(
@@ -622,18 +703,27 @@ private fun ConflictPolicyRow(
 private fun ImportResultCard(report: ImportResultReport) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("import_result_card"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = PaperCardDefaults.sandstoneWashColors(),
+        border = PaperCardDefaults.hairlineBorder(),
+        elevation = PaperCardDefaults.cardElevation(),
     ) {
         Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Text(text = stringResource(R.string.backup_import_complete_header), style = MaterialTheme.typography.titleMedium)
             report.importedCounts.filter { it.value > 0 }.forEach { (k, v) ->
-                Text(text = "+ $k: $v", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = stringResource(R.string.backup_import_added_format, k, v),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             report.skippedCounts.filter { it.value > 0 }.forEach { (k, v) ->
                 Text(text = stringResource(R.string.backup_import_skipped_format, k, v), style = MaterialTheme.typography.bodySmall)
             }
             report.warnings.forEach { w ->
-                Text(text = "! $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                Text(
+                    text = stringResource(R.string.backup_import_warning_format, w),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
             }
         }
     }

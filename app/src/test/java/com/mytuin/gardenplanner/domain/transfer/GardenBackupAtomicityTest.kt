@@ -337,6 +337,7 @@ class GardenBackupAtomicityTest {
                     db.recommendationFactorDao(),
                     db.recommendationEvidenceDao(),
                     db.gardenDao(),
+                    db,
                 ),
             userDecisionRepository =
                 UserDecisionRepositoryImpl(
@@ -348,7 +349,7 @@ class GardenBackupAtomicityTest {
             inboxItemRepository = InboxItemRepositoryImpl(db.inboxItemDao(), db.gardenDao()),
             experimentRepository = ExperimentRepositoryImpl(db.experimentDao(), db.experimentLinkDao(), db.gardenDao()),
             sourceRepository = SourceRepositoryImpl(db.sourceDao()),
-            rotationGroupRepository = RotationGroupRepositoryImpl(db.rotationGroupDao()),
+            rotationGroupRepository = RotationGroupRepositoryImpl(db.rotationGroupDao(), db.gardenDao()),
             idGenerator = idGen,
             clock = FakeClock(1000L),
             transactionRunner = RoomTransactionRunner(db),

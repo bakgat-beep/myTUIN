@@ -37,7 +37,10 @@ import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
  * canonical vocabulary IDs (`.id`).
  */
 object GardenBackupSerializer {
-    fun serialize(bundle: GardenBackupBundle): String {
+    fun serialize(
+        bundle: GardenBackupBundle,
+        pretty: Boolean = false,
+    ): String {
         val root =
             jsonObj(
                 "format" to BACKUP_FORMAT.toJson(),
@@ -88,7 +91,7 @@ object GardenBackupSerializer {
                     bundle.customPlantProblemRelationships.toJsonArray(PlantRelationsJsonCodec::encodeProblemRelationship),
                 "customPlantSources" to bundle.customPlantSources.toJsonArray(PlantRelationsJsonCodec::encodePlantSource),
             )
-        return SimpleJson.encode(root, pretty = true)
+        return SimpleJson.encode(root, pretty = pretty)
     }
 
     private fun encodeGarden(g: Garden): JsonValue =
@@ -106,6 +109,12 @@ object GardenBackupSerializer {
             "status" to g.status.id.toJson(),
             "createdAt" to g.createdAt.toJson(),
             "updatedAt" to g.updatedAt.toJson(),
+            "lastSpringFrostMonth" to g.lastSpringFrostMonth.toJson(),
+            "lastSpringFrostDay" to g.lastSpringFrostDay.toJson(),
+            "firstAutumnFrostMonth" to g.firstAutumnFrostMonth.toJson(),
+            "firstAutumnFrostDay" to g.firstAutumnFrostDay.toJson(),
+            "hardinessZone" to g.hardinessZone.toJson(),
+            "frostDatesUserConfirmed" to g.frostDatesUserConfirmed.toJson(),
         )
 
     private fun encodePreference(p: GardenPreference): JsonValue =
@@ -181,6 +190,7 @@ object GardenBackupSerializer {
             "plantingStock" to p.plantingStock?.id.toJson(),
             "lifecycle" to p.lifecycle?.id.toJson(),
             "geometry" to encodeGeometry(p.geometry),
+            "iconKey" to p.iconKey.toJson(),
             "notes" to p.notes.toJson(),
             "createdAt" to p.createdAt.toJson(),
             "updatedAt" to p.updatedAt.toJson(),
@@ -332,6 +342,9 @@ object GardenBackupSerializer {
             "priority" to p.priority?.id.toJson(),
             "notes" to p.notes.toJson(),
             "recurrence" to p.recurrence?.id.toJson(),
+            "recurrenceIntervalDays" to p.recurrenceIntervalDays.toJson(),
+            "recurrenceDaysOfWeek" to p.recurrenceDaysOfWeek.toJson(),
+            "skippedOccurrenceCount" to p.skippedOccurrenceCount.toJson(),
             "createdAt" to p.createdAt.toJson(),
             "updatedAt" to p.updatedAt.toJson(),
         )

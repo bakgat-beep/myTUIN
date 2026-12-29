@@ -46,6 +46,8 @@ internal class BackupImportContext(
     val problemCache: ExistenceCache,
     val observationCache: ExistenceCache,
     val experimentCache: ExistenceCache,
+    val harvestCache: ExistenceCache = ExistenceCache { false },
+    val harvestLossCache: ExistenceCache = ExistenceCache { false },
     val imported: MutableMap<String, Int>,
     val skipped: MutableMap<String, Int>,
     val warnings: MutableList<String>,

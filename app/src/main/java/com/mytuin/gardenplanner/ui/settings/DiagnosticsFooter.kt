@@ -1,4 +1,4 @@
-package com.mytuin.gardenplanner.ui.home
+package com.mytuin.gardenplanner.ui.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,11 +12,9 @@ import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.ui.theme.Spacing
 
 /**
- * Developer diagnostic footer.
+ * Diagnostic footer showing the application version and database schema version.
  *
- * Shows the application version and database schema version. The
- * caller gates visibility on BuildConfig.DEBUG; the composable itself
- * is unconditional.
+ * Displayed on Settings, Help, and Garden Preferences screens.
  *
  * PHASE_0_PROJECT_FOUNDATION §30 item 5, §31 (Project):
  * "App version and schema version are set and visible in a
@@ -24,10 +22,6 @@ import com.mytuin.gardenplanner.ui.theme.Spacing
  *
  * RELEASE_AND_VERSIONING §29: application version and schema version
  * are related but separate; both are shown here.
- *
- * Extracted from HomeScreen so it can be tested with literal values
- * (A83). When a Settings screen exists, this moves and stops being
- * debug-gated.
  */
 @Composable
 fun DiagnosticsFooter(

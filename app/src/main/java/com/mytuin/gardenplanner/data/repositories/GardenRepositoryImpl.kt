@@ -101,4 +101,30 @@ class GardenRepositoryImpl
                 throw NotFoundError("Garden", id)
             }
         }
+
+        override suspend fun updateFrostProfile(
+            id: String,
+            lastSpringFrostMonth: Int?,
+            lastSpringFrostDay: Int?,
+            firstAutumnFrostMonth: Int?,
+            firstAutumnFrostDay: Int?,
+            hardinessZone: String?,
+            userConfirmed: Boolean,
+            updatedAt: Long,
+        ) {
+            val rows =
+                gardenDao.updateFrostProfile(
+                    id = id,
+                    lastSpringFrostMonth = lastSpringFrostMonth,
+                    lastSpringFrostDay = lastSpringFrostDay,
+                    firstAutumnFrostMonth = firstAutumnFrostMonth,
+                    firstAutumnFrostDay = firstAutumnFrostDay,
+                    hardinessZone = hardinessZone,
+                    userConfirmed = userConfirmed,
+                    updatedAt = updatedAt,
+                )
+            if (rows == 0) {
+                throw NotFoundError("Garden", id)
+            }
+        }
     }

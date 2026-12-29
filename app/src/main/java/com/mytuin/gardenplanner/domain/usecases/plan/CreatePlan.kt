@@ -38,6 +38,12 @@ class CreatePlan
                     reason = "Quantity must be greater than zero",
                 )
             }
+            if (input.plannedStart != null && input.plannedEnd != null && input.plannedEnd.date.isBefore(input.plannedStart.date)) {
+                throw ValidationError(
+                    field = "plannedEnd",
+                    reason = "Planned end date must not be before planned start date",
+                )
+            }
             val now = clock.nowMillis()
             val plan =
                 Plan(
@@ -55,6 +61,8 @@ class CreatePlan
                     priority = input.priority,
                     notes = input.notes,
                     recurrence = input.recurrence,
+                    recurrenceIntervalDays = input.recurrenceIntervalDays,
+                    recurrenceDaysOfWeek = input.recurrenceDaysOfWeek,
                 )
             repository.insert(plan)
             return plan.id

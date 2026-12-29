@@ -44,11 +44,11 @@ class RunReminderCheckUseCase
                     evaluator.isCooldownActive(nowMillis, prefs) -> ReminderRunOutcome.SKIPPED_COOLDOWN
                     else -> null
                 }
-            return if (gateOutcome != null) {
-                ReminderRunResult(outcome = gateOutcome)
+            return if (gateOutcome != null || garden == null) {
+                ReminderRunResult(outcome = gateOutcome ?: ReminderRunOutcome.SKIPPED_NO_GARDEN)
             } else {
                 evaluateAndDispatch(
-                    garden = garden!!,
+                    garden = garden,
                     prefs = prefs,
                     nowMillis = nowMillis,
                 )

@@ -46,4 +46,7 @@ data class Plan(
     val priority: PlanningPriority?,
     val notes: String?,
     val recurrence: PlanRecurrence? = null,
+    val recurrenceIntervalDays: Int? = null,
+    val recurrenceDaysOfWeek: Int? = null,
+    val skippedOccurrenceCount: Int = 0,
 )

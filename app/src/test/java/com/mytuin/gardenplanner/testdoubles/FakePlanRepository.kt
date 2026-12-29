@@ -45,6 +45,21 @@ class FakePlanRepository : PlanRepository {
                 }.sortedByDescending { it.updatedAt }
         }
 
+    override fun observeRecentPlansWithStatusesInGarden(
+        gardenId: String,
+        statuses: Set<PlanningStatus>,
+        limit: Int,
+    ): Flow<List<Plan>> =
+        store.map { rows ->
+            rows
+                .filter {
+                    it.gardenId == gardenId &&
+                        it.recordStatus != RecordStatus.ARCHIVED &&
+                        it.status in statuses
+                }.sortedWith(compareByDescending<Plan> { it.updatedAt }.thenBy { it.id })
+                .take(limit.coerceAtLeast(0))
+        }
+
     override fun observePlan(id: String): Flow<Plan?> = store.map { rows -> rows.firstOrNull { it.id == id } }
 
     override suspend fun getPlan(id: String): Plan? = store.value.firstOrNull { it.id == id }

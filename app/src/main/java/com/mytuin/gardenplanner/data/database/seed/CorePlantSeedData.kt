@@ -30,26 +30,26 @@ internal object CorePlantSeedData {
             """.trimIndent(),
             """
             INSERT INTO cultivar (
-                id, plant_id, name, description, notes, status, created_at, updated_at
+                id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
             ) VALUES (
                 'cultivar_cherry_tomato',
                 'plant_tomato',
                 'Cherry Tomato',
                 'Sweet, bite-sized fruit producing heavy clusters throughout summer.',
                 'Indeterminate growth habit.',
-                'active', 0, 0
+                'built_in', 'active', 0, 0
             )
             """.trimIndent(),
             """
             INSERT INTO cultivar (
-                id, plant_id, name, description, notes, status, created_at, updated_at
+                id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
             ) VALUES (
                 'cultivar_roma_tomato',
                 'plant_tomato',
                 'Roma Tomato',
                 'Meaty plum variety ideal for canning, paste, and sauces.',
                 'Determinate bush habit.',
-                'active', 0, 0
+                'built_in', 'active', 0, 0
             )
             """.trimIndent(),
             """
@@ -74,14 +74,14 @@ internal object CorePlantSeedData {
             """.trimIndent(),
             """
             INSERT INTO cultivar (
-                id, plant_id, name, description, notes, status, created_at, updated_at
+                id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
             ) VALUES (
                 'cultivar_nantes_carrot',
                 'plant_carrot',
                 'Early Nantes',
                 'Cylindrical, sweet, fine-grained roots with minimal core.',
                 'Great for direct succession sowing.',
-                'active', 0, 0
+                'built_in', 'active', 0, 0
             )
             """.trimIndent(),
             """
@@ -106,14 +106,14 @@ internal object CorePlantSeedData {
             """.trimIndent(),
             """
             INSERT INTO cultivar (
-                id, plant_id, name, description, notes, status, created_at, updated_at
+                id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
             ) VALUES (
                 'cultivar_butterhead_lettuce',
                 'plant_lettuce',
                 'Butterhead',
                 'Tender, soft green leaves forming loose velvety heads with mild flavor.',
                 'Cut-and-come-again harvest method.',
-                'active', 0, 0
+                'built_in', 'active', 0, 0
             )
             """.trimIndent(),
             """
@@ -158,14 +158,14 @@ internal object CorePlantSeedData {
             """.trimIndent(),
             """
             INSERT INTO cultivar (
-                id, plant_id, name, description, notes, status, created_at, updated_at
+                id, plant_id, name, description, notes, data_origin, status, created_at, updated_at
             ) VALUES (
                 'cultivar_genovese_basil',
                 'plant_basil',
                 'Genovese Basil',
                 'Classic Italian pesto basil with large fragrant leaves.',
                 'Pinch flower heads to prolong harvest.',
-                'active', 0, 0
+                'built_in', 'active', 0, 0
             )
             """.trimIndent(),
             """

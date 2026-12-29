@@ -48,6 +48,7 @@ internal object PlantJsonEncoder {
             "dataOrigin" to p.dataOrigin.id.toJson(),
             "packId" to p.packId.toJson(),
             "packVersion" to p.packVersion.toJson(),
+            "iconKey" to p.iconKey.toJson(),
         )
 
     fun encodeAlias(a: PlantAlias): JsonValue =
@@ -71,6 +72,7 @@ internal object PlantJsonEncoder {
             "updatedAt" to c.updatedAt.toJson(),
             "dataOrigin" to c.dataOrigin.id.toJson(),
             "packId" to c.packId.toJson(),
+            "iconKey" to c.iconKey.toJson(),
         )
 
     fun encodeCultivarOverride(o: CultivarTraitOverride): JsonValue =

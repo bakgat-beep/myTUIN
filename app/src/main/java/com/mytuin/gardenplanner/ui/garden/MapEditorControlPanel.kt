@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.SquareFoot
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mytuin.gardenplanner.R
 import com.mytuin.gardenplanner.ui.theme.Spacing
+import java.util.Locale
 
 private val CONTROL_PANEL_ELEVATION = 3.dp
 private val MIN_TOUCH_TARGET = 48.dp
@@ -40,13 +44,9 @@ private const val ROTATE_FINE_DEGREES = 15.0
 private const val ROTATE_QUARTER_DEGREES = 90.0
 
 /**
- * Action strip shown when a shape is selected (Step 9g + Move/Lock controls).
- *
- * For growing spaces/beds, [showGeometryEditToggle] requires the user to
- * explicitly toggle Edit geometry before vertex handles, drags, or Draw mode
- * become active. Move mode allows rigid drag and rotation without changing
- * the bed's geometry.
+ * Action strip shown when a shape is selected (Step 9g + Move/Lock + geospatial Draw controls).
  */
+@Suppress("LongParameterList")
 @Composable
 fun MapEditorControlPanel(
     mode: MapEditMode,
@@ -55,8 +55,12 @@ fun MapEditorControlPanel(
     callbacks: MapEditorCallbacks,
     modifier: Modifier = Modifier,
     showUndo: Boolean = true,
+    canUndo: Boolean = true,
     showGeometryEditToggle: Boolean = false,
     editGeometryEnabled: Boolean = false,
+    drawMetrics: MapDrawMetrics? = null,
+    orthoSnapEnabled: Boolean = false,
+    isDroppingGpsCorner: Boolean = false,
 ) {
     Surface(
         modifier = modifier.testTag("map_editor_control_panel"),
@@ -81,6 +85,7 @@ fun MapEditorControlPanel(
                     SelectActions(
                         isSaving = isSaving,
                         showUndo = showUndo,
+                        canUndo = canUndo,
                         showGeometryEditToggle = showGeometryEditToggle,
                         editGeometryEnabled = editGeometryEnabled,
                         onDelete = callbacks.onDelete,
@@ -97,6 +102,12 @@ fun MapEditorControlPanel(
                     DrawActions(
                         isSaving = isSaving,
                         canCloseRing = canCloseRing,
+                        drawMetrics = drawMetrics,
+                        orthoSnapEnabled = orthoSnapEnabled,
+                        isDroppingGpsCorner = isDroppingGpsCorner,
+                        onToggleOrthoSnap = callbacks.onToggleOrthoSnap,
+                        onDropGpsCorner = callbacks.onDropGpsCorner,
+                        onUndoVertex = callbacks.onUndoVertex,
                         onCloseRing = callbacks.onCloseRing,
                         onClearVertices = callbacks.onClearVertices,
                         onCancelDraw = callbacks.onCancelDraw,
@@ -105,6 +116,14 @@ fun MapEditorControlPanel(
         }
     }
 }
+
+data class MapDrawMetrics(
+    val vertexCount: Int,
+    val areaSquareMetres: Double?,
+    val lastEdgeLengthMetres: Double?,
+    val centerWgs84Label: String?,
+    val isInvalidClosedShape: Boolean,
+)
 
 data class MapEditorCallbacks(
     val onModeChange: (MapEditMode) -> Unit,
@@ -116,6 +135,9 @@ data class MapEditorCallbacks(
     val onToggleEditGeometry: (Boolean) -> Unit = {},
     val onRotateDegrees: (Double) -> Unit = {},
     val onDone: () -> Unit = {},
+    val onToggleOrthoSnap: (Boolean) -> Unit = {},
+    val onDropGpsCorner: () -> Unit = {},
+    val onUndoVertex: () -> Unit = {},
 )
 
 @Suppress("LongParameterList")
@@ -191,6 +213,7 @@ private fun ModeToggle(
 private fun SelectActions(
     isSaving: Boolean,
     showUndo: Boolean,
+    canUndo: Boolean,
     showGeometryEditToggle: Boolean,
     editGeometryEnabled: Boolean,
     onDelete: () -> Unit,
@@ -210,11 +233,19 @@ private fun SelectActions(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onDelete, enabled = !isSaving) {
+            TextButton(
+                onClick = onDelete,
+                enabled = !isSaving,
+                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("map_editor_delete_button"),
+            ) {
                 Text(stringResource(R.string.map_editor_delete_action))
             }
             if (showUndo) {
-                TextButton(onClick = onUndo, enabled = !isSaving) {
+                TextButton(
+                    onClick = onUndo,
+                    enabled = !isSaving && canUndo,
+                    modifier = Modifier.testTag("map_editor_undo_button"),
+                ) {
                     Text(stringResource(R.string.map_editor_undo_action))
                 }
             }
@@ -320,32 +351,139 @@ private fun RotateButton(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun DrawActions(
     isSaving: Boolean,
     canCloseRing: Boolean,
+    drawMetrics: MapDrawMetrics?,
+    orthoSnapEnabled: Boolean,
+    isDroppingGpsCorner: Boolean,
+    onToggleOrthoSnap: (Boolean) -> Unit,
+    onDropGpsCorner: () -> Unit,
+    onUndoVertex: () -> Unit,
     onCloseRing: () -> Unit,
     onClearVertices: () -> Unit,
     onCancelDraw: () -> Unit,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButton(
-            onClick = onCloseRing,
-            enabled = !isSaving && canCloseRing,
-        ) {
-            Text(stringResource(R.string.map_editor_close_ring_action))
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        if (drawMetrics != null && drawMetrics.vertexCount > 0) {
+            val parts =
+                buildList {
+                    add(stringResource(R.string.map_draw_corners_format, drawMetrics.vertexCount))
+                    drawMetrics.lastEdgeLengthMetres?.let {
+                        add(String.format(Locale.getDefault(), "%.1f m", it))
+                    }
+                    drawMetrics.areaSquareMetres?.let {
+                        add(String.format(Locale.getDefault(), "%.1f m²", it))
+                    }
+                }
+            Text(
+                text = parts.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                    if (drawMetrics.isInvalidClosedShape) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.testTag("map_draw_metrics_label"),
+            )
+            drawMetrics.centerWgs84Label?.let { wgs ->
+                Text(
+                    text = wgs,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("map_draw_wgs84_label"),
+                )
+            }
+            if (drawMetrics.isInvalidClosedShape) {
+                Text(
+                    text = stringResource(R.string.map_draw_invalid_polygon_warning),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
-        TextButton(
-            onClick = onClearVertices,
-            enabled = !isSaving,
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
-            Text(stringResource(R.string.map_editor_clear_vertices_action))
+            FilterChip(
+                selected = orthoSnapEnabled,
+                onClick = { onToggleOrthoSnap(!orthoSnapEnabled) },
+                label = { Text(stringResource(R.string.map_draw_ortho_snap)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.SquareFoot,
+                        contentDescription = null,
+                        modifier = Modifier.size(CHIP_ICON_SIZE),
+                    )
+                },
+                enabled = !isSaving,
+                modifier = Modifier.testTag("map_draw_ortho_snap_chip"),
+            )
+            FilterChip(
+                selected = false,
+                onClick = onDropGpsCorner,
+                label = {
+                    Text(
+                        stringResource(
+                            if (isDroppingGpsCorner) R.string.map_draw_gps_corner_loading else R.string.map_draw_gps_corner_action,
+                        ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.MyLocation,
+                        contentDescription = null,
+                        modifier = Modifier.size(CHIP_ICON_SIZE),
+                    )
+                },
+                enabled = !isSaving && !isDroppingGpsCorner,
+                modifier = Modifier.testTag("map_draw_gps_corner_chip"),
+            )
         }
-        TextButton(onClick = onCancelDraw, enabled = !isSaving) {
-            Text(stringResource(R.string.map_editor_cancel_draw_action))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        ) {
+            TextButton(
+                onClick = onCloseRing,
+                enabled = !isSaving && canCloseRing,
+                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("map_editor_close_ring_button"),
+            ) {
+                Text(stringResource(R.string.map_editor_close_ring_action))
+            }
+            TextButton(
+                onClick = onUndoVertex,
+                enabled = !isSaving && (drawMetrics?.vertexCount ?: 0) > 0,
+                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("map_draw_undo_vertex_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = null,
+                    modifier = Modifier.size(CHIP_ICON_SIZE),
+                )
+                Text(
+                    text = stringResource(R.string.map_editor_undo_action),
+                    modifier = Modifier.padding(start = Spacing.xs),
+                )
+            }
+            TextButton(
+                onClick = onClearVertices,
+                enabled = !isSaving && (drawMetrics?.vertexCount ?: 0) > 0,
+                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("map_editor_clear_vertices_button"),
+            ) {
+                Text(stringResource(R.string.map_editor_clear_vertices_action))
+            }
+            TextButton(
+                onClick = onCancelDraw,
+                enabled = !isSaving,
+                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("map_editor_cancel_draw_button"),
+            ) {
+                Text(stringResource(R.string.map_editor_cancel_draw_action))
+            }
         }
     }
 }
