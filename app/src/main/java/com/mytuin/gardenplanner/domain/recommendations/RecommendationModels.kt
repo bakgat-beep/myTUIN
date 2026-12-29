@@ -7,15 +7,17 @@ import com.mytuin.gardenplanner.domain.model.garden.GrowingSpace
 import com.mytuin.gardenplanner.domain.model.plant.Cultivar
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
+import com.mytuin.gardenplanner.domain.rules.TemporalApplicability
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthStage
+import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationReasonType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import com.mytuin.gardenplanner.domain.vocabulary.UserDecisionType
 
-const val RECOMMENDATION_RULE_VERSION = "v1.2.0"
+const val RECOMMENDATION_RULE_VERSION = "v1.3.0"
 const val PLANT_KNOWLEDGE_VERSION = "seed_v1"
 
 enum class PreferenceEffectType {
@@ -32,6 +34,45 @@ enum class PersonalHistoryEffectType {
     NEGATIVE_PAST_LOSS_OR_FAILURE,
     MIXED,
 }
+
+enum class DimensionAssessmentState {
+    ASSESSED,
+    PARTIALLY_ASSESSED,
+    UNKNOWN,
+    NOT_APPLICABLE,
+}
+
+data class DimensionCoverageSummary(
+    val dimension: SuitabilityDimension,
+    val state: DimensionAssessmentState,
+    val assessedFactorCount: Int,
+    val unknownFactorCount: Int,
+    val lowestConfidence: Confidence?,
+)
+
+data class PlantingMethodTimingSummary(
+    val factKind: PlantTemporalFactKind,
+    val windowLabel: String,
+    val inWindow: Boolean,
+    val distanceMonths: Int,
+    val applicability: TemporalApplicability,
+    val confidence: Confidence,
+    val note: String? = null,
+)
+
+data class CultivarSelectionReason(
+    val label: String,
+    val delta: Int,
+    val isStructuredTrait: Boolean,
+)
+
+data class CultivarCandidateSummary(
+    val cultivarId: String,
+    val cultivarName: String,
+    val score: Int,
+    val reasons: List<CultivarSelectionReason>,
+    val selected: Boolean,
+)
 
 data class EvaluatedFactor(
     val dimension: SuitabilityDimension,
@@ -86,6 +127,12 @@ data class PlantRecommendationEvaluation(
     val conflictNotes: List<String> = emptyList(),
     val rankingScore: Double = 0.0,
     val cropFitEstimate: CropFitEstimate? = null,
+    val dimensionCoverage: List<DimensionCoverageSummary> = emptyList(),
+    val timingByMethod: List<PlantingMethodTimingSummary> = emptyList(),
+    val requestedCultivarId: String? = null,
+    val requestedCultivarUnavailable: Boolean = false,
+    val cultivarSelectionReasons: List<CultivarSelectionReason> = emptyList(),
+    val cultivarComparisons: List<CultivarCandidateSummary> = emptyList(),
 )
 
 data class SpaceEvaluationReport(

@@ -32,6 +32,9 @@ import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.model.plant.RotationGroup
 import com.mytuin.gardenplanner.domain.model.recommendation.Recommendation
 import com.mytuin.gardenplanner.domain.model.recommendation.UserDecision
+import com.mytuin.gardenplanner.domain.vocabulary.Confidence
+import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationFactorResult
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
@@ -82,6 +85,7 @@ data class GardenContextInput(
     val relationshipsByPlantId: Map<String, List<PlantRelationship>> = emptyMap(),
     val allSpacesInGarden: List<GrowingSpace> = emptyList(),
     val temporalFactsByPlantId: Map<String, List<PlantTemporalFact>> = emptyMap(),
+    val preferredPlantingMethod: PlantingMethod? = null,
 )
 
 /**
@@ -235,6 +239,35 @@ class RecommendationEngine
                     timingDistance = timingOutcome.timingDistance,
                     forcedCultivarId = forcedCultivarId,
                 )
+            if (cultivarOutcome.requestedCultivarUnavailable) {
+                val unavailableNote =
+                    cultivarOutcome.matchNote
+                        ?: "Requested cultivar '${cultivarOutcome.requestedCultivarId}' is unavailable."
+                return PlantRecommendationEvaluation(
+                    plant = bundle.plant,
+                    matchedCultivar = null,
+                    availableCultivars = cultivarOutcome.activeCultivars,
+                    cultivarMatchNote = unavailableNote,
+                    status = RecommendationStatus.INSUFFICIENT_INFORMATION,
+                    confidence = Confidence.LOW,
+                    summaryLine = unavailableNote,
+                    factors = emptyList(),
+                    conditionsRequired = emptyList(),
+                    missingInformation = listOf(unavailableNote),
+                    preferenceEffect = PreferenceEffectType.NEUTRAL,
+                    preferenceNotes = null,
+                    personalHistoryEffect = PersonalHistoryEffectType.NONE,
+                    personalHistoryNotes = null,
+                    rotationGroupNames = bundle.rotationGroupNames,
+                    companionNotes = emptyList(),
+                    avoidConflictNotes = emptyList(),
+                    seasonalWindowNote = null,
+                    evidenceRefs = emptyList(),
+                    timingByMethod = timingOutcome.methodWindows,
+                    requestedCultivarId = cultivarOutcome.requestedCultivarId,
+                    requestedCultivarUnavailable = true,
+                )
+            }
             val cropFit = resolveCandidateCropFit(bundle, cultivarOutcome.selected, capacitySummary)
 
             evaluateSiteSuitability(
@@ -453,7 +486,21 @@ class RecommendationEngine
             cropFitEstimate: CropFitEstimate? = null,
         ): PlantRecommendationEvaluation {
             val conflictNotes = RecommendationSynthesis.detectConflicts(factors, condition, historyOutcome)
-            val synthesis = RecommendationSynthesis.synthesizeStatusAndConfidence(factors, conditions, condition, conflictNotes)
+            val isTemperatureRelevant =
+                bundle.plant.temperatureClass != null ||
+                    bundle.numericFacts.any {
+                        it.factKind == PlantNumericFactKind.MINIMUM_TEMPERATURE ||
+                            it.factKind == PlantNumericFactKind.MAXIMUM_TEMPERATURE ||
+                            it.factKind == PlantNumericFactKind.GERMINATION_TEMPERATURE
+                    }
+            val synthesis =
+                RecommendationSynthesis.synthesizeStatusAndConfidence(
+                    factors = factors,
+                    conditions = conditions,
+                    condition = condition,
+                    conflictNotes = conflictNotes,
+                    isTemperatureRelevant = isTemperatureRelevant,
+                )
             val prefOutcome = RecommendationSynthesis.evaluatePreferenceEffects(context, bundle, synthesis.status)
             val latestDecision = context.latestDecisionsByPlantId[bundle.plant.id]
             return PlantRecommendationEvaluation(
@@ -501,6 +548,12 @@ class RecommendationEngine
                         timingDistance = timingOutcome.timingDistance,
                     ),
                 cropFitEstimate = cropFitEstimate,
+                dimensionCoverage = synthesis.coverage,
+                timingByMethod = timingOutcome.methodWindows,
+                requestedCultivarId = cultivarOutcome.requestedCultivarId,
+                requestedCultivarUnavailable = false,
+                cultivarSelectionReasons = cultivarOutcome.selectionReasons,
+                cultivarComparisons = cultivarOutcome.comparisons,
             )
         }
 

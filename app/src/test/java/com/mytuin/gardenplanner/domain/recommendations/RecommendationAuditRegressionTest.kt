@@ -645,7 +645,13 @@ class RecommendationAuditRegressionTest {
                 garden = sampleGarden(Hemisphere.NORTHERN),
                 space = narrowBed,
                 nowMillis = nhSpringMillis,
-                measurements = listOf(sampleMeasurement("m_hum", MeasurementProperty.HUMIDITY, 85.0, QuantityUnit.PERCENT)),
+                measurements =
+                    listOf(
+                        sampleMeasurement("m_hum", MeasurementProperty.HUMIDITY, 85.0, QuantityUnit.PERCENT),
+                        sampleMeasurement("m_sun", MeasurementProperty.SUNLIGHT_HOURS, 8.0, QuantityUnit.HOUR),
+                        sampleMeasurement("m_ph", MeasurementProperty.PH, 6.5, QuantityUnit.PH),
+                        sampleMeasurement("m_moist", MeasurementProperty.MOISTURE, 50.0, QuantityUnit.PERCENT),
+                    ),
             )
 
         val eval = engine.evaluateSpace(context, listOf(bundle)).evaluations.single()

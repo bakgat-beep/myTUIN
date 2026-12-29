@@ -1,5 +1,6 @@
 package com.mytuin.gardenplanner.domain.model.plant
 
+import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.GeographicScope
 import com.mytuin.gardenplanner.domain.vocabulary.Hemisphere
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
@@ -22,6 +23,10 @@ import com.mytuin.gardenplanner.domain.vocabulary.Season
  *
  * `season` (CORE_VOCABULARIES §9) classifies the window conceptually
  * when the user prefers that representation to explicit dates.
+ *
+ * `sourceId` and `confidence` optionally carry provenance and rating
+ * metadata so evaluators can distinguish verified local windows from
+ * unrated or adapted facts.
  */
 data class PlantTemporalFact(
     val plantId: String,
@@ -34,4 +39,6 @@ data class PlantTemporalFact(
     val hemisphere: Hemisphere?,
     val geographicScope: GeographicScope?,
     val notes: String?,
+    val sourceId: String? = null,
+    val confidence: Confidence = Confidence.NOT_ASSESSED,
 )

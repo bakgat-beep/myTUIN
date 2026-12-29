@@ -5,9 +5,11 @@ import com.mytuin.gardenplanner.domain.model.garden.effectiveHemisphere
 import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.model.plant.PlantNumericFact
+import com.mytuin.gardenplanner.domain.model.plant.PlantTemporalFact
 import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.rules.AdaptedTemporalWindow
 import com.mytuin.gardenplanner.domain.rules.SeasonResolver
+import com.mytuin.gardenplanner.domain.rules.TemporalApplicability
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
@@ -16,6 +18,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.PlantInstanceLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantNumericFactKind
 import com.mytuin.gardenplanner.domain.vocabulary.PlantRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.PlantTemporalFactKind
+import com.mytuin.gardenplanner.domain.vocabulary.PlantingMethod
 import com.mytuin.gardenplanner.domain.vocabulary.QuantityUnit
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceSourceType
@@ -65,15 +68,18 @@ internal object RecommendationPlanningEvaluators {
     data class TimingOutcome(
         val windowNote: String?,
         val timingDistance: Int?,
+        val methodWindows: List<PlantingMethodTimingSummary> = emptyList(),
     )
 
     private data class CandidateTimingWindow(
+        val fact: PlantTemporalFact,
         val kind: PlantTemporalFactKind,
         val adapted: AdaptedTemporalWindow,
         val startMonth: Int,
         val endMonth: Int,
         val inWindow: Boolean,
         val distance: Int,
+        val confidence: Confidence,
     )
 
     fun evaluateTimingFactor(
@@ -82,30 +88,276 @@ internal object RecommendationPlanningEvaluators {
         condition: SpaceConditionSummary,
         factors: MutableList<EvaluatedFactor>,
     ): TimingOutcome {
-        val temporalFacts = bundle.temporalFacts.filter { it.factKind in PLANTING_FACT_KINDS }
-        if (temporalFacts.isEmpty()) return TimingOutcome(null, null)
+        val allPlantingFacts = bundle.temporalFacts.filter { it.factKind in PLANTING_FACT_KINDS }
+        if (allPlantingFacts.isEmpty()) {
+            factors.add(
+                missingTimingFactor(
+                    summary = "Planting window unknown",
+                    detail = "No sowing, transplanting, or planting window is recorded for ${bundle.plant.canonicalName}.",
+                    missingInfoHint = "Add planting window for ${bundle.plant.canonicalName}",
+                ),
+            )
+            return TimingOutcome("Planting window unknown", null)
+        }
 
-        val candidates =
-            temporalFacts.mapNotNull { fact ->
-                val adapted = SeasonResolver.adaptWindow(fact, context.garden.effectiveHemisphere())
+        val targetKinds = resolveTargetFactKinds(context.preferredPlantingMethod)
+        val allAdapted =
+            allPlantingFacts.map { fact ->
+                val adapted = SeasonResolver.adaptWindow(fact, context.garden.effectiveHemisphere(), context.garden)
+                fact to adapted
+            }
+        val allMethodSummaries = buildMethodSummaries(allAdapted, condition.evaluatedMonth)
+
+        val scopedAdapted =
+            if (targetKinds != null) {
+                allAdapted.filter { (fact, _) -> fact.factKind in targetKinds }
+            } else {
+                allAdapted
+            }
+        if (scopedAdapted.isEmpty()) {
+            val methodLabel = context.preferredPlantingMethod?.id?.replace('_', ' ') ?: "selected method"
+            val altText =
+                allMethodSummaries
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString("; ") { "${RecommendationSiteEvaluators.label(it.factKind.id)}: ${it.windowLabel}" }
+            val detail =
+                if (altText != null) {
+                    "No $methodLabel window recorded for ${bundle.plant.canonicalName}. Other recorded windows: $altText."
+                } else {
+                    "No $methodLabel window recorded for ${bundle.plant.canonicalName}."
+                }
+            factors.add(
+                missingTimingFactor(
+                    summary = "No $methodLabel window recorded",
+                    detail = detail,
+                    missingInfoHint = "Add $methodLabel window for ${bundle.plant.canonicalName}",
+                ),
+            )
+            return TimingOutcome(detail, null, allMethodSummaries)
+        }
+
+        val usableCandidates =
+            scopedAdapted.mapNotNull { (fact, adapted) ->
+                if (adapted.applicability == TemporalApplicability.INAPPLICABLE ||
+                    adapted.applicability == TemporalApplicability.UNKNOWN
+                ) {
+                    return@mapNotNull null
+                }
                 val start = adapted.startMonth ?: return@mapNotNull null
                 val end = adapted.endMonth ?: return@mapNotNull null
                 val inWindow = SeasonResolver.isMonthInWindow(condition.evaluatedMonth, start, end)
                 val distance = SeasonResolver.monthDistanceToWindow(condition.evaluatedMonth, start, end)
-                CandidateTimingWindow(fact.factKind, adapted, start, end, inWindow, distance)
+                CandidateTimingWindow(
+                    fact = fact,
+                    kind = fact.factKind,
+                    adapted = adapted,
+                    startMonth = start,
+                    endMonth = end,
+                    inWindow = inWindow,
+                    distance = distance,
+                    confidence = resolveTimingConfidence(fact, adapted),
+                )
             }
-        if (candidates.isEmpty()) {
-            val fallbackNote = SeasonResolver.adaptWindow(temporalFacts.first(), context.garden.effectiveHemisphere()).adaptationSummary
-            return TimingOutcome(fallbackNote, null)
+        if (usableCandidates.isEmpty()) {
+            val (fallbackFact, fallbackAdapted) = scopedAdapted.first()
+            val reason =
+                fallbackAdapted.applicabilityReason
+                    ?: "Planting window data lacks usable months or applicable season."
+            val summary =
+                when (fallbackAdapted.applicability) {
+                    TemporalApplicability.INAPPLICABLE -> "Planting window not applicable here"
+                    TemporalApplicability.UNKNOWN -> "Planting window applicability unknown"
+                    else -> "Planting window incomplete"
+                }
+            factors.add(
+                missingTimingFactor(
+                    summary = summary,
+                    detail = reason,
+                    missingInfoHint = "Add local planting window for ${bundle.plant.canonicalName}",
+                    evidenceRefs = buildTimingEvidence(fallbackFact, fallbackAdapted),
+                ),
+            )
+            return TimingOutcome(reason, null, allMethodSummaries)
         }
 
-        val best = candidates.minWith(compareBy<CandidateTimingWindow>({ if (it.inWindow) 0 else 1 }, { it.distance }))
+        val best =
+            usableCandidates.minWith(
+                compareBy<CandidateTimingWindow>(
+                    { if (it.inWindow) 0 else 1 },
+                    { it.distance },
+                    { applicabilityRank(it.adapted.applicability) },
+                ),
+            )
         val isProtected = condition.space.spaceType in PROTECTED_SPACE_TYPES
         val timingResult = resolveTimingResult(best, isProtected)
-        val allWindowsLabel = candidates.joinToString(", ") { SeasonResolver.monthRangeLabel(it.startMonth, it.endMonth) }.distinctLabel()
-        factors.add(buildTimingFactor(best, timingResult, allWindowsLabel))
-        return TimingOutcome(best.adapted.adaptationSummary ?: "Windows: $allWindowsLabel", best.distance)
+        val allWindowsLabel =
+            usableCandidates
+                .joinToString(", ") { SeasonResolver.monthRangeLabel(it.startMonth, it.endMonth) }
+                .distinctLabel()
+        val viableAlternatives =
+            usableCandidates
+                .filter { it.kind != best.kind }
+                .joinToString("; ") { cand ->
+                    val range = SeasonResolver.monthRangeLabel(cand.startMonth, cand.endMonth)
+                    val status = if (cand.inWindow) "in window" else "${cand.distance} mo away"
+                    "${RecommendationSiteEvaluators.label(cand.kind.id)} $range ($status)"
+                }.takeIf { it.isNotBlank() }
+        factors.add(buildTimingFactor(best, timingResult, allWindowsLabel, viableAlternatives))
+        val noteBase = best.adapted.adaptationSummary ?: "Windows: $allWindowsLabel"
+        val finalNote = if (viableAlternatives != null) "$noteBase | Alternatives: $viableAlternatives" else noteBase
+        return TimingOutcome(finalNote, best.distance, allMethodSummaries)
     }
+
+    private fun resolveTargetFactKinds(method: PlantingMethod?): Set<PlantTemporalFactKind>? =
+        when (method) {
+            PlantingMethod.DIRECT_SOW -> setOf(PlantTemporalFactKind.SOWING_PERIOD)
+            PlantingMethod.TRANSPLANT -> setOf(PlantTemporalFactKind.TRANSPLANTING_PERIOD)
+            PlantingMethod.PLANTING_BARE_ROOT,
+            PlantingMethod.PLANTING_CONTAINER,
+            PlantingMethod.DIVISION,
+            PlantingMethod.PROPAGATION,
+            -> setOf(PlantTemporalFactKind.PLANTING_PERIOD)
+            PlantingMethod.OTHER, PlantingMethod.UNKNOWN, null -> null
+        }
+
+    private fun buildMethodSummaries(
+        adaptedFacts: List<Pair<PlantTemporalFact, AdaptedTemporalWindow>>,
+        evaluatedMonth: Int,
+    ): List<PlantingMethodTimingSummary> =
+        adaptedFacts.mapNotNull { (fact, adapted) ->
+            val start = adapted.startMonth ?: return@mapNotNull null
+            val end = adapted.endMonth ?: return@mapNotNull null
+            val inWindow = SeasonResolver.isMonthInWindow(evaluatedMonth, start, end)
+            val dist = SeasonResolver.monthDistanceToWindow(evaluatedMonth, start, end)
+            PlantingMethodTimingSummary(
+                factKind = fact.factKind,
+                windowLabel = SeasonResolver.monthRangeLabel(start, end),
+                inWindow = inWindow,
+                distanceMonths = dist,
+                applicability = adapted.applicability,
+                confidence = resolveTimingConfidence(fact, adapted),
+                note = adapted.adaptationSummary,
+            )
+        }
+
+    private fun applicabilityRank(applicability: TemporalApplicability): Int =
+        when (applicability) {
+            TemporalApplicability.DIRECT -> 0
+            TemporalApplicability.ADAPTABLE -> 1
+            TemporalApplicability.PARTIAL -> 2
+            TemporalApplicability.UNKNOWN -> 3
+            TemporalApplicability.INAPPLICABLE -> 4
+        }
+
+    internal fun resolveTimingConfidence(
+        fact: PlantTemporalFact,
+        adapted: AdaptedTemporalWindow,
+    ): Confidence {
+        val base =
+            when {
+                fact.confidence == Confidence.VERY_HIGH -> Confidence.HIGH
+                fact.confidence != Confidence.NOT_ASSESSED -> fact.confidence
+                !fact.sourceId.isNullOrBlank() -> Confidence.MODERATE
+                else -> Confidence.LOW
+            }
+        val provenanceCapped =
+            if (fact.sourceId.isNullOrBlank() && base == Confidence.HIGH) {
+                Confidence.MODERATE
+            } else {
+                base
+            }
+        val afterAdaptation =
+            when (adapted.applicability) {
+                TemporalApplicability.DIRECT -> provenanceCapped
+                TemporalApplicability.ADAPTABLE -> downgradeConfidence(provenanceCapped)
+                TemporalApplicability.PARTIAL -> capConfidenceAt(downgradeConfidence(provenanceCapped), Confidence.LOW)
+                TemporalApplicability.UNKNOWN, TemporalApplicability.INAPPLICABLE -> Confidence.NOT_ASSESSED
+            }
+        return if (adapted.derivedFromSeasonOnly && afterAdaptation == Confidence.HIGH) {
+            Confidence.MODERATE
+        } else {
+            afterAdaptation
+        }
+    }
+
+    private fun downgradeConfidence(confidence: Confidence): Confidence =
+        when (confidence) {
+            Confidence.VERY_HIGH, Confidence.HIGH -> Confidence.MODERATE
+            Confidence.MODERATE -> Confidence.LOW
+            Confidence.LOW -> Confidence.VERY_LOW
+            Confidence.VERY_LOW -> Confidence.VERY_LOW
+            Confidence.NOT_ASSESSED -> Confidence.NOT_ASSESSED
+        }
+
+    private fun capConfidenceAt(
+        confidence: Confidence,
+        max: Confidence,
+    ): Confidence {
+        fun rank(c: Confidence): Int =
+            when (c) {
+                Confidence.NOT_ASSESSED -> 0
+                Confidence.VERY_LOW -> 1
+                Confidence.LOW -> 2
+                Confidence.MODERATE -> 3
+                Confidence.HIGH -> 4
+                Confidence.VERY_HIGH -> 5
+            }
+        return if (rank(confidence) > rank(max)) max else confidence
+    }
+
+    private fun missingTimingFactor(
+        summary: String,
+        detail: String,
+        missingInfoHint: String,
+        evidenceRefs: List<EvidenceRef> = emptyList(),
+    ): EvaluatedFactor =
+        EvaluatedFactor(
+            dimension = SuitabilityDimension.TIMING,
+            result = RecommendationFactorResult.UNKNOWN,
+            confidence = Confidence.NOT_ASSESSED,
+            weight = WEIGHT_HIGH,
+            reasonType = RecommendationReasonType.MISSING_INFORMATION,
+            shortSummary = summary,
+            detailExplanation = detail,
+            evidenceRefs = evidenceRefs,
+            missingInfoHint = missingInfoHint,
+            ruleId = RecommendationRuleRegistry.RULE_SEASONAL_TIMING,
+        )
+
+    private fun buildTimingEvidence(
+        fact: PlantTemporalFact,
+        adapted: AdaptedTemporalWindow,
+        role: RecommendationEvidenceRole = RecommendationEvidenceRole.NEUTRAL,
+    ): List<EvidenceRef> =
+        buildList {
+            val factSummary =
+                buildString {
+                    append(RecommendationSiteEvaluators.label(fact.factKind.id))
+                    append(" (")
+                    append(adapted.applicability.name.lowercase())
+                    if (adapted.wasHemisphereAdapted) append(", hemisphere-adapted")
+                    if (adapted.derivedFromSeasonOnly) append(", season-only")
+                    append(")")
+                }
+            add(
+                EvidenceRef(
+                    sourceType = RecommendationEvidenceSourceType.PLANT,
+                    sourceId = "${fact.plantId}:${fact.factKind.id}",
+                    role = role,
+                    summary = factSummary,
+                ),
+            )
+            fact.sourceId?.takeIf { it.isNotBlank() }?.let { srcId ->
+                add(
+                    EvidenceRef(
+                        sourceType = RecommendationEvidenceSourceType.SOURCE,
+                        sourceId = srcId,
+                        role = role,
+                        summary = "Temporal window source for ${RecommendationSiteEvaluators.label(fact.factKind.id)}",
+                    ),
+                )
+            }
+        }
 
     private fun resolveTimingResult(
         best: CandidateTimingWindow,
@@ -122,6 +374,7 @@ internal object RecommendationPlanningEvaluators {
         best: CandidateTimingWindow,
         timingResult: RecommendationFactorResult,
         allWindowsLabel: String,
+        viableAlternatives: String?,
     ): EvaluatedFactor {
         val bestLabel = SeasonResolver.monthRangeLabel(best.startMonth, best.endMonth)
         val summary =
@@ -136,14 +389,23 @@ internal object RecommendationPlanningEvaluators {
             } else {
                 RecommendationReasonType.TIMING_CONSTRAINT
             }
+        val role =
+            if (timingResult == RecommendationFactorResult.EXCELLENT) {
+                RecommendationEvidenceRole.SUPPORTS
+            } else {
+                RecommendationEvidenceRole.CONTRADICTS
+            }
+        val baseDetail = best.adapted.adaptationSummary ?: "Recommended window(s): $allWindowsLabel."
+        val detail = if (viableAlternatives != null) "$baseDetail Other options: $viableAlternatives." else baseDetail
         return EvaluatedFactor(
             dimension = SuitabilityDimension.TIMING,
             result = timingResult,
-            confidence = Confidence.HIGH,
+            confidence = best.confidence,
             weight = WEIGHT_HIGH,
             reasonType = reasonType,
             shortSummary = summary,
-            detailExplanation = best.adapted.adaptationSummary ?: "Recommended window(s): $allWindowsLabel.",
+            detailExplanation = detail,
+            evidenceRefs = buildTimingEvidence(best.fact, best.adapted, role),
             ruleId = RecommendationRuleRegistry.RULE_SEASONAL_TIMING,
         )
     }
@@ -242,13 +504,40 @@ internal object RecommendationPlanningEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
     ) {
-        val tempC = condition.temperatureC.value ?: return
         val minFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.MINIMUM_TEMPERATURE }
         val maxFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.MAXIMUM_TEMPERATURE }
         val germFact = bundle.numericFacts.firstOrNull { it.factKind == PlantNumericFactKind.GERMINATION_TEMPERATURE }
-
         val minC = minFact?.let { toCelsius(it.minValue ?: it.typicalValue, it.unit) }
         val maxC = maxFact?.let { toCelsius(it.maxValue ?: it.typicalValue, it.unit) }
+        val germMinC = germFact?.let { toCelsius(it.minValue, it.unit) }
+
+        val tempC = condition.temperatureC.value
+        if (tempC == null) {
+            if (minC != null || maxC != null || germMinC != null) {
+                val rangeParts =
+                    buildList {
+                        minC?.let { add("min ${it.toInt()}°C") }
+                        maxC?.let { add("max ${it.toInt()}°C") }
+                        germMinC?.let { add("germination ${it.toInt()}°C+") }
+                    }.joinToString(", ")
+                factors.add(
+                    EvaluatedFactor(
+                        dimension = SuitabilityDimension.TEMPERATURE,
+                        result = RecommendationFactorResult.UNKNOWN,
+                        confidence = Confidence.NOT_ASSESSED,
+                        weight = WEIGHT_MEDIUM,
+                        reasonType = RecommendationReasonType.MISSING_INFORMATION,
+                        shortSummary = "Site temperature not yet recorded",
+                        detailExplanation =
+                            "${bundle.plant.canonicalName} has recorded temperature bounds ($rangeParts), " +
+                                "but no temperature measurement is available for ${condition.space.name}.",
+                        missingInfoHint = "Record soil or air temperature for ${condition.space.name}",
+                        ruleId = RecommendationRuleRegistry.RULE_TEMPERATURE_RANGE,
+                    ),
+                )
+            }
+            return
+        }
         if (minC != null && tempC < minC) {
             addBelowMinTempFactor(bundle, condition, tempC, minC, isProtected, factors, conditions)
             return

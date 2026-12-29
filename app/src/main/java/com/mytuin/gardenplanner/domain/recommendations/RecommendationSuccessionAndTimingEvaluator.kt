@@ -170,6 +170,12 @@ internal object RecommendationSuccessionAndTimingEvaluator {
         context: GardenContextInput,
         nowDate: LocalDate,
     ): List<PlantInstance> {
+        val zoneId = context.garden.resolvedZoneId()
+        val historyValidToByInstanceId =
+            context.plantHistoryInSpace
+                .filter { it.growingSpaceId == context.space.id }
+                .groupBy { it.plantInstanceId }
+                .mapValues { (_, rows) -> rows.maxOf { it.validTo } }
         val inSpace =
             context.plantInstances.filter { inst ->
                 inst.growingSpaceId == context.space.id && inst.lifecycle in PAST_LIFECYCLES
@@ -177,16 +183,25 @@ internal object RecommendationSuccessionAndTimingEvaluator {
         val fromHistory =
             context.plantInstances.filter { inst ->
                 (inst.lifecycle in PAST_LIFECYCLES || inst.growingSpaceId != context.space.id) &&
-                    context.plantHistoryInSpace.any { it.plantInstanceId == inst.id && it.growingSpaceId == context.space.id }
+                    inst.id in historyValidToByInstanceId
             }
         return (inSpace + fromHistory)
             .distinctBy { it.id }
             .filter { inst ->
-                val refDate = inst.removedDate?.date ?: inst.plantedDate?.date
+                val historyValidToMillis = historyValidToByInstanceId[inst.id]
+                val historyExitDate = historyValidToMillis?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+                val isCurrentSpace = inst.growingSpaceId == context.space.id
+                val refDate =
+                    if (!isCurrentSpace && historyExitDate != null) {
+                        historyExitDate
+                    } else {
+                        inst.removedDate?.date ?: historyExitDate ?: inst.plantedDate?.date
+                    }
                 if (refDate != null) {
                     ChronoUnit.DAYS.between(refDate, nowDate).coerceAtLeast(0L) <= RECENT_SUCCESSION_DAYS
                 } else {
-                    SoilProfileInference.daysSinceEpochMillis(inst.updatedAt, context.nowMillis) <= RECENT_SUCCESSION_DAYS
+                    val fallbackMillis = historyValidToMillis ?: inst.updatedAt
+                    SoilProfileInference.daysSinceEpochMillis(fallbackMillis, context.nowMillis) <= RECENT_SUCCESSION_DAYS
                 }
             }
     }

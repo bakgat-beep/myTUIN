@@ -1,5 +1,10 @@
 package com.mytuin.gardenplanner.domain.recommendations
 
+import com.mytuin.gardenplanner.domain.model.garden.Harvest
+import com.mytuin.gardenplanner.domain.model.garden.HarvestLoss
+import com.mytuin.gardenplanner.domain.model.garden.KnownDate
+import com.mytuin.gardenplanner.domain.model.garden.PlantInstance
+import com.mytuin.gardenplanner.domain.model.garden.resolvedZoneId
 import com.mytuin.gardenplanner.domain.model.plant.Plant
 import com.mytuin.gardenplanner.domain.model.plant.PlantMultiValue
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
@@ -18,6 +23,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.RecommendationStatus
 import com.mytuin.gardenplanner.domain.vocabulary.RecordStatus
 import com.mytuin.gardenplanner.domain.vocabulary.SuitabilityDimension
 import com.mytuin.gardenplanner.domain.vocabulary.WaterRequirement
+import java.time.ZoneId
 
 @Suppress("TooManyFunctions")
 internal object RecommendationSynthesis {
@@ -60,6 +66,7 @@ internal object RecommendationSynthesis {
             SuitabilityDimension.TEMPERATURE,
             SuitabilityDimension.SPACE,
         )
+    private val CRITICAL_CORE_DIMENSIONS = CORE_DIMENSIONS + SuitabilityDimension.TIMING
     private val NATIVE_WORD_REGEX = Regex("""\bnative\b""", RegexOption.IGNORE_CASE)
     private val NON_NATIVE_REGEX = Regex("""\bnon[\s-]+native\b""", RegexOption.IGNORE_CASE)
     private val NATIVE_ECOSYSTEM_ROLES =
@@ -80,11 +87,18 @@ internal object RecommendationSynthesis {
     data class SynthesisOutcome(
         val status: RecommendationStatus,
         val confidence: Confidence,
+        val coverage: List<DimensionCoverageSummary> = emptyList(),
     )
 
     data class PreferenceOutcome(
         val effect: PreferenceEffectType,
         val note: String?,
+    )
+
+    private data class AttributedRecord<T>(
+        val record: T,
+        val resolvedSpaceId: String?,
+        val cultivarId: String?,
     )
 
     fun evaluatePersonalHistory(
@@ -94,54 +108,127 @@ internal object RecommendationSynthesis {
         factors: MutableList<EvaluatedFactor>,
     ): HistoryOutcome {
         val plantInstances = context.plantInstances.filter { it.plantId == plant.id }
-        val instanceIds = plantInstances.map { it.id }.toSet()
-        val allHarvests = context.harvests.filter { it.plantInstanceId in instanceIds }
-        val allLosses = context.harvestLosses.filter { it.plantInstanceId in instanceIds }
-        val allFailed = plantInstances.filter { it.lifecycle == PlantInstanceLifecycle.FAILED }
+        val instancesById = plantInstances.associateBy { it.id }
+        val instanceIds = instancesById.keys
+        val zoneId = context.garden.resolvedZoneId()
+        val allHarvests =
+            context.harvests
+                .filter { it.plantInstanceId in instanceIds }
+                .map { harvest ->
+                    AttributedRecord(
+                        record = harvest,
+                        resolvedSpaceId = resolveEventSpaceId(harvest.growingSpaceId, harvest.plantInstanceId, harvest.date, context, zoneId),
+                        cultivarId = harvest.plantInstanceId?.let { instancesById[it]?.cultivarId },
+                    )
+                }
+        val allLosses =
+            context.harvestLosses
+                .filter { it.plantInstanceId in instanceIds }
+                .map { loss ->
+                    AttributedRecord(
+                        record = loss,
+                        resolvedSpaceId = resolveEventSpaceId(loss.growingSpaceId, loss.plantInstanceId, loss.date, context, zoneId),
+                        cultivarId = loss.plantInstanceId?.let { instancesById[it]?.cultivarId },
+                    )
+                }
+        val allFailed =
+            plantInstances
+                .filter { it.lifecycle == PlantInstanceLifecycle.FAILED }
+                .map { inst ->
+                    AttributedRecord(
+                        record = inst,
+                        resolvedSpaceId = inst.growingSpaceId,
+                        cultivarId = inst.cultivarId,
+                    )
+                }
         if (allHarvests.isEmpty() && allLosses.isEmpty() && allFailed.isEmpty()) {
             return HistoryOutcome(PersonalHistoryEffectType.NONE, null)
         }
+        val spaceNamesById =
+            buildMap {
+                context.allSpacesInGarden.forEach { put(it.id, it.name) }
+                put(context.space.id, context.space.name)
+            }
         val scoped =
             resolveScopedHistory(
                 context = context,
-                plantInstances = plantInstances,
                 allHarvests = allHarvests,
                 allLosses = allLosses,
                 allFailed = allFailed,
                 selectedCultivarId = selectedCultivarId,
             )
-        val evidence = buildHistoryEvidence(scoped.harvests, scoped.losses, scoped.failed, scoped.scopeTag)
-        return recordHistoryOutcome(scoped.harvests, scoped.losses, scoped.failed, scoped.scopeTag, evidence, factors)
+        val evidence = buildHistoryEvidence(scoped.harvests, scoped.losses, scoped.failed, spaceNamesById)
+        return recordHistoryOutcome(
+            goodHarvests = scoped.harvests.map { it.record },
+            losses = scoped.losses.map { it.record },
+            failed = scoped.failed.map { it.record },
+            scopeTag = scoped.scopeTag,
+            evidence = evidence,
+            factors = factors,
+        )
+    }
+
+    /**
+     * Resolves where a harvest or loss physically occurred at the time of the event.
+     * Priority:
+     * 1. Explicit [explicitSpaceId] recorded on the event itself.
+     * 2. Matching [PlantInstanceHistory] interval covering [eventDate].
+     * 3. `null` (never infer historical event location from the instance's current space).
+     */
+    private fun resolveEventSpaceId(
+        explicitSpaceId: String?,
+        plantInstanceId: String?,
+        eventDate: KnownDate,
+        context: GardenContextInput,
+        zoneId: ZoneId,
+    ): String? {
+        if (!explicitSpaceId.isNullOrBlank()) return explicitSpaceId
+        if (plantInstanceId == null) return null
+        val rows = context.plantHistoryInSpace.filter { it.plantInstanceId == plantInstanceId }
+        if (rows.isEmpty()) return null
+        return if (eventDate.time != null) {
+            val eventMillis = eventDate.date.atTime(eventDate.time).atZone(zoneId).toInstant().toEpochMilli()
+            rows.firstOrNull { eventMillis >= it.validFrom && eventMillis < it.validTo }?.growingSpaceId
+        } else {
+            val dayStart = eventDate.date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val dayEnd = eventDate.date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val overlapping = rows.filter { it.validFrom < dayEnd && it.validTo > dayStart }
+            val distinctSpaces = overlapping.mapNotNull { it.growingSpaceId }.distinct()
+            if (overlapping.size == 1) {
+                overlapping.first().growingSpaceId
+            } else if (distinctSpaces.size == 1 && overlapping.all { it.growingSpaceId != null }) {
+                distinctSpaces.first()
+            } else {
+                null
+            }
+        }
     }
 
     private data class ScopedHistory(
-        val harvests: List<com.mytuin.gardenplanner.domain.model.garden.Harvest>,
-        val losses: List<com.mytuin.gardenplanner.domain.model.garden.HarvestLoss>,
-        val failed: List<com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
+        val harvests: List<AttributedRecord<Harvest>>,
+        val losses: List<AttributedRecord<HarvestLoss>>,
+        val failed: List<AttributedRecord<PlantInstance>>,
         val scopeTag: String,
     )
 
     @Suppress("LongParameterList")
     private fun resolveScopedHistory(
         context: GardenContextInput,
-        plantInstances: List<com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
-        allHarvests: List<com.mytuin.gardenplanner.domain.model.garden.Harvest>,
-        allLosses: List<com.mytuin.gardenplanner.domain.model.garden.HarvestLoss>,
-        allFailed: List<com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
+        allHarvests: List<AttributedRecord<Harvest>>,
+        allLosses: List<AttributedRecord<HarvestLoss>>,
+        allFailed: List<AttributedRecord<PlantInstance>>,
         selectedCultivarId: String?,
     ): ScopedHistory {
-        val sameSpaceIds = plantInstances.filter { it.growingSpaceId == context.space.id }.map { it.id }.toSet()
-        val spaceHarvests = allHarvests.filter { it.plantInstanceId in sameSpaceIds }
-        val spaceLosses = allLosses.filter { it.plantInstanceId in sameSpaceIds }
-        val spaceFailed = allFailed.filter { it.id in sameSpaceIds }
+        val spaceHarvests = allHarvests.filter { it.resolvedSpaceId == context.space.id }
+        val spaceLosses = allLosses.filter { it.resolvedSpaceId == context.space.id }
+        val spaceFailed = allFailed.filter { it.resolvedSpaceId == context.space.id }
         if (spaceHarvests.isNotEmpty() || spaceLosses.isNotEmpty() || spaceFailed.isNotEmpty()) {
             return ScopedHistory(spaceHarvests, spaceLosses, spaceFailed, " in ${context.space.name}")
         }
         if (selectedCultivarId != null) {
-            val cultivarIds = plantInstances.filter { it.cultivarId == selectedCultivarId }.map { it.id }.toSet()
-            val cultivarHarvests = allHarvests.filter { it.plantInstanceId in cultivarIds }
-            val cultivarLosses = allLosses.filter { it.plantInstanceId in cultivarIds }
-            val cultivarFailed = allFailed.filter { it.id in cultivarIds }
+            val cultivarHarvests = allHarvests.filter { it.cultivarId == selectedCultivarId }
+            val cultivarLosses = allLosses.filter { it.cultivarId == selectedCultivarId }
+            val cultivarFailed = allFailed.filter { it.cultivarId == selectedCultivarId }
             if (cultivarHarvests.isNotEmpty() || cultivarLosses.isNotEmpty() || cultivarFailed.isNotEmpty()) {
                 return ScopedHistory(cultivarHarvests, cultivarLosses, cultivarFailed, " for this cultivar")
             }
@@ -204,43 +291,54 @@ internal object RecommendationSynthesis {
     )
 
     private fun buildHistoryEvidence(
-        goodHarvests: List<com.mytuin.gardenplanner.domain.model.garden.Harvest>,
-        losses: List<com.mytuin.gardenplanner.domain.model.garden.HarvestLoss>,
-        failed: List<com.mytuin.gardenplanner.domain.model.garden.PlantInstance>,
-        scopeTag: String,
-    ): List<EvidenceRef> =
-        buildList {
-            goodHarvests.take(MAX_PROBLEMS_EVALUATED).forEach { harvest ->
+        goodHarvests: List<AttributedRecord<Harvest>>,
+        losses: List<AttributedRecord<HarvestLoss>>,
+        failed: List<AttributedRecord<PlantInstance>>,
+        spaceNamesById: Map<String, String>,
+    ): List<EvidenceRef> {
+        fun locationTag(resolvedSpaceId: String?): String {
+            val name = resolvedSpaceId?.let { spaceNamesById[it] }
+            return when {
+                name != null -> " in $name"
+                resolvedSpaceId != null -> " in another space"
+                else -> " in garden (location unrecorded)"
+            }
+        }
+        return buildList {
+            goodHarvests.take(MAX_PROBLEMS_EVALUATED).forEach { entry ->
                 add(
                     EvidenceRef(
                         RecommendationEvidenceSourceType.HARVEST,
-                        harvest.id,
+                        entry.record.id,
                         RecommendationEvidenceRole.SUPPORTS,
-                        "Harvest recorded$scopeTag",
+                        "Harvest recorded${locationTag(entry.resolvedSpaceId)}",
                     ),
                 )
             }
-            losses.take(MAX_PROBLEMS_EVALUATED).forEach { loss ->
+            losses.take(MAX_PROBLEMS_EVALUATED).forEach { entry ->
+                val loss = entry.record
+                val locTag = locationTag(entry.resolvedSpaceId)
                 add(
                     EvidenceRef(
                         RecommendationEvidenceSourceType.HARVEST,
                         loss.id,
                         RecommendationEvidenceRole.CONTRADICTS,
-                        loss.notes ?: "Harvest loss (${loss.cause?.id ?: "unknown"})$scopeTag",
+                        loss.notes ?: "Harvest loss (${loss.cause?.id ?: "unknown"})$locTag",
                     ),
                 )
             }
-            failed.take(MAX_PROBLEMS_EVALUATED).forEach { inst ->
+            failed.take(MAX_PROBLEMS_EVALUATED).forEach { entry ->
                 add(
                     EvidenceRef(
                         RecommendationEvidenceSourceType.PLANT_INSTANCE,
-                        inst.id,
+                        entry.record.id,
                         RecommendationEvidenceRole.CONTRADICTS,
-                        "Failed planting$scopeTag",
+                        "Failed planting${locationTag(entry.resolvedSpaceId)}",
                     ),
                 )
             }
         }
+    }
 
     @Suppress("LongParameterList")
     private fun historyFactor(
@@ -268,11 +366,54 @@ internal object RecommendationSynthesis {
         conditions: List<ConditionRequirement>,
         condition: SpaceConditionSummary,
         conflictNotes: List<String> = condition.conflictNotes,
+        isTemperatureRelevant: Boolean = true,
     ): SynthesisOutcome {
-        val status = synthesizeStatus(factors, conditions)
-        val confidence = synthesizeConfidence(factors, conflictNotes)
-        return SynthesisOutcome(status, confidence)
+        val coverage = computeDimensionCoverage(factors, isTemperatureRelevant)
+        val status = synthesizeStatus(factors, conditions, coverage)
+        val confidence = synthesizeConfidence(conflictNotes, coverage)
+        return SynthesisOutcome(status, confidence, coverage)
     }
+
+    fun computeDimensionCoverage(
+        factors: List<EvaluatedFactor>,
+        isTemperatureRelevant: Boolean = true,
+    ): List<DimensionCoverageSummary> {
+        val grouped = factors.groupBy { it.dimension }
+        val dimensions = (CRITICAL_CORE_DIMENSIONS + grouped.keys).toList()
+        return dimensions.map { dimension ->
+            val dimFactors = grouped[dimension].orEmpty()
+            val assessed = dimFactors.filter { it.result != RecommendationFactorResult.UNKNOWN }
+            val unknownCount = dimFactors.size - assessed.size
+            val lowestConfidence = assessed.minByOrNull { confidenceOrder(it.confidence) }?.confidence
+            val state =
+                when {
+                    dimension == SuitabilityDimension.TEMPERATURE && dimFactors.isEmpty() && !isTemperatureRelevant ->
+                        DimensionAssessmentState.NOT_APPLICABLE
+                    dimFactors.isEmpty() || assessed.isEmpty() ->
+                        DimensionAssessmentState.UNKNOWN
+                    unknownCount > 0 || assessed.all(::isLowOrUnassessedConfidence) ->
+                        DimensionAssessmentState.PARTIALLY_ASSESSED
+                    else -> DimensionAssessmentState.ASSESSED
+                }
+            DimensionCoverageSummary(
+                dimension = dimension,
+                state = state,
+                assessedFactorCount = assessed.size,
+                unknownFactorCount = unknownCount,
+                lowestConfidence = lowestConfidence,
+            )
+        }
+    }
+
+    private fun confidenceOrder(confidence: Confidence): Int =
+        when (confidence) {
+            Confidence.NOT_ASSESSED -> 0
+            Confidence.VERY_LOW -> 1
+            Confidence.LOW -> 2
+            Confidence.MODERATE -> 3
+            Confidence.HIGH -> 4
+            Confidence.VERY_HIGH -> 5
+        }
 
     fun detectConflicts(
         factors: List<EvaluatedFactor>,
@@ -342,10 +483,13 @@ internal object RecommendationSynthesis {
     private fun synthesizeStatus(
         factors: List<EvaluatedFactor>,
         conditions: List<ConditionRequirement>,
+        coverage: List<DimensionCoverageSummary>,
     ): RecommendationStatus {
         val poorFactors = factors.filter { it.result == RecommendationFactorResult.POOR }
         val marginalCount = factors.count { it.result == RecommendationFactorResult.MARGINAL }
-        val unknownCount = factors.count { it.result == RecommendationFactorResult.UNKNOWN }
+        val unknownDimCount = coverage.count { it.state == DimensionAssessmentState.UNKNOWN }
+        val unknownCoreCount =
+            coverage.count { it.dimension in CRITICAL_CORE_DIMENSIONS && it.state == DimensionAssessmentState.UNKNOWN }
         val positiveCount =
             factors.count { it.result == RecommendationFactorResult.EXCELLENT || it.result == RecommendationFactorResult.GOOD }
         val hardUnresolvable =
@@ -358,11 +502,11 @@ internal object RecommendationSynthesis {
             hardUnresolvable -> RecommendationStatus.UNSUITABLE
             allPoorMitigated -> RecommendationStatus.CONDITIONAL
             poorFactors.isNotEmpty() -> RecommendationStatus.NOT_RECOMMENDED
-            unknownCount >= CRITICAL_UNKNOWN_COUNT && positiveCount < 2 -> RecommendationStatus.INSUFFICIENT_INFORMATION
-            positiveCount == 0 && unknownCount >= INSUFFICIENT_UNKNOWN_THRESHOLD -> RecommendationStatus.INSUFFICIENT_INFORMATION
+            unknownCoreCount >= CRITICAL_UNKNOWN_COUNT && positiveCount < 2 -> RecommendationStatus.INSUFFICIENT_INFORMATION
+            positiveCount == 0 && unknownDimCount >= INSUFFICIENT_UNKNOWN_THRESHOLD -> RecommendationStatus.INSUFFICIENT_INFORMATION
             marginalCount >= 2 -> RecommendationStatus.MARGINAL
             conditions.isNotEmpty() -> RecommendationStatus.CONDITIONAL
-            marginalCount == 1 || unknownCount >= INSUFFICIENT_UNKNOWN_THRESHOLD -> RecommendationStatus.POSSIBLE
+            marginalCount == 1 || unknownCoreCount >= INSUFFICIENT_UNKNOWN_THRESHOLD -> RecommendationStatus.POSSIBLE
             else -> RecommendationStatus.RECOMMENDED
         }
     }
@@ -383,27 +527,44 @@ internal object RecommendationSynthesis {
         }
 
     private fun synthesizeConfidence(
-        factors: List<EvaluatedFactor>,
         conflictNotes: List<String>,
+        coverage: List<DimensionCoverageSummary>,
     ): Confidence {
-        val unknownCount = factors.count { it.result == RecommendationFactorResult.UNKNOWN }
-        val notAssessedCount = factors.count { it.confidence == Confidence.NOT_ASSESSED }
-        val veryLowCount = factors.count { it.confidence == Confidence.VERY_LOW }
-        val lowCount = factors.count(::isLowOrUnassessedConfidence)
-        val coreLowCount = factors.count { it.dimension in CORE_DIMENSIONS && isLowOrUnassessedConfidence(it) }
+        val unknownDimCount = coverage.count { it.state == DimensionAssessmentState.UNKNOWN }
+        val notAssessedDimCount =
+            coverage.count {
+                it.state != DimensionAssessmentState.NOT_APPLICABLE &&
+                    it.lowestConfidence == Confidence.NOT_ASSESSED
+            }
+        val veryLowDimCount = coverage.count { it.lowestConfidence == Confidence.VERY_LOW }
+        val lowDimCount =
+            coverage.count {
+                it.lowestConfidence == Confidence.LOW ||
+                    it.lowestConfidence == Confidence.VERY_LOW ||
+                    it.lowestConfidence == Confidence.NOT_ASSESSED
+            }
+        val coreLowDimCount =
+            coverage.count {
+                it.dimension in CORE_DIMENSIONS &&
+                    (
+                        it.lowestConfidence == Confidence.LOW ||
+                            it.lowestConfidence == Confidence.VERY_LOW ||
+                            it.lowestConfidence == Confidence.NOT_ASSESSED
+                    )
+            }
         val isLow =
-            unknownCount >= CRITICAL_UNKNOWN_COUNT ||
-                coreLowCount >= CRITICAL_UNKNOWN_COUNT ||
-                notAssessedCount >= CRITICAL_UNKNOWN_COUNT ||
+            unknownDimCount >= CRITICAL_UNKNOWN_COUNT ||
+                coreLowDimCount >= CRITICAL_UNKNOWN_COUNT ||
+                notAssessedDimCount >= CRITICAL_UNKNOWN_COUNT ||
                 conflictNotes.size >= 2 ||
-                (conflictNotes.isNotEmpty() && unknownCount >= 1)
+                (conflictNotes.isNotEmpty() && unknownDimCount >= 1)
         val isModerate =
             conflictNotes.isNotEmpty() ||
-                unknownCount >= 1 ||
-                notAssessedCount >= 1 ||
-                veryLowCount >= 2 ||
-                lowCount >= 2 ||
-                coreLowCount >= 1
+                unknownDimCount >= 1 ||
+                notAssessedDimCount >= 1 ||
+                veryLowDimCount >= 2 ||
+                lowDimCount >= 2 ||
+                coreLowDimCount >= 1
         return when {
             isLow -> Confidence.LOW
             isModerate -> Confidence.MODERATE

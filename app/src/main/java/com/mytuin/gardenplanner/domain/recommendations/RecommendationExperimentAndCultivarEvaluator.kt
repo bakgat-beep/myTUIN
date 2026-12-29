@@ -12,6 +12,7 @@ import com.mytuin.gardenplanner.domain.vocabulary.ExperimentLinkType
 import com.mytuin.gardenplanner.domain.vocabulary.ExperimentStatus
 import com.mytuin.gardenplanner.domain.vocabulary.FrostSensitivity
 import com.mytuin.gardenplanner.domain.vocabulary.GrowthHabit
+import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.PlantLifecycle
 import com.mytuin.gardenplanner.domain.vocabulary.PlantProblemRelationshipType
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
@@ -29,6 +30,10 @@ internal data class CultivarMatchOutcome(
     val resolvedTraits: ResolvedCultivarTraits?,
     val hasOverrideApplied: Boolean,
     val matchNote: String?,
+    val requestedCultivarId: String? = null,
+    val requestedCultivarUnavailable: Boolean = false,
+    val selectionReasons: List<CultivarSelectionReason> = emptyList(),
+    val comparisons: List<CultivarCandidateSummary> = emptyList(),
 )
 
 @Suppress("TooManyFunctions")
@@ -54,6 +59,11 @@ internal object RecommendationExperimentAndCultivarEvaluator {
     private val COMPACT_HABITS = setOf(GrowthHabit.BUSHY, GrowthHabit.CLUMPING, GrowthHabit.MOUNDING, GrowthHabit.ROSETTE)
     private val SPRAWLING_HABITS = setOf(GrowthHabit.VINING, GrowthHabit.CLIMBING, GrowthHabit.TRAILING)
     private val FROST_HARDY_LEVELS = setOf(FrostSensitivity.TOLERANT, FrostSensitivity.VERY_TOLERANT)
+    private val FROST_SENSITIVE_LEVELS = setOf(FrostSensitivity.SENSITIVE, FrostSensitivity.VERY_SENSITIVE)
+    private const val DOMAIN_COMPACT = "compact"
+    private const val DOMAIN_MATURITY = "maturity"
+    private const val DOMAIN_FROST = "frost"
+    private const val DOMAIN_LIGHT = "light"
     private val NEGATIVE_KEYWORDS = setOf("failed", "blight", "rot", "bolted", "poor", "stunted", "wilt", "died", "damaged")
     private val POSITIVE_KEYWORDS = setOf("thrived", "strong", "high yield", "successful", "improved", "healthy", "sweet")
     private val RESISTANCE_STOPWORDS =
@@ -94,10 +104,19 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         forcedCultivarId: String? = null,
     ): CultivarMatchOutcome {
         val active = bundle.cultivars.filter { it.status == RecordStatus.ACTIVE }
-        if (active.isEmpty()) return CultivarMatchOutcome(null, emptyList(), null, false, null)
-
-        val forced = forcedCultivarId?.let { id -> active.firstOrNull { it.id == id } }
-        if (forced != null) {
+        if (forcedCultivarId != null) {
+            val forced = active.firstOrNull { it.id == forcedCultivarId }
+            if (forced == null) {
+                return CultivarMatchOutcome(
+                    selected = null,
+                    activeCultivars = active,
+                    resolvedTraits = null,
+                    hasOverrideApplied = false,
+                    matchNote = "Requested cultivar '$forcedCultivarId' is unavailable or inactive for ${bundle.plant.canonicalName}.",
+                    requestedCultivarId = forcedCultivarId,
+                    requestedCultivarUnavailable = true,
+                )
+            }
             val resolved = resolveTraits(forced, bundle, cultivarOverrides[forced.id])
             val note = forced.notes?.takeIf { it.isNotBlank() } ?: forced.description?.let { "${forced.name}: $it" }
             return CultivarMatchOutcome(
@@ -106,15 +125,39 @@ internal object RecommendationExperimentAndCultivarEvaluator {
                 resolvedTraits = resolved,
                 hasOverrideApplied = hasAnyOverride(resolved),
                 matchNote = note,
+                requestedCultivarId = forcedCultivarId,
+                requestedCultivarUnavailable = false,
+                comparisons =
+                    listOf(
+                        CultivarCandidateSummary(
+                            cultivarId = forced.id,
+                            cultivarName = forced.name,
+                            score = 0,
+                            reasons = emptyList(),
+                            selected = true,
+                        ),
+                    ),
             )
         }
+        if (active.isEmpty()) return CultivarMatchOutcome(null, emptyList(), null, false, null)
 
         val scored =
-            active.map { cultivar ->
-                val resolved = resolveTraits(cultivar, bundle, cultivarOverrides[cultivar.id])
-                scoreCultivar(cultivar, bundle, resolved, context, condition, timingDistance)
+            active
+                .map { cultivar ->
+                    val resolved = resolveTraits(cultivar, bundle, cultivarOverrides[cultivar.id])
+                    scoreCultivar(cultivar, bundle, resolved, context, condition, timingDistance)
+                }.sortedWith(compareByDescending<ScoredCultivar> { it.score }.thenBy { it.cultivar.name.lowercase() })
+        val best = scored.firstOrNull() ?: return CultivarMatchOutcome(null, active, null, false, null)
+        val comparisons =
+            scored.map { candidate ->
+                CultivarCandidateSummary(
+                    cultivarId = candidate.cultivar.id,
+                    cultivarName = candidate.cultivar.name,
+                    score = candidate.score,
+                    reasons = candidate.reasons,
+                    selected = candidate.cultivar.id == best.cultivar.id,
+                )
             }
-        val best = scored.maxByOrNull { it.score } ?: return CultivarMatchOutcome(null, active, null, false, null)
         val reasonNote = buildMatchNote(best.cultivar, best.reasons)
         return CultivarMatchOutcome(
             selected = best.cultivar,
@@ -122,6 +165,8 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             resolvedTraits = best.resolved,
             hasOverrideApplied = hasAnyOverride(best.resolved),
             matchNote = reasonNote,
+            selectionReasons = best.reasons,
+            comparisons = comparisons,
         )
     }
 
@@ -129,7 +174,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         val cultivar: Cultivar,
         val resolved: ResolvedCultivarTraits,
         val score: Int,
-        val reasons: List<String>,
+        val reasons: List<CultivarSelectionReason>,
     )
 
     private fun resolveTraits(
@@ -165,10 +210,11 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         condition: SpaceConditionSummary,
         timingDistance: Int?,
     ): ScoredCultivar {
-        val reasons = mutableListOf<String>()
+        val reasons = mutableListOf<CultivarSelectionReason>()
+        val adverseDomains = mutableSetOf<String>()
         val isTightRunway = isTightSeasonRunway(bundle, resolved, context, timingDistance)
-        var score = scoreStructuredTraits(bundle, resolved, context, condition, isTightRunway, reasons)
-        score += scoreKeywordFallbacks(cultivar, resolved, context, condition, isTightRunway, reasons)
+        var score = scoreStructuredTraits(bundle, resolved, context, condition, isTightRunway, reasons, adverseDomains)
+        score += scoreKeywordFallbacks(cultivar, resolved, context, condition, isTightRunway, adverseDomains, reasons)
         return ScoredCultivar(cultivar, resolved, score, reasons)
     }
 
@@ -184,8 +230,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
                 bundle.plant.lifecycle != PlantLifecycle.BIENNIAL
         val isWarm =
             bundle.plant.temperatureClass == TemperatureClass.WARM_SEASON ||
-                (resolved.frostSensitivity.value ?: bundle.plant.frostSensitivity) in
-                setOf(FrostSensitivity.SENSITIVE, FrostSensitivity.VERY_SENSITIVE)
+                (resolved.frostSensitivity.value ?: bundle.plant.frostSensitivity) in FROST_SENSITIVE_LEVELS
         if (!isAnnualLike || !isWarm) return false
         val startDate = RecommendationSuccessionAndTimingEvaluator.resolveEvaluationStartDate(context)
         val remainingDays =
@@ -207,25 +252,67 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         context: GardenContextInput,
         condition: SpaceConditionSummary,
         isTightTiming: Boolean,
-        reasons: MutableList<String>,
+        reasons: MutableList<CultivarSelectionReason>,
+        adverseDomains: MutableSet<String>,
     ): Int {
         var score = 0
         if (RecommendationSiteEvaluators.isContainerSpace(context.space.spaceType)) {
-            score += scoreCompactFit(resolved, context.space.name, reasons)
+            score += scoreCompactFit(resolved, context.space.name, reasons, adverseDomains)
         }
         val dtm = resolved.daysToMaturity.value?.typical ?: resolved.daysToMaturity.value?.max
-        if (isTightTiming && dtm != null && dtm <= EARLY_DAYS_THRESHOLD) {
-            score += STRUCTURED_BONUS
-            reasons.add("fast $dtm-day maturity fits tight window")
+        if (isTightTiming && dtm != null) {
+            if (dtm <= EARLY_DAYS_THRESHOLD) {
+                score += STRUCTURED_BONUS
+                reasons.add(CultivarSelectionReason("fast $dtm-day maturity fits tight window", STRUCTURED_BONUS, isStructuredTrait = true))
+            } else if (resolved.daysToMaturity.isOverridden) {
+                score -= STRUCTURED_BONUS
+                adverseDomains.add(DOMAIN_MATURITY)
+                reasons.add(
+                    CultivarSelectionReason(
+                        "slower $dtm-day maturity exceeds tight window",
+                        -STRUCTURED_BONUS,
+                        isStructuredTrait = true,
+                    ),
+                )
+            }
         }
-        if (condition.frostRiskActive && resolved.frostSensitivity.isOverridden && resolved.frostSensitivity.value in FROST_HARDY_LEVELS) {
-            score += STRUCTURED_BONUS
-            reasons.add("hardier cultivar tolerates cool snaps")
+        if (condition.frostRiskActive && resolved.frostSensitivity.isOverridden) {
+            when (resolved.frostSensitivity.value) {
+                in FROST_HARDY_LEVELS -> {
+                    score += STRUCTURED_BONUS
+                    reasons.add(CultivarSelectionReason("hardier cultivar tolerates cool snaps", STRUCTURED_BONUS, isStructuredTrait = true))
+                }
+                in FROST_SENSITIVE_LEVELS -> {
+                    score -= STRUCTURED_BONUS
+                    adverseDomains.add(DOMAIN_FROST)
+                    reasons.add(
+                        CultivarSelectionReason(
+                            "frost-sensitive cultivar increases cold risk",
+                            -STRUCTURED_BONUS,
+                            isStructuredTrait = true,
+                        ),
+                    )
+                }
+                else -> Unit
+            }
         }
         val siteLight = condition.lightCondition.value
-        if (resolved.lightRequirement.isOverridden && siteLight != null && resolved.lightRequirement.value == siteLight) {
-            score += STRUCTURED_BONUS
-            reasons.add("matches bed light")
+        val reqLight = resolved.lightRequirement.value
+        if (resolved.lightRequirement.isOverridden && siteLight != null && reqLight != null) {
+            if (reqLight == siteLight) {
+                score += STRUCTURED_BONUS
+                reasons.add(CultivarSelectionReason("matches bed light", STRUCTURED_BONUS, isStructuredTrait = true))
+            } else if (siteLight != LightRequirement.UNKNOWN && reqLight != LightRequirement.VARIABLE && reqLight != LightRequirement.UNKNOWN) {
+                score -= STRUCTURED_BONUS
+                adverseDomains.add(DOMAIN_LIGHT)
+                reasons.add(
+                    CultivarSelectionReason(
+                        "light requirement (${RecommendationSiteEvaluators.label(reqLight.id)}) conflicts with bed light",
+                        -STRUCTURED_BONUS,
+                        isStructuredTrait = true,
+                    ),
+                )
+            }
         }
         score += scoreDiseaseResistance(bundle, resolved.diseaseResistanceNotes, context, reasons)
         return score
@@ -234,43 +321,66 @@ internal object RecommendationExperimentAndCultivarEvaluator {
     private fun scoreCompactFit(
         resolved: ResolvedCultivarTraits,
         spaceName: String,
-        reasons: MutableList<String>,
+        reasons: MutableList<CultivarSelectionReason>,
+        adverseDomains: MutableSet<String>,
     ): Int =
-        scoreContainerFlag(resolved, spaceName, reasons) +
+        scoreContainerFlag(resolved, spaceName, reasons, adverseDomains) +
             scoreCompactWidth(resolved, reasons) +
-            scoreHabitFit(resolved)
+            scoreHabitFit(resolved, reasons, adverseDomains)
 
     private fun scoreContainerFlag(
         resolved: ResolvedCultivarTraits,
         spaceName: String,
-        reasons: MutableList<String>,
+        reasons: MutableList<CultivarSelectionReason>,
+        adverseDomains: MutableSet<String>,
     ): Int =
         when {
             !resolved.containerSuitable.isOverridden -> 0
             resolved.containerSuitable.value == true -> {
-                reasons.add("container-suited variety for $spaceName")
+                reasons.add(CultivarSelectionReason("container-suited variety for $spaceName", COMPACT_BONUS, isStructuredTrait = true))
                 COMPACT_BONUS
             }
-            resolved.containerSuitable.value == false -> -STRUCTURED_PENALTY
+            resolved.containerSuitable.value == false -> {
+                adverseDomains.add(DOMAIN_COMPACT)
+                reasons.add(CultivarSelectionReason("not suited for containers ($spaceName)", -STRUCTURED_PENALTY, isStructuredTrait = true))
+                -STRUCTURED_PENALTY
+            }
             else -> 0
         }
 
     private fun scoreCompactWidth(
         resolved: ResolvedCultivarTraits,
-        reasons: MutableList<String>,
+        reasons: MutableList<CultivarSelectionReason>,
     ): Int {
         val widthCm = resolved.matureWidthCm.value ?: resolved.spacingCm.value
         val hasOverride = resolved.matureWidthCm.isOverridden || resolved.spacingCm.isOverridden
         if (!hasOverride || widthCm == null || widthCm > COMPACT_WIDTH_CM) return 0
-        reasons.add("compact ${widthCm.toInt()}cm spread")
+        reasons.add(CultivarSelectionReason("compact ${widthCm.toInt()}cm spread", STRUCTURED_BONUS, isStructuredTrait = true))
         return STRUCTURED_BONUS
     }
 
-    private fun scoreHabitFit(resolved: ResolvedCultivarTraits): Int {
+    private fun scoreHabitFit(
+        resolved: ResolvedCultivarTraits,
+        reasons: MutableList<CultivarSelectionReason>,
+        adverseDomains: MutableSet<String>,
+    ): Int {
         if (!resolved.growthHabit.isOverridden) return 0
         return when (resolved.growthHabit.value) {
-            in COMPACT_HABITS -> STRUCTURED_BONUS
-            in SPRAWLING_HABITS -> -INDETERMINATE_CONTAINER_PENALTY
+            in COMPACT_HABITS -> {
+                reasons.add(CultivarSelectionReason("compact growth habit", STRUCTURED_BONUS, isStructuredTrait = true))
+                STRUCTURED_BONUS
+            }
+            in SPRAWLING_HABITS -> {
+                adverseDomains.add(DOMAIN_COMPACT)
+                reasons.add(
+                    CultivarSelectionReason(
+                        "sprawling habit needs extra container space",
+                        -INDETERMINATE_CONTAINER_PENALTY,
+                        isStructuredTrait = true,
+                    ),
+                )
+                -INDETERMINATE_CONTAINER_PENALTY
+            }
             else -> 0
         }
     }
@@ -279,7 +389,7 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         bundle: PlantKnowledgeBundle,
         resistanceNotes: String?,
         context: GardenContextInput,
-        reasons: MutableList<String>,
+        reasons: MutableList<CultivarSelectionReason>,
     ): Int {
         val plantInstanceIds =
             context.plantInstances
@@ -293,7 +403,13 @@ internal object RecommendationExperimentAndCultivarEvaluator {
                     scopedProblems.any { it.id == rel.problemId }
             }
         if (explicitResistantMatch) {
-            reasons.add("recorded disease resistance matches garden issues")
+            reasons.add(
+                CultivarSelectionReason(
+                    "recorded disease resistance matches garden issues",
+                    COMPACT_BONUS,
+                    isStructuredTrait = true,
+                ),
+            )
             return COMPACT_BONUS
         }
         val note = resistanceNotes?.lowercase() ?: return 0
@@ -312,7 +428,13 @@ internal object RecommendationExperimentAndCultivarEvaluator {
             ).flatMap { it.split(WORD_SPLIT_REGEX) }.toSet()
         val matched = noteTokens.any { it in gardenIssueTokens }
         return if (matched) {
-            reasons.add("disease resistance matches past garden issues ($resistanceNotes)")
+            reasons.add(
+                CultivarSelectionReason(
+                    "disease resistance matches past garden issues ($resistanceNotes)",
+                    COMPACT_BONUS,
+                    isStructuredTrait = false,
+                ),
+            )
             COMPACT_BONUS
         } else {
             0
@@ -339,40 +461,73 @@ internal object RecommendationExperimentAndCultivarEvaluator {
         context: GardenContextInput,
         condition: SpaceConditionSummary,
         isTightWindow: Boolean,
-        reasons: MutableList<String>,
+        adverseDomains: Set<String>,
+        reasons: MutableList<CultivarSelectionReason>,
     ): Int {
         val text = "${cultivar.name} ${cultivar.description.orEmpty()} ${cultivar.notes.orEmpty()}".lowercase()
         var score = 0
         val isCompactSpace = RecommendationSiteEvaluators.isContainerSpace(context.space.spaceType)
-        if (isCompactSpace && !resolved.containerSuitable.isOverridden && !resolved.growthHabit.isOverridden) {
+        if (isCompactSpace &&
+            !resolved.containerSuitable.isOverridden &&
+            !resolved.growthHabit.isOverridden &&
+            DOMAIN_COMPACT !in adverseDomains
+        ) {
             when {
-                INDETERMINATE_KEYWORDS.any { it in text } -> score -= INDETERMINATE_CONTAINER_PENALTY
+                INDETERMINATE_KEYWORDS.any { it in text } -> {
+                    score -= INDETERMINATE_CONTAINER_PENALTY
+                    reasons.add(
+                        CultivarSelectionReason(
+                            "description suggests vining/indeterminate habit",
+                            -INDETERMINATE_CONTAINER_PENALTY,
+                            isStructuredTrait = false,
+                        ),
+                    )
+                }
                 COMPACT_KEYWORDS.any { it in text } -> {
                     score += COMPACT_BONUS
-                    reasons.add("compact/determinate habit suits ${context.space.name}")
+                    reasons.add(
+                        CultivarSelectionReason(
+                            "compact/determinate habit suits ${context.space.name}",
+                            COMPACT_BONUS,
+                            isStructuredTrait = false,
+                        ),
+                    )
                 }
             }
         }
-        if (isTightWindow && !resolved.daysToMaturity.isOverridden && EARLY_KEYWORDS.any { it in text }) {
+        if (isTightWindow &&
+            !resolved.daysToMaturity.isOverridden &&
+            DOMAIN_MATURITY !in adverseDomains &&
+            EARLY_KEYWORDS.any { it in text }
+        ) {
             score += EARLY_BONUS
-            reasons.add("fast/early maturity fits timing")
+            reasons.add(CultivarSelectionReason("fast/early maturity fits timing", EARLY_BONUS, isStructuredTrait = false))
         }
-        if (condition.currentSeason == Season.SUMMER && WARM_KEYWORDS.any { it in text }) {
+        if (condition.currentSeason == Season.SUMMER &&
+            DOMAIN_FROST !in adverseDomains &&
+            WARM_KEYWORDS.any { it in text }
+        ) {
             score += EARLY_BONUS
-            reasons.add("tolerates warm harvest cycles")
+            reasons.add(CultivarSelectionReason("tolerates warm harvest cycles", EARLY_BONUS, isStructuredTrait = false))
         }
         return score
     }
 
     private fun buildMatchNote(
         selected: Cultivar,
-        reasons: List<String>,
-    ): String? =
-        when {
-            reasons.isNotEmpty() -> "Suggested ${selected.name}: ${reasons.distinct().joinToString("; ")}."
+        reasons: List<CultivarSelectionReason>,
+    ): String? {
+        val positives = reasons.filter { it.delta > 0 }.map { it.label }.distinct()
+        val caveats = reasons.filter { it.delta < 0 }.map { it.label }.distinct()
+        return when {
+            positives.isNotEmpty() && caveats.isNotEmpty() ->
+                "Suggested ${selected.name}: ${positives.joinToString("; ")}. Caveat: ${caveats.joinToString("; ")}."
+            positives.isNotEmpty() -> "Suggested ${selected.name}: ${positives.joinToString("; ")}."
+            caveats.isNotEmpty() -> "Selected ${selected.name} with caveats: ${caveats.joinToString("; ")}."
             !selected.notes.isNullOrBlank() -> "${selected.name}: ${selected.notes}"
             else -> selected.description?.let { "${selected.name}: $it" }
         }
+    }
 
     fun evaluateExperiments(
         context: GardenContextInput,

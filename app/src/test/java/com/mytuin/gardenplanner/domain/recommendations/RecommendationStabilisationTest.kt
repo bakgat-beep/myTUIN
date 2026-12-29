@@ -620,13 +620,27 @@ class RecommendationStabilisationTest {
                 nowMillis = shSummerMillis,
                 zoneId = ZoneOffset.UTC,
             )
+        val baselineGoodHigh =
+            listOf(
+                SuitabilityDimension.WATER,
+                SuitabilityDimension.SOIL,
+                SuitabilityDimension.PH,
+                SuitabilityDimension.TEMPERATURE,
+                SuitabilityDimension.TIMING,
+            ).map { dim ->
+                blockerPoor.copy(
+                    dimension = dim,
+                    result = RecommendationFactorResult.GOOD,
+                    confidence = Confidence.HIGH,
+                )
+            }
         val conf =
             RecommendationSynthesis.synthesizeStatusAndConfidence(
                 factors =
                     listOf(
                         blockerPoor.copy(result = RecommendationFactorResult.GOOD, confidence = Confidence.LOW),
                         minorMarginal.copy(result = RecommendationFactorResult.GOOD, confidence = Confidence.LOW),
-                    ),
+                    ) + baselineGoodHigh,
                 conditions = emptyList(),
                 condition = dummyConditionSummary,
             )
