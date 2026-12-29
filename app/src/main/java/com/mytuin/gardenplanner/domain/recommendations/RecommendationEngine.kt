@@ -261,12 +261,19 @@ class RecommendationEngine
                     conditions = conditions,
                 )
 
+            val (visibleFactors, visibleConditions) =
+                resolveAndFilterFactorsAndConditions(
+                    factors = factors,
+                    conditions = conditions,
+                    includeExperimentalRules = context.includeExperimentalRules,
+                )
+
             return buildEvaluationResult(
                 context = context,
                 condition = condition,
                 bundle = bundle,
-                factors = filterVisibleFactors(factors, context.includeExperimentalRules),
-                conditions = conditions,
+                factors = visibleFactors,
+                conditions = visibleConditions,
                 timingOutcome = timingOutcome,
                 cultivarOutcome = cultivarOutcome,
                 historyOutcome = historyOutcome,
@@ -409,14 +416,27 @@ class RecommendationEngine
                 null
             }
 
-        private fun filterVisibleFactors(
+        internal fun resolveAndFilterFactorsAndConditions(
             factors: List<EvaluatedFactor>,
+            conditions: List<ConditionRequirement>,
             includeExperimentalRules: Boolean,
-        ): List<EvaluatedFactor> =
-            factors.filter { factor ->
-                val status = factor.ruleStatus
+            statusResolver: (String?) -> RuleStatus = RecommendationRuleRegistry::statusOf,
+        ): Pair<List<EvaluatedFactor>, List<ConditionRequirement>> {
+            fun isVisible(status: RuleStatus): Boolean =
                 status != RuleStatus.DISABLED && (includeExperimentalRules || status != RuleStatus.EXPERIMENTAL)
-            }
+
+            val visibleFactors =
+                factors.mapNotNull { factor ->
+                    val resolvedStatus = factor.ruleId?.let(statusResolver) ?: factor.ruleStatus
+                    if (isVisible(resolvedStatus)) factor.copy(ruleStatus = resolvedStatus) else null
+                }
+            val visibleConditions =
+                conditions.filter { condition ->
+                    val ruleId = condition.mitigatesRuleId ?: return@filter true
+                    isVisible(statusResolver(ruleId))
+                }
+            return visibleFactors to visibleConditions
+        }
 
         @Suppress("LongParameterList")
         private fun buildEvaluationResult(

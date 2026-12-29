@@ -348,7 +348,7 @@ class SoilProfileEstimator
             val (minutes, level) = SoilProfileInference.drainageMinutesToLevel(drainMeasure.value, drainMeasure.unit)
             val obsConflict = obsMatches.firstOrNull { SoilProfileInference.isOppositeDrainage(level, it.second) }
             val ageDays = SoilProfileInference.daysSinceLocalDate(drainMeasure.measuredAt.date, nowMillis, zoneId)
-            val conf = SoilProfileInference.decayConfidence(Confidence.HIGH, ageDays)
+            val conf = SoilProfileInference.decayConfidence(drainMeasure.confidence, ageDays)
             return DrainageOutcome(
                 assessed =
                     AssessedValue(

@@ -10,6 +10,7 @@ import com.mytuin.gardenplanner.domain.plant.ResolvedCultivarTraits
 import com.mytuin.gardenplanner.domain.vocabulary.ActivityType
 import com.mytuin.gardenplanner.domain.vocabulary.Confidence
 import com.mytuin.gardenplanner.domain.vocabulary.GrowingSpaceType
+import com.mytuin.gardenplanner.domain.vocabulary.HeatTolerance
 import com.mytuin.gardenplanner.domain.vocabulary.InfrastructureType
 import com.mytuin.gardenplanner.domain.vocabulary.LightRequirement
 import com.mytuin.gardenplanner.domain.vocabulary.RecommendationEvidenceRole
@@ -54,14 +55,26 @@ internal object RecommendationSiteEvaluators {
     ): EvaluatedFactor {
         val overridden = resolvedTraits?.lightRequirement?.isOverridden == true
         val required =
-            resolvedTraits?.lightRequirement?.value ?: plant.lightRequirement ?: return unknownFactor(
-                dimension = SuitabilityDimension.LIGHT,
-                summary = "Plant light requirement unknown",
-                detail = "Plant light data missing.",
-                ruleId = RecommendationRuleRegistry.RULE_LIGHT_MATCH,
+            (resolvedTraits?.lightRequirement?.value ?: plant.lightRequirement)
+                ?.takeIf { it != LightRequirement.UNKNOWN }
+                ?: return unknownFactor(
+                    dimension = SuitabilityDimension.LIGHT,
+                    summary = "Plant light requirement unknown",
+                    detail = "Plant light data missing.",
+                    ruleId = RecommendationRuleRegistry.RULE_LIGHT_MATCH,
+                )
+        val observed =
+            condition.lightCondition.value
+                ?.takeIf { it != LightRequirement.UNKNOWN }
+                ?: return missingLightFactor(required, condition, overridden)
+        val (result, confidence) =
+            computeLightResult(
+                required = required,
+                observed = observed,
+                shadeTolerance = plant.shadeTolerance,
+                heatTolerance = plant.heatTolerance,
+                baseConfidence = condition.lightCondition.confidence,
             )
-        val observed = condition.lightCondition.value ?: return missingLightFactor(required, condition, overridden)
-        val (result, confidence) = computeLightResult(required, observed, plant.shadeTolerance, condition.lightCondition.confidence)
         val reason =
             if (result == RecommendationFactorResult.EXCELLENT || result == RecommendationFactorResult.GOOD) {
                 RecommendationReasonType.LIGHT_MATCH
@@ -102,17 +115,22 @@ internal object RecommendationSiteEvaluators {
             cultivarSpecific = cultivarSpecific,
         )
 
-    private fun computeLightResult(
+    internal fun computeLightResult(
         required: LightRequirement,
         observed: LightRequirement,
         shadeTolerance: ShadeTolerance?,
+        heatTolerance: HeatTolerance? = null,
         baseConfidence: Confidence,
     ): Pair<RecommendationFactorResult, Confidence> =
-        when (required) {
-            observed, LightRequirement.VARIABLE -> RecommendationFactorResult.EXCELLENT to baseConfidence
-            LightRequirement.FULL_SUN -> computeFullSunResult(observed, shadeTolerance, baseConfidence)
-            LightRequirement.PARTIAL_SHADE -> computePartialShadeResult(observed, shadeTolerance, baseConfidence)
-            LightRequirement.FULL_SHADE -> computeFullShadeResult(observed, baseConfidence)
+        when {
+            required == LightRequirement.UNKNOWN || observed == LightRequirement.UNKNOWN ->
+                RecommendationFactorResult.UNKNOWN to Confidence.NOT_ASSESSED
+            required == observed || required == LightRequirement.VARIABLE ->
+                RecommendationFactorResult.EXCELLENT to baseConfidence
+            required == LightRequirement.FULL_SUN -> computeFullSunResult(observed, shadeTolerance, baseConfidence)
+            required == LightRequirement.PARTIAL_SHADE ->
+                computePartialShadeResult(observed, shadeTolerance, heatTolerance, baseConfidence)
+            required == LightRequirement.FULL_SHADE -> computeFullShadeResult(observed, baseConfidence)
             else -> RecommendationFactorResult.GOOD to baseConfidence
         }
 
@@ -145,6 +163,7 @@ internal object RecommendationSiteEvaluators {
     private fun computePartialShadeResult(
         observed: LightRequirement,
         shadeTolerance: ShadeTolerance?,
+        heatTolerance: HeatTolerance?,
         baseConfidence: Confidence,
     ): Pair<RecommendationFactorResult, Confidence> =
         when (observed) {
@@ -153,6 +172,13 @@ internal object RecommendationSiteEvaluators {
                     shadeTolerance in HIGH_PLUS_SHADE -> RecommendationFactorResult.MARGINAL to baseConfidence
                     shadeTolerance == null -> RecommendationFactorResult.MARGINAL to Confidence.LOW
                     else -> RecommendationFactorResult.POOR to baseConfidence
+                }
+            LightRequirement.FULL_SUN ->
+                when (heatTolerance) {
+                    HeatTolerance.TOLERANT, HeatTolerance.VERY_TOLERANT -> RecommendationFactorResult.GOOD to baseConfidence
+                    HeatTolerance.MODERATE -> RecommendationFactorResult.MARGINAL to baseConfidence
+                    HeatTolerance.SENSITIVE, HeatTolerance.VERY_SENSITIVE -> RecommendationFactorResult.POOR to baseConfidence
+                    null, HeatTolerance.UNKNOWN -> RecommendationFactorResult.MARGINAL to Confidence.LOW
                 }
             else -> RecommendationFactorResult.GOOD to baseConfidence
         }
@@ -174,7 +200,19 @@ internal object RecommendationSiteEvaluators {
         factors: MutableList<EvaluatedFactor>,
         conditions: MutableList<ConditionRequirement>,
     ) {
-        val drainage = condition.drainage.value ?: return
+        val drainage = condition.drainage.value
+        if (drainage == null) {
+            factors.add(
+                unknownFactor(
+                    dimension = SuitabilityDimension.WATER,
+                    summary = "Soil drainage not yet recorded",
+                    detail = "Record soil drainage or a drainage test for ${condition.space.name}.",
+                    ruleId = RecommendationRuleRegistry.RULE_DRAINAGE_FIT,
+                    missingInfoHint = "Record soil drainage for ${condition.space.name}",
+                ),
+            )
+            return
+        }
         val tolerance = bundle.plant.waterloggingTolerance
         val slowDrain = drainage == SoilDrainage.VERY_SLOW || drainage == SoilDrainage.SLOW
         val lowTolerance = tolerance == WaterloggingTolerance.VERY_LOW || tolerance == WaterloggingTolerance.LOW
@@ -209,7 +247,19 @@ internal object RecommendationSiteEvaluators {
                 .filterIsInstance<PlantMultiValue.SoilDrainagePreference>()
                 .map { it.drainage }
                 .filter { it != SoilDrainage.UNKNOWN }
-        if (preferredDrainages.isEmpty()) return
+        if (preferredDrainages.isEmpty()) {
+            if (tolerance == null) {
+                factors.add(
+                    unknownFactor(
+                        dimension = SuitabilityDimension.WATER,
+                        summary = "Plant drainage requirement unknown",
+                        detail = "Plant drainage and waterlogging data missing.",
+                        ruleId = RecommendationRuleRegistry.RULE_DRAINAGE_FIT,
+                    ),
+                )
+            }
+            return
+        }
         factors.add(buildDrainagePreferenceFactor(drainage, preferredDrainages, condition))
     }
 
@@ -253,14 +303,24 @@ internal object RecommendationSiteEvaluators {
                 .map { it.requirement }
                 .filter { it != WaterRequirement.UNKNOWN }
                 .minByOrNull { req -> WATER_SEVERITY_ORDER.indexOf(req).let { if (it >= 0) it else WATER_SEVERITY_ORDER.size } }
-                ?: return
+        if (waterReq == null) {
+            factors.add(
+                unknownFactor(
+                    dimension = SuitabilityDimension.WATER,
+                    summary = "Plant water requirement unknown",
+                    detail = "Plant water requirement data missing.",
+                    ruleId = RecommendationRuleRegistry.RULE_WATER_DEMAND,
+                ),
+            )
+            return
+        }
         val moisture = condition.moisturePercent.value
         val irrigation = findWaterInfrastructure(context)
         val recentWatering = findRecentWatering(context)
-        val hasWaterSupport = irrigation != null || recentWatering != null
+        val hasIrrigation = irrigation != null
 
-        val result = computeWaterResult(waterReq, moisture, hasWaterSupport)
-        if (needsDrySoilWarning(waterReq, moisture, hasWaterSupport)) {
+        val result = computeWaterResult(waterReq, moisture, hasIrrigation)
+        if (needsDrySoilWarning(waterReq, moisture, hasIrrigation)) {
             conditions.add(
                 ConditionRequirement(
                     title = "Plan regular watering",
@@ -270,7 +330,12 @@ internal object RecommendationSiteEvaluators {
                 ),
             )
         }
-        val supportNote = if (hasWaterSupport) " (irrigation/recent watering available)" else ""
+        val supportNote =
+            when {
+                hasIrrigation -> " (irrigation available)"
+                recentWatering != null -> " (recently watered; confirm ongoing supply)"
+                else -> ""
+            }
         factors.add(
             EvaluatedFactor(
                 dimension = SuitabilityDimension.WATER,
@@ -341,7 +406,7 @@ internal object RecommendationSiteEvaluators {
                         RecommendationEvidenceSourceType.ACTIVITY,
                         act.id,
                         RecommendationEvidenceRole.SUPPORTS,
-                        "Recent watering logged",
+                        "Recent watering logged (contextual; confirm ongoing supply)",
                     ),
                 )
             }
@@ -363,8 +428,7 @@ internal object RecommendationSiteEvaluators {
             else -> RecommendationFactorResult.GOOD
         }
 
-    internal fun hasWaterSupport(context: GardenContextInput): Boolean =
-        findWaterInfrastructure(context) != null || findRecentWatering(context) != null
+    internal fun hasWaterSupport(context: GardenContextInput): Boolean = findWaterInfrastructure(context) != null
 
     private fun findWaterInfrastructure(context: GardenContextInput): SpatialObject? {
         val spaceGeom = context.space.geometry
@@ -409,6 +473,7 @@ internal object RecommendationSiteEvaluators {
         summary: String,
         detail: String,
         ruleId: String? = null,
+        missingInfoHint: String? = null,
     ): EvaluatedFactor =
         EvaluatedFactor(
             dimension = dimension,
@@ -418,6 +483,7 @@ internal object RecommendationSiteEvaluators {
             reasonType = RecommendationReasonType.MISSING_INFORMATION,
             shortSummary = summary,
             detailExplanation = detail,
+            missingInfoHint = missingInfoHint,
             ruleId = ruleId,
             ruleStatus = RecommendationRuleRegistry.statusOf(ruleId),
         )

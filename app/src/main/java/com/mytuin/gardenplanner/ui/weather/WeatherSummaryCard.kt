@@ -207,11 +207,17 @@ private fun DailyForecastTile(
     val highStr = formatTemp(day.tempMaxC, unitSystem)
     val lowStr = formatTemp(day.tempMinC, unitSystem)
     val soilStr = day.soilTempC?.let { formatTemp(it, unitSystem) }
+    val precipText = day.precipitationProbabilityPercent?.let { "$it%" } ?: "—"
     val cdText =
-        if (soilStr != null) {
-            stringResource(R.string.weather_tile_soil_cd, dayName, highStr, lowStr, day.precipitationProbabilityPercent, soilStr)
-        } else {
-            stringResource(R.string.weather_tile_cd, dayName, highStr, lowStr, day.precipitationProbabilityPercent)
+        when {
+            day.precipitationProbabilityPercent != null && soilStr != null ->
+                stringResource(R.string.weather_tile_soil_cd, dayName, highStr, lowStr, day.precipitationProbabilityPercent, soilStr)
+            day.precipitationProbabilityPercent != null ->
+                stringResource(R.string.weather_tile_cd, dayName, highStr, lowStr, day.precipitationProbabilityPercent)
+            soilStr != null ->
+                stringResource(R.string.weather_tile_no_precip_soil_cd, dayName, highStr, lowStr, soilStr)
+            else ->
+                stringResource(R.string.weather_tile_no_precip_cd, dayName, highStr, lowStr)
         }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -239,7 +245,7 @@ private fun DailyForecastTile(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "${day.precipitationProbabilityPercent}%",
+                text = precipText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )

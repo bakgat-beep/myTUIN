@@ -107,4 +107,45 @@ class WeatherAlertEvaluatorTest {
         assertEquals(true, rain.triggerIsPercent)
         assertEquals(75.0, rain.triggerValue, 0.001)
     }
+
+    @Test
+    fun missing_precipitation_values_do_not_emit_spurious_alerts_or_crash() {
+        val today = LocalDate.of(2026, 4, 10)
+        val bothNull =
+            WeatherSnapshot(
+                gardenId = "g1",
+                fetchedAtMillis = 1000L,
+                latitude = -33.9,
+                longitude = 18.4,
+                daily =
+                    listOf(
+                        DailyWeatherForecast(
+                            date = today,
+                            tempMinC = 14.0,
+                            tempMaxC = 22.0,
+                            precipitationMm = null,
+                            precipitationProbabilityPercent = null,
+                        ),
+                    ),
+            )
+        assertEquals(0, WeatherAlertEvaluator.evaluate(bothNull, emptyList(), today).size)
+
+        val probOnly =
+            bothNull.copy(
+                daily = listOf(bothNull.daily.single().copy(precipitationProbabilityPercent = 80)),
+            )
+        val probAlert = WeatherAlertEvaluator.evaluate(probOnly, emptyList(), today).single()
+        assertEquals(WeatherAlertKind.RAIN_DELAY_WATERING, probAlert.kind)
+        assertEquals(true, probAlert.triggerIsPercent)
+        assertEquals(80.0, probAlert.triggerValue, 0.001)
+
+        val mmOnly =
+            bothNull.copy(
+                daily = listOf(bothNull.daily.single().copy(precipitationMm = 8.0)),
+            )
+        val mmAlert = WeatherAlertEvaluator.evaluate(mmOnly, emptyList(), today).single()
+        assertEquals(WeatherAlertKind.RAIN_DELAY_WATERING, mmAlert.kind)
+        assertEquals(false, mmAlert.triggerIsPercent)
+        assertEquals(8.0, mmAlert.triggerValue, 0.001)
+    }
 }

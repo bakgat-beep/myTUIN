@@ -70,16 +70,16 @@ internal object SoilProfileInference {
         base: Confidence,
         ageDays: Long,
     ): Confidence {
-        val effective = if (base == Confidence.NOT_ASSESSED) Confidence.HIGH else base
+        if (base == Confidence.NOT_ASSESSED) return Confidence.NOT_ASSESSED
         return when {
             ageDays > VERY_STALE_MEASUREMENT_DAYS -> Confidence.LOW
             ageDays > STALE_MEASUREMENT_DAYS ->
-                when (effective) {
+                when (base) {
                     Confidence.HIGH -> Confidence.MODERATE
                     Confidence.MODERATE -> Confidence.LOW
-                    else -> effective
+                    else -> base
                 }
-            else -> effective
+            else -> base
         }
     }
 

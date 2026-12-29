@@ -2934,6 +2934,8 @@
     <string name="weather_alert_rain_delay">Rain expected (%1$s) — consider delaying watering</string>
     <string name="weather_tile_cd">%1$s: high %2$s, low %3$s, %4$d%% rain chance</string>
     <string name="weather_tile_soil_cd">%1$s: high %2$s, low %3$s, %4$d%% rain chance, soil %5$s</string>
+    <string name="weather_tile_no_precip_cd">%1$s: high %2$s, low %3$s, rain chance unavailable</string>
+    <string name="weather_tile_no_precip_soil_cd">%1$s: high %2$s, low %3$s, rain chance unavailable, soil %4$s</string>
     <string name="weather_soil_temp_short">Soil %1$s</string>
     <string name="pref_weather_header">Weather</string>
     <string name="pref_weather_title">Online weather forecast</string>

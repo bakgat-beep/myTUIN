@@ -6,8 +6,8 @@ data class DailyWeatherForecast(
     val date: LocalDate,
     val tempMinC: Double,
     val tempMaxC: Double,
-    val precipitationMm: Double,
-    val precipitationProbabilityPercent: Int,
+    val precipitationMm: Double?,
+    val precipitationProbabilityPercent: Int?,
     val soilTempC: Double? = null,
     val soilMoistureFraction: Double? = null,
 )

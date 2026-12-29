@@ -1,7 +1,7 @@
 # Offline verification
 
 **Document:** `docs/OFFLINE_VERIFICATION.md`
-**Version:** 0.2
+**Version:** 0.3
 **Status:** Active specification
 **Last updated:** December 2026
 
@@ -23,24 +23,28 @@ second developer can repeat it without verbal instruction.
 Offline capability is verified in two distinct phases. Each proves
 something the other cannot.
 
-### Phase 1 — Structural
+### Phase 1 — Structural (permission allowlist)
 
-Neither `app/src/main/AndroidManifest.xml` nor
-`app/src/debug/AndroidManifest.xml` may declare the `INTERNET`
-permission. The merged manifest is checked against the manifest merger
-blame report (`app/build/outputs/logs/manifest-merger-*-report.txt`):
-any unverified or unexpected dependency contributing `INTERNET` fails
-Phase 1, while the documented `org.maplibre.gl:android-sdk` transitive
-merge (§7) produces a warning instead of hiding the permission.
+Source manifests (`app/src/main/AndroidManifest.xml`, `app/src/debug/AndroidManifest.xml`)
+and the merged manifest are checked against an explicit permission allowlist that
+separates three network postures:
 
-This check confirms that a future commit has not silently added the
-permission to the app's own manifests or pulled it in via a new
-dependency's manifest merger.
+1. **Core functionality (offline-required):** Gardens, growing spaces, geometry
+   editing, plant catalog, recommendations, activities, observations, soil
+   measurements, problems, experiments, reminders, photos, journaling, harvest
+   analytics, and JSON/CSV backup/export never require connectivity.
+2. **Optional online features:** The Garden map (`GardenMapStyle.kt`,
+   `MapOfflineCacheManager.kt`) loads remote raster basemap tiles (satellite
+   by default when garden coordinates are configured) on top of the inline
+   offline background style (`MapLibreStyleConstants.LOCAL_STYLE_JSON`).
+3. **Explicit user-consented network operations:** Opt-in 7-day weather
+   forecasts (`OpenMeteoWeatherClient.kt`) transmit only rounded garden
+   coordinates when the user enables weather in Settings. Optional location
+   lookup uses `ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION` when invoked.
 
-The Garden map (`GardenShapesCanvas.kt`, `GardenMapStyle.kt`) renders
-purely against MapLibre's inline background JSON
-(`MapLibreStyleConstants.LOCAL_STYLE_JSON`) and client-side GeoJSON
-sources, making zero tile or style network requests.
+Any unapproved permission in source or merged manifests, or any undocumented
+dependency adding `INTERNET` beyond `org.maplibre.gl:android-sdk`, fails
+Phase 1.
 
 ### Phase 2 — Behavioural
 
@@ -65,7 +69,7 @@ require connectivity tomorrow without any test noticing.
 | §19 requirement | Exercised by |
 | --- | --- |
 | 1. Launch without network access | App install and launch via `connectedDebugAndroidTest` |
-| 2. Open the local database | Every repository test, `GardenDatabaseMigrationTest` (v1–v31), `SeedDataTest` |
+| 2. Open the local database | Every repository test, `GardenDatabaseMigrationTest` / `Migration35To36Test` / `Migration36To37Test` (v1–v37), `SeedDataTest` |
 | 3. Read local data | `PlantRepositoryTest`, `GardenRepositoryTest`, `GrowingSpaceRepositoryTest`, `GrowingSpaceHistoryRepositoryTest`, `SpatialObjectRepositoryTest`, `PlanRepositoryTest`, `SoilRecordRepositoryTest`, `RecommendationRepositoryTest`, and sibling repository tests |
 | 4. Create local data | Insert paths across all 28 repository test suites, including `PlantKnowledgeWriteRepositoryTest` and `PlantRoundTripTest` |
 | 5. Update local data | `GardenRepositoryTest`, `GrowingSpaceHistoryRepositoryTest`, `SpatialObjectHistoryRepositoryTest`, `GrowingSpaceFieldsUpdateRepositoryTest`, `PlantInstanceHistoryRepositoryTest` |
@@ -115,9 +119,10 @@ Both phases are run by default.
 Device: emulator-5554
 Prior network state: airplane_mode=0 wifi=1 data=1
 
-Phase 1 — structural
-  Release manifest declares INTERNET permission: no
-  PASS: Release manifest has no INTERNET permission.
+Phase 1 - structural (permission allowlist)
+  Source manifest permissions: android.permission.ACCESS_COARSE_LOCATION, android.permission.ACCESS_FINE_LOCATION, android.permission.ACCESS_NETWORK_STATE, android.permission.INTERNET, android.permission.POST_NOTIFICATIONS
+  Posture: core workflows offline-only; INTERNET used only for optional raster basemaps & opt-in weather.
+  PASS: All source and merged permissions match the documented offline-first / optional-online allowlist.
 
 Phase 2 — behavioural
   Disabling connectivity...
@@ -140,22 +145,20 @@ Both phases passed.
 
 ### Phase 1 fails
 
-The release manifest declares `INTERNET`. Most likely cause: a new
-dependency's manifest contributes it via manifest merging. Diagnose
-with:
+An unapproved permission was added to a source or merged manifest, or an
+undocumented dependency contributed `INTERNET`. Diagnose with:
 
 ```powershell
 .\gradlew :app:processReleaseManifest
 Get-Content app\build\intermediates\merged_manifest\release\processReleaseManifest\AndroidManifest.xml |
-Select-String -Pattern 'INTERNET'
+Select-String -Pattern 'uses-permission'
 ```
 
-If the permission is present, either:
+If an unexpected permission is present, either:
 - remove the dependency that requires it;
-- exclude the permission via `tools:node="remove"` in the main manifest,
-  which requires a decision about whether the dependency's network use
-  is acceptable;
-- add an explicit decision record.
+- exclude the permission via `tools:node="remove"` in the main manifest after
+  confirming the dependency behaves safely without it;
+- update the allowlist and document the reason in §7.
 
 This phase failing is not a bug in the verification. It is the
 verification catching a change.
@@ -173,22 +176,25 @@ names itself. Diagnose by:
 
 ---
 
-## 7. Known exceptions
+## 7. Declared permissions and optional online features
 
-### Transitive MapLibre SDK manifest permissions
+### Source manifest permissions
 
-`app/src/main/AndroidManifest.xml` declares only `POST_NOTIFICATIONS`. However, inspection of the merged manifest (`app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml`) confirms that `org.maplibre.gl:android-sdk:11.8.7` transitively merges the following permissions:
+`app/src/main/AndroidManifest.xml` explicitly declares:
 
-- `android.permission.INTERNET`
-- `android.permission.ACCESS_WIFI_STATE`
-- `android.permission.ACCESS_COARSE_LOCATION`
-- `android.permission.ACCESS_FINE_LOCATION`
+- `android.permission.POST_NOTIFICATIONS` — local task reminders (offline).
+- `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` — optional remote raster basemaps (`GardenMapStyle.kt` / `MapOfflineCacheManager.kt`) and explicitly user-consented Open-Meteo weather forecasts (`OpenMeteoWeatherClient.kt`).
+- `android.permission.ACCESS_COARSE_LOCATION` and `android.permission.ACCESS_FINE_LOCATION` — optional user-triggered location lookup.
 
-The Garden map (`GardenShapesCanvas.kt`, `GardenMapStyle.kt`) renders exclusively against inline `MapLibreStyleConstants.LOCAL_STYLE_JSON` and client-side GeoJSON sources, making zero tile or style network requests. Do not strip these transitive permissions with `tools:node="remove"` without verifying on a real device/emulator that MapLibre's native initialization does not throw a `SecurityException` or crash when they are absent.
+Additionally, `org.maplibre.gl:android-sdk:11.8.7` merges `ACCESS_WIFI_STATE` and `INTERNET`, and AndroidX WorkManager/Core may merge `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`, and `FOREGROUND_SERVICE`.
+
+### Weather data scope note
+
+When Open-Meteo weather is enabled by the user, `soil_moisture_0_to_1cm` is a near-surface (0–1 cm) model estimate rather than root-zone soil moisture, and missing precipitation fields are preserved as `null` rather than coerced to `0`.
 
 ### Release build APK inspection
 
-Phase 1 in `tools/Verify-Offline.ps1` inspects the source manifest and, when present, the merged manifest. When a production release signing config exists, Phase 1 should also inspect the built release APK via `aapt2 dump permissions`.
+Phase 1 in `tools/Verify-Offline.ps1` inspects the source manifest and, when present, the merged manifest. CI also builds `:app:assembleRelease` (unsigned) to verify R8 minification and resource shrinking; on release hardware, also inspect the built APK via `aapt2 dump permissions`.
 
 ---
 

@@ -391,11 +391,23 @@ internal object RecommendationPlanningEvaluators {
         val requiredRotationYears = resolveRotationWindowYears(bundle.plant.family, candidateGroups)
         val requiredRotationDays = requiredRotationYears * DAYS_PER_YEAR
         val pastInstances = collectPastInstancesInSpace(context)
+        val historyValidToByInstanceId =
+            context.plantHistoryInSpace
+                .filter { it.growingSpaceId == context.space.id }
+                .groupBy { it.plantInstanceId }
+                .mapValues { (_, rows) -> rows.maxOf { it.validTo } }
         val recentConflicts =
             pastInstances
                 .mapNotNull { past ->
                     if (!isSameRotationFamily(context, bundle, candidateGroups, past)) return@mapNotNull null
-                    val ageDays = instanceAgeDays(past, context.nowMillis, context.garden.resolvedZoneId())
+                    val ageDays =
+                        instanceAgeDays(
+                            instance = past,
+                            isCurrentSpace = past.growingSpaceId == context.space.id,
+                            historyValidToMillis = historyValidToByInstanceId[past.id],
+                            nowMillis = context.nowMillis,
+                            zoneId = context.garden.resolvedZoneId(),
+                        )
                     if (ageDays > requiredRotationDays) null else past to ageDays
                 }.sortedBy { it.second }
         val activeSameFamily =
@@ -498,18 +510,27 @@ internal object RecommendationPlanningEvaluators {
 
     private fun instanceAgeDays(
         instance: PlantInstance,
+        isCurrentSpace: Boolean,
+        historyValidToMillis: Long?,
         nowMillis: Long,
         zoneId: ZoneId,
     ): Double {
         val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-        val refDate = instance.removedDate?.date ?: instance.plantedDate?.date
+        val historyExitDate = historyValidToMillis?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+        val refDate =
+            if (!isCurrentSpace && historyExitDate != null) {
+                historyExitDate
+            } else {
+                instance.removedDate?.date ?: historyExitDate ?: instance.plantedDate?.date
+            }
         return if (refDate != null) {
             ChronoUnit.DAYS
                 .between(refDate, nowDate)
                 .coerceAtLeast(0L)
                 .toDouble()
         } else {
-            ((nowMillis - instance.updatedAt).coerceAtLeast(0L) / SoilProfileInference.MILLIS_PER_DAY.toDouble())
+            val fallbackMillis = historyValidToMillis ?: instance.updatedAt
+            ((nowMillis - fallbackMillis).coerceAtLeast(0L) / SoilProfileInference.MILLIS_PER_DAY.toDouble())
         }
     }
 

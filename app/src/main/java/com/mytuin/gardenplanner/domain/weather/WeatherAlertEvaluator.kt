@@ -72,20 +72,17 @@ object WeatherAlertEvaluator {
                 )
         }
         nearTerm.firstOrNull { it.date == today }?.let { todayForecast ->
-            val hasMeasurableRain = todayForecast.precipitationMm >= RAIN_MM_THRESHOLD
-            val hasHighProbability = todayForecast.precipitationProbabilityPercent >= RAIN_PROB_THRESHOLD
+            val mm = todayForecast.precipitationMm
+            val prob = todayForecast.precipitationProbabilityPercent
+            val hasMeasurableRain = mm != null && mm >= RAIN_MM_THRESHOLD
+            val hasHighProbability = prob != null && prob >= RAIN_PROB_THRESHOLD
             if (hasMeasurableRain || hasHighProbability) {
-                val usePercent = todayForecast.precipitationMm < MIN_DISPLAY_MM
+                val usePercent = (mm == null || mm < MIN_DISPLAY_MM) && hasHighProbability
                 alerts +=
                     WeatherAlert(
                         kind = WeatherAlertKind.RAIN_DELAY_WATERING,
                         targetDate = todayForecast.date,
-                        triggerValue =
-                            if (usePercent) {
-                                todayForecast.precipitationProbabilityPercent.toDouble()
-                            } else {
-                                todayForecast.precipitationMm
-                            },
+                        triggerValue = if (usePercent) prob!!.toDouble() else mm!!,
                         affectedCropCount = 0,
                         triggerIsPercent = usePercent,
                     )

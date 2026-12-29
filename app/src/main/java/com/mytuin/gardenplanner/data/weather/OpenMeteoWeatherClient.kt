@@ -79,13 +79,8 @@ class OpenMeteoWeatherClient
                 val dateStr = dates.optString(i).takeIf { it.isNotBlank() } ?: continue
                 val parsedDate = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: continue
                 val soil = soilByDate[dateStr]
-                val precip = precipSum.finiteDoubleAt(i)?.coerceAtLeast(0.0) ?: 0.0
-                val prob =
-                    if (precipProb != null && i in 0 until precipProb.length() && !precipProb.isNull(i)) {
-                        precipProb.optInt(i, 0).coerceIn(0, 100)
-                    } else {
-                        0
-                    }
+                val precip = precipSum.finiteDoubleAt(i)?.coerceAtLeast(0.0)
+                val prob = precipProb.finiteIntAt(i)?.coerceIn(0, 100)
                 dailyList +=
                     DailyWeatherForecast(
                         date = parsedDate,
@@ -133,6 +128,11 @@ class OpenMeteoWeatherClient
             if (this == null || index !in 0 until length() || isNull(index)) return null
             val v = optDouble(index, Double.NaN)
             return v.takeIf { it.isFinite() }
+        }
+
+        private fun JSONArray?.finiteIntAt(index: Int): Int? {
+            val v = finiteDoubleAt(index) ?: return null
+            return v.toInt()
         }
 
         companion object {

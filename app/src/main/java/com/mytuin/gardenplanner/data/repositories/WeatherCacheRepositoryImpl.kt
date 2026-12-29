@@ -39,8 +39,8 @@ internal fun WeatherSnapshot.toEntity(): WeatherCacheEntity {
                 .put("date", day.date.toString())
                 .put("tempMinC", day.tempMinC)
                 .put("tempMaxC", day.tempMaxC)
-                .put("precipitationMm", day.precipitationMm)
-                .put("precipitationProb", day.precipitationProbabilityPercent)
+        day.precipitationMm?.let { obj.put("precipitationMm", it) }
+        day.precipitationProbabilityPercent?.let { obj.put("precipitationProb", it) }
         day.soilTempC?.let { obj.put("soilTempC", it) }
         day.soilMoistureFraction?.let { obj.put("soilMoisture", it) }
         array.put(obj)
@@ -66,8 +66,18 @@ internal fun WeatherCacheEntity.toDomain(): WeatherSnapshot? =
                     date = LocalDate.parse(obj.getString("date")),
                     tempMinC = obj.getDouble("tempMinC"),
                     tempMaxC = obj.getDouble("tempMaxC"),
-                    precipitationMm = obj.optDouble("precipitationMm", 0.0),
-                    precipitationProbabilityPercent = obj.optInt("precipitationProb", 0),
+                    precipitationMm =
+                        if (obj.has("precipitationMm") && !obj.isNull("precipitationMm")) {
+                            obj.optDouble("precipitationMm", Double.NaN).takeIf { it.isFinite() }
+                        } else {
+                            null
+                        },
+                    precipitationProbabilityPercent =
+                        if (obj.has("precipitationProb") && !obj.isNull("precipitationProb")) {
+                            obj.optDouble("precipitationProb", Double.NaN).takeIf { it.isFinite() }?.toInt()
+                        } else {
+                            null
+                        },
                     soilTempC = if (obj.has("soilTempC") && !obj.isNull("soilTempC")) obj.getDouble("soilTempC") else null,
                     soilMoistureFraction =
                         if (obj.has("soilMoisture") && !obj.isNull("soilMoisture")) obj.getDouble("soilMoisture") else null,

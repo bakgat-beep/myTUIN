@@ -29,7 +29,7 @@ jobs:
       # Note: If debug signing in app/build.gradle.kts references a missing
       # $rootDir/debug.keystore in a clean checkout, resolve debug signing
       # before expecting assembleDebug to pass without a local keystore.
-      - name: Run formatting, static analysis, unit tests, and debug build
+      - name: Run formatting, static analysis, unit tests, debug and release builds
         run: >
           ./gradlew
           :app:spotlessCheck
@@ -37,5 +37,12 @@ jobs:
           :app:testDebugUnitTest
           :app:compileDebugAndroidTestKotlin
           :app:assembleDebug
+          :app:assembleRelease
           --no-daemon
           --stacktrace
+
+      # Note: On-device/emulator verification (run separately on target hardware):
+      #   - ./gradlew :app:connectedDebugAndroidTest
+      #   - Release APK smoke test & R8 shrink verification
+      #   - tools/Verify-Offline.ps1 (offline core functional test + permission allowlist)
+      #   - aapt2 dump permissions app/build/outputs/apk/release/app-release-unsigned.apk

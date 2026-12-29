@@ -1,13 +1,17 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Verify myTUIN's offline capability.
+    Verify myTUIN's offline capability and network permission posture.
 
 .DESCRIPTION
     Runs two phases:
 
-      1. Structural  — the release manifest must not declare the
-                       INTERNET permission.
+      1. Structural  — checks source and merged manifests against the
+                       documented permission allowlist separating
+                       offline-required core workflows from optional
+                       network features (remote raster basemaps) and
+                       explicitly user-consented operations (opt-in
+                       Open-Meteo weather and location lookup).
 
       2. Behavioural — the instrumented test suite must pass with the
                        device offline.
@@ -71,6 +75,16 @@ function Write-Fail { param([string]$Text)
 function Invoke-Adb {
     param([string[]]$Arguments)
     & $AdbPath @Arguments 2>&1
+}
+
+function Get-ManifestPermissions {
+    param([string]$ManifestPath)
+    $xml = [xml](Get-Content $ManifestPath -Raw)
+    $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+    $ns.AddNamespace('android', 'http://schemas.android.com/apk/res/android')
+    $nodes = $xml.SelectNodes('//uses-permission/@android:name', $ns)
+    if ($null -eq $nodes) { return @() }
+    return @($nodes | ForEach-Object { $_.Value } | Sort-Object -Unique)
 }
 
 # --- Preflight ----------------------------------------------------------
@@ -154,26 +168,47 @@ if (-not $SkipBehavioural) {
 $structuralResult = $null
 
 if (-not $SkipStructural) {
-    Write-Section 'Phase 1 - structural'
+    Write-Section 'Phase 1 - structural (permission allowlist)'
 
     $mainManifest = Join-Path $PSScriptRoot '..\app\src\main\AndroidManifest.xml'
     $debugManifest = Join-Path $PSScriptRoot '..\app\src\debug\AndroidManifest.xml'
     $mergedReleaseManifest = Join-Path $PSScriptRoot '..\app\build\intermediates\merged_manifest\release\processReleaseManifest\AndroidManifest.xml'
     $mergedDebugManifest = Join-Path $PSScriptRoot '..\app\build\intermediates\merged_manifest\debug\processDebugMainManifest\AndroidManifest.xml'
 
+    # Offline-first core requires ZERO network permissions.
+    # The allowlisted permissions below cover documented optional/consented features only:
+    #   - POST_NOTIFICATIONS: local task reminders (no network)
+    #   - INTERNET / ACCESS_NETWORK_STATE: optional remote raster basemaps & user-consented Open-Meteo weather
+    #   - ACCESS_COARSE_LOCATION / ACCESS_FINE_LOCATION: optional user-triggered location lookup
+    $allowedSourcePermissions = @(
+        'android.permission.POST_NOTIFICATIONS',
+        'android.permission.INTERNET',
+        'android.permission.ACCESS_NETWORK_STATE',
+        'android.permission.ACCESS_COARSE_LOCATION',
+        'android.permission.ACCESS_FINE_LOCATION'
+    )
+    # Transitive permissions added by documented libraries (MapLibre SDK, AndroidX Work/Core).
+    $allowedMergedPermissions = $allowedSourcePermissions + @(
+        'android.permission.ACCESS_WIFI_STATE',
+        'android.permission.WAKE_LOCK',
+        'android.permission.RECEIVE_BOOT_COMPLETED',
+        'android.permission.FOREGROUND_SERVICE'
+    )
+
     if (-not (Test-Path $mainManifest)) {
         Write-Fail "main AndroidManifest.xml not found at $mainManifest"
         $structuralResult = $false
     } else {
-        $mainContent = Get-Content $mainManifest -Raw
-        $mainHasInternet = $mainContent -match 'android\.permission\.INTERNET'
-        Write-Host "  Source manifest declares INTERNET permission: $(if ($mainHasInternet) { 'YES' } else { 'no' })"
+        $mainPerms = Get-ManifestPermissions -ManifestPath $mainManifest
+        $unexpectedMainPerms = @($mainPerms | Where-Object { $_ -notin $allowedSourcePermissions })
+        Write-Host "  Source manifest permissions: $($mainPerms -join ', ')"
+        Write-Host '  Posture: core workflows offline-only; INTERNET used only for optional raster basemaps & opt-in weather.'
 
-        $debugHasInternet = $false
+        $unexpectedDebugPerms = @()
         if (Test-Path $debugManifest) {
-            $debugContent = Get-Content $debugManifest -Raw
-            $debugHasInternet = $debugContent -match 'android\.permission\.INTERNET'
-            Write-Host "  Debug manifest declares INTERNET permission: $(if ($debugHasInternet) { 'YES' } else { 'no' })"
+            $debugPerms = Get-ManifestPermissions -ManifestPath $debugManifest
+            $unexpectedDebugPerms = @($debugPerms | Where-Object { $_ -notin $allowedSourcePermissions })
+            Write-Host "  Debug manifest permissions: $($debugPerms -join ', ')"
         }
 
         $mergedPath = $null
@@ -186,16 +221,17 @@ if (-not $SkipStructural) {
             $mergerReportPath = Join-Path $PSScriptRoot '..\app\build\outputs\logs\manifest-merger-debug-report.txt'
         }
 
-        $mergedHasInternet = $false
-        $internetSources = @()
+        $unexpectedMergedPerms = @()
+        $unexpectedInternetSources = @()
         if ($null -ne $mergedPath) {
-            $mergedContent = Get-Content $mergedPath -Raw
-            $mergedHasInternet = $mergedContent -match 'android\.permission\.INTERNET'
-            Write-Host "  Merged manifest ($mergedPath) declares INTERNET permission: $(if ($mergedHasInternet) { 'YES' } else { 'no' })"
+            $mergedPerms = Get-ManifestPermissions -ManifestPath $mergedPath
+            $unexpectedMergedPerms = @($mergedPerms | Where-Object { $_ -notin $allowedMergedPermissions })
+            Write-Host "  Merged manifest ($mergedPath) permissions: $($mergedPerms -join ', ')"
 
-            if ($mergedHasInternet -and (Test-Path $mergerReportPath)) {
+            if (Test-Path $mergerReportPath) {
                 $reportLines = Get-Content $mergerReportPath
                 $inInternetBlock = $false
+                $internetSources = @()
                 foreach ($line in $reportLines) {
                     if ($line -match '^uses-permission#android\.permission\.INTERNET\s*$') {
                         $inInternetBlock = $true
@@ -208,30 +244,31 @@ if (-not $SkipStructural) {
                         $internetSources += $Matches[1]
                     }
                 }
-                $internetSources = $internetSources | Select-Object -Unique
+                $internetSources = @($internetSources | Select-Object -Unique)
+                $allowedTransitivePattern = '^org\.maplibre\.gl:android-sdk:'
+                $unexpectedInternetSources = @($internetSources | Where-Object { $_ -notmatch $allowedTransitivePattern })
+                if ($internetSources.Count -gt 0) {
+                    Write-Host "  Library sources declaring INTERNET: $($internetSources -join ', ')"
+                }
             }
         } else {
             Write-Host '  Note: no merged manifest found; run :app:processReleaseManifest or :app:processDebugMainManifest to inspect transitive dependency permissions.' -ForegroundColor Yellow
         }
 
-        $allowedTransitivePattern = '^org\.maplibre\.gl:android-sdk:'
-        $unexpectedSources = @($internetSources | Where-Object { $_ -notmatch $allowedTransitivePattern })
-
-        if ($mainHasInternet -or $debugHasInternet) {
-            Write-Fail 'Source manifest declares the INTERNET permission.'
-            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 for diagnosis.' -ForegroundColor Yellow
+        if ($unexpectedMainPerms.Count -gt 0 -or $unexpectedDebugPerms.Count -gt 0) {
+            Write-Fail "Unapproved permission(s) in source manifest: $((@($unexpectedMainPerms) + @($unexpectedDebugPerms)) -join ', ')"
+            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 and §7.' -ForegroundColor Yellow
             $structuralResult = $false
-        } elseif ($mergedHasInternet -and (($internetSources.Count -eq 0) -or ($unexpectedSources.Count -gt 0))) {
-            Write-Fail "Merged manifest declares INTERNET from unapproved or unverified source(s): $(if ($unexpectedSources.Count -gt 0) { $unexpectedSources -join ', ' } else { 'merger report unavailable' })"
-            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 and §7 for diagnosis.' -ForegroundColor Yellow
+        } elseif ($unexpectedMergedPerms.Count -gt 0) {
+            Write-Fail "Unapproved permission(s) in merged manifest: $($unexpectedMergedPerms -join ', ')"
+            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 and §7.' -ForegroundColor Yellow
             $structuralResult = $false
-        } elseif ($mergedHasInternet) {
-            Write-Host "  WARN: Merged manifest includes INTERNET solely from documented transitive dependency: $($internetSources -join ', ')." -ForegroundColor Yellow
-            Write-Host '  See docs/OFFLINE_VERIFICATION.md §7 (offline inline MapLibre style makes zero network requests).' -ForegroundColor Yellow
-            Write-Pass 'Source manifests have no INTERNET permission; transitive merge matches documented exception.'
-            $structuralResult = $true
+        } elseif ($unexpectedInternetSources.Count -gt 0) {
+            Write-Fail "Unexpected dependency declaring INTERNET: $($unexpectedInternetSources -join ', ')"
+            Write-Host '  See docs/OFFLINE_VERIFICATION.md §6 and §7.' -ForegroundColor Yellow
+            $structuralResult = $false
         } else {
-            Write-Pass 'Checked manifest(s) have no INTERNET permission.'
+            Write-Pass 'All source and merged permissions match the documented offline-first / optional-online allowlist.'
             $structuralResult = $true
         }
     }

@@ -2931,6 +2931,8 @@
     <string name="weather_alert_rain_delay">Reën verwag (%1$s) — oorweeg om natgooi uit te stel</string>
     <string name="weather_tile_cd">%1$s: hoog %2$s, laag %3$s, %4$d%% reënkans</string>
     <string name="weather_tile_soil_cd">%1$s: hoog %2$s, laag %3$s, %4$d%% reënkans, grond %5$s</string>
+    <string name="weather_tile_no_precip_cd">%1$s: hoog %2$s, laag %3$s, reënkans nie beskikbaar nie</string>
+    <string name="weather_tile_no_precip_soil_cd">%1$s: hoog %2$s, laag %3$s, reënkans nie beskikbaar nie, grond %4$s</string>
     <string name="weather_soil_temp_short">Grond %1$s</string>
     <string name="pref_weather_header">Weer</string>
     <string name="pref_weather_title">Aanlyn weervoorspelling</string>
